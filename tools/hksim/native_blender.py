@@ -63,7 +63,7 @@ def overlay_assets(put, overlays, storage=0x13a000):
 
 
 def blend_steps(native, specs, starts, flags, master, initial, frames, loop=True, threshold=0, bound=False,
-                overlays=None):
+                overlays=None, mask=None):
     t = Tracks(native, [IDENTITY]*(4 if overlays else 1))
     graph, root, children, states = 0x131000, 0x138000, 0x138200, 0x138300
     u, put = native.u, t.put
@@ -116,7 +116,8 @@ def blend_steps(native, specs, starts, flags, master, initial, frames, loop=True
 
     def observe(u, address, size, data):
         if address == native.base + 0xb1ecb0:
-            order.append(("Copy", struct.unpack("<i", u.mem_read(u.reg_read(x.UC_X86_REG_RDX) + 28, 4))[0]))
+            index, source = struct.unpack("<ixB", u.mem_read(u.reg_read(x.UC_X86_REG_RDX) + 28, 6))
+            order.append(("CopyProperty" if source else "Copy", index))
             return
         if address == native.base + 0xb018b0:
             order.append(("Activate", -1))
@@ -141,6 +142,8 @@ def blend_steps(native, specs, starts, flags, master, initial, frames, loop=True
             order.append(("Update" if address == native.base + 0xae8210 else "Seek", index))
 
     def snapshot():
+        if mask:
+            assert struct.unpack("<Q", u.mem_read(descriptors[1]+56, 8))[0] == pointer
         array, = struct.unpack("<Q", u.mem_read(graph + 0x98, 8))
         records, count = struct.unpack("<QI", u.mem_read(array, 12))
         clocks = []
@@ -192,7 +195,12 @@ def blend_steps(native, specs, starts, flags, master, initial, frames, loop=True
 
     hooks = [u.hook_add(UC_HOOK_CODE, observe, begin=native.base+a, end=native.base+a)
              for a in (0xacfc70, 0xae7b20, 0xae85b0, 0xae8210, 0xae90a0, 0xb1ecb0, 0xb018b0, 0xb01990)]
+    saved = {}
     try:
+        if mask:
+            from native_saved_blender import bind_mask
+            saved = {native.base+p: bytes(u.mem_read(native.base+p, 8)) for p in (0x3270910, 0x3260f70)}
+            pointer = bind_mask(native, graph, root, 0, 3, 1, mask["weights"], insert=(descriptors[1], mask["position"]))
         control(initial)
         put(CONTEXT + 8, "Q", graph)
         if bound:
@@ -203,13 +211,28 @@ def blend_steps(native, specs, starts, flags, master, initial, frames, loop=True
         rows = [snapshot()]
         for values, dt in frames:
             control(values)
+            if mask:
+                put(descriptors[1]+56, "Q", 0)  # require a fresh pointer copy, even while inactive
             native.call(0xadae70, rdx=CONTEXT, r8=CHARACTER, xmm0=dt, limit=150000)
             rows.append(snapshot())
     finally:
+        for address, value in saved.items():
+            u.mem_write(address, value)
         for hook in hooks:
             u.hook_del(hook)
     return dict(specs=specs, starts=starts, flags=flags, master=master, initial=initial, frames=frames,
                 loop=loop, world=world, threshold=threshold, cues=cues, rows=rows, bound=bound, assets=assets)
+
+
+def mask_vectors(native):
+    for position, additive, flags in itertools.product(range(3), (False, True), (0, 1, 4, 8)):
+        mask = dict(position=position, weights=[0, .25, 1, .625])
+        controls = [(0, [1, weight], 0, [1, world]) for weight, world in
+                    ((0,0), (.375,0), (1,.5), (.75,0), (0,0), (0,1), (1,0), (.25,1))]
+        case = blend_steps(native, [(1,1,[]), (1.25,.75,[])], [.125,.25], flags, -1,
+                           controls[0], [(v,.125) for v in controls*2], bound=True,
+                           overlays=[(False,[2,0,3,1]), (additive,[1,3,2])], mask=mask)
+        yield dict(case, mask=mask)
 
 
 def overlay_vectors(native):

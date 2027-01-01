@@ -1903,9 +1903,10 @@ def collect(native, args, output):
     result["nestedMachines"].extend(selected_machines(native, mixed=True))
     result["nestedMachines"].extend(native_shared_drives.nested_vectors(native))
     write_groups(output, result, ("graphs", "machineTrees"))
-    from native_blender import vectors as blenders, overlay_vectors
+    from native_blender import vectors as blenders, overlay_vectors, mask_vectors
     result["blenders"] = list(blenders(native))
     result["blenders"].extend(overlay_vectors(native))
+    result["maskedBindings"] = list(mask_vectors(native))
     import native_noncyclic
     result["blenders"].extend(native_noncyclic.blenders(native))
     result["graphs"].extend(native_noncyclic.graphs(native))

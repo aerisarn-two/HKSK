@@ -89,12 +89,18 @@ public sealed class Properties
     internal static float[] BoundBoneWeights(hkbVariableBindingSet set, string member, Variables words,
         Properties? properties)
     {
-        if (set.m_indexOfBindingToEnable != -1 || set.m_bindings is not
-            [{ m_bitIndex: -1, m_bindingType: (sbyte)BindingType.BINDING_TYPE_CHARACTER_PROPERTY } binding] ||
-            binding.m_memberPath != member || properties == null ||
+        if (set.m_indexOfBindingToEnable != -1 || set.m_bindings is not [var binding] || binding.m_memberPath != member)
+            throw new NotSupportedException($"Expected a fixed character property for {member}.");
+        return BoundBoneWeights(binding, words, properties);
+    }
+
+    internal static float[] BoundBoneWeights(hkbVariableBindingSetBinding binding, Variables words, Properties? properties)
+    {
+        if (binding.m_bitIndex != -1 || binding.m_bindingType != (sbyte)BindingType.BINDING_TYPE_CHARACTER_PROPERTY ||
+            properties == null ||
             words.PropertyNameOf(binding.m_variableIndex) is not { } name ||
             words.PropertyTypeOf(binding.m_variableIndex) != VariableType.VARIABLE_TYPE_POINTER)
-            throw new NotSupportedException($"Expected a fixed character property for {member}.");
+            throw new NotSupportedException($"Expected a fixed character property for {binding.m_memberPath}.");
         return properties.BoneWeights(name);
     }
 

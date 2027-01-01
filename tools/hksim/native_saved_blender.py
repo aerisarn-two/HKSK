@@ -30,14 +30,14 @@ def character_mask(raw, name):
     return slot, index, weights
 
 
-def bind_mask(native, graph, root, local, slot, variant, weights):
+def bind_mask(native, graph, root, local, slot, variant, weights, *, insert=None):
     """ADBA30 copies a cached child's property through its saved member path."""
     from native_recovery import mask_registries
     u, put = native.u, native.movement.put
-    a = 0x1064000
-    u.mem_write(a, bytes(4096))
+    a = 0x1064000 if insert is None else 0x13d000
+    u.mem_write(a, bytes(0xc00))  # graph_nodes owns the clip binding table at 13DF00
     mask_registries(native, a+1024)
-    mask, bindings, desc = a+1280, a+2048, root+512
+    mask, bindings = a+1280, a+2048
     n = len(weights)
     put(mask+48, f"QII{n}f", mask+64, n, n, *weights)
     character, = struct.unpack("<Q", u.mem_read(CHARACTER+0x140, 8))
@@ -51,8 +51,13 @@ def bind_mask(native, graph, root, local, slot, variant, weights):
     put(graph+0xd0, "Q", a+448)
     put(a+464, "QII", a+512, local+1, local+1)
     put(a+512+local*4, "i", slot)
-    put(root+24, "QII", a+640, 1, 1)
-    put(a+640, "Q", desc)
+    if insert is None:
+        desc = root+512
+        put(root+24, "QII", a+640, 1, 1)
+        put(a+640, "Q", desc)
+    else:
+        desc, position = insert
+        original, = struct.unpack("<Q", u.mem_read(desc+16, 8))
     put(desc, "Q", native.base+0x19de0e8)
     put(desc+16, "Q", bindings)
     put(desc+40, "B", 1)
@@ -60,6 +65,16 @@ def bind_mask(native, graph, root, local, slot, variant, weights):
     put(bindings+64, "Q", native.base+0x19d35c8)
     put(bindings+64+28, "ibB", local, -1, 1)
     native.call(0xaffaf0, bindings, desc)
+    if insert is not None:
+        # Keep the existing cached child and insert the resolved pointer
+        # among its scalar bindings before ADBA30 walks the full array.
+        data, count = struct.unpack("<QI", u.mem_read(original+16, 12))
+        assert 0 <= position <= count <= 3
+        start = data+40*position
+        u.mem_write(start+40, bytes(u.mem_read(start, 40*(count-position))))
+        u.mem_write(start, bytes(u.mem_read(bindings+64, 40)))
+        put(original+24, "II", count+1, count+1)
+        put(desc+16, "Q", original)
     return mask
 
 

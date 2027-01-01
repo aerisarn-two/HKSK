@@ -73,6 +73,9 @@ Benthic Lurker also complete both routes (32 of 49). This is a supplied
 allocator condition; the probe does not measure live heap contents.
 `BSIStateManagerModifier` brings both routes to 35 of 49, adding
 Spriggan, Vampire Lord and Werewolf Beast.
+Fixed machine arms alongside weight-controlled masked clips bring both
+routes to 37 of 49, adding Riekling and Hagraven. The startup inputs
+leave the dialogue weights at their saved defaults.
 
 | Scope | Evidence | What a pass does not establish |
 |---|---|---|
@@ -4602,9 +4605,15 @@ can also supply the final subtraction descriptor. Selecting an additive
 arm disables subtraction immediately. Top-level `weights` are products
 along each leaf path.
 
-For a blender child whose only binding is `boneWeights`, a fixed character
+For a blender child with a `boneWeights` binding, a fixed character
 property replaces the saved mask, even if the descriptor already contains
-one. `AFFAF0` resolves the member, `ADBACC` dispatches the child copy and
+one. This binding may appear before, between or after scalar `weight`
+and `worldFromModelWeight` bindings. `CopyProperty` records the local
+character property index separately from `Copy` variable indices. The
+pointer is immutable in this model; copying continues even on inactive
+slots. An independent machine with a fixed positive weight keeps its
+clock while its sibling clips enter and retire.
+`AFFAF0` resolves the member, `ADBACC` dispatches the child copy and
 `B1EFAC` → `B1F0A3` dereferences the character's variant index and stores
 the pointer. For instance, `weapequip.hkx` maps local slot 0 (`LeftArm`)
 to character slot 16 and variant 6 in `characters/defaultmale.hkx`. The
@@ -5215,6 +5224,7 @@ in memory for comparisons that use several groups together.
 | `ACE720`, `AF14B1`, `C41730` | [Repeated machine descriptors](native_nested.py): 224 schedules, 6,272 steps, 12,216 clocks and visitor entries, 12,864 clip updates, 2,872 effect updates, 10,680 deliveries, 864 lifecycle calls, 112 forced indices and 19,232 ordered writes. Peak pose X error 4.77e−7. Includes a bound zero-to-one weight, one- and two-clip bases, and a shared selector alternative. |
 | `65248` → `AF3BD0`/`AF3B90`, `59410/11` → `63560/61` | [State tags](native_tags.py): 96 schedules across four machine owners, 1,536 exact ordered listener lists and words, 810 exact writes. Includes all exit permutations, equal priorities and values, negative priorities and an intervening external word write. The native fixture supplies one interned `iState` bucket and preallocated character storage. |
 | `BE534A`, `AF40F1`, `BB2D00`, `BB2D60`, `AD21E0` | [State managers](native_istate.py): 20 live schedules, 370 updates, 100 exact stores. Includes reversed, duplicate and unresolved rows, changing inputs, cuts, fades, interrupted entries, retirement and recloning. Binding offsets and machine identity maps supplied. |
+| `ADBACC`, `B1EFAC`, `B1F0A3`, `B01DF0` | [Mixed descriptor bindings](native_blender.py): 24 schedules, 408 snapshots with exact copy order, membership, clocks, events and four-bone poses. Local property 0 maps to character slot 3, variant 1. The probe clears the destination pointer before every update and verifies restoration even at zero weight. Includes normal and additive children, synchronization, smoothing and keep-active. |
 | `63130–40`, `58510`, `65237` | [Cyclic direction](native_tree.py): 64 schedules, 1,600 exact snapshots including 204 in the crossing mode, 8,824 active records, 1,600 markers, 1,328 seeks, 4,066 visitor entries and 6,400 exact local transforms. Includes direct clips, nested ladders, shared and disjoint directions, zero duration, repeated and reversed fades. |
 | `B018D9`, `B021B0`, `63140` | [Jump compass](native_tree.py): 48 schedules, 1,584 snapshots, 384 crossings, 7,088 active records, 3,432 clip updates, 928 seeks, 2,636 visitor entries and 6,336 local transforms exact. Master 0 has zero pose weight in 976 snapshots. Reactivating the frozen compass clears its previous descriptor membership, including for clips still active on the other path. |
 | `BBAEB0`, `BBAF10`, `BBB160` | [One-shot assignments](native_evaluate.py): 96 schedules, 2,496 steps, 128 initial and 1,472 subsequent ordered writes exact. Entry only, exit only, paired, direct and listed, in-place and cloned. Includes 88 steps with multiple private calls. |

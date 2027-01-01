@@ -16,7 +16,7 @@ public sealed class BlenderBindings
     private readonly List<(int Index, string Path, int Child)> copies = [];
     private readonly List<(int Index, string Path)>[] clipCopies;
     private readonly Dictionary<int, float> fractions = [];
-    public IEnumerable<int> Indices => copies.Select(c => c.Index)
+    public IEnumerable<int> Indices => copies.Where(c => c.Path != "boneWeights").Select(c => c.Index)
         .Concat(clipCopies.SelectMany(list => list.Select(c => c.Index)));
 
     internal float[]?[] Masks { get; } = [];
@@ -31,6 +31,15 @@ public sealed class BlenderBindings
             foreach (var b in set.m_bindings)
             {
                 int index = b.m_variableIndex;
+                if (target is hkbBlenderGeneratorChild && b.m_memberPath == "boneWeights" &&
+                    set.m_indexOfBindingToEnable == -1 && seen.Add(b.m_memberPath))
+                {
+                    // B1F0A3 replaces even a non-null placeholder. Resolve the
+                    // immutable pointer once, retaining its slot in the copy pass.
+                    Masks[child] = Properties.BoundBoneWeights(b, variables, properties);
+                    copies.Add((index, b.m_memberPath, child));
+                    continue;
+                }
                 if (!paths.Contains(b.m_memberPath) || !seen.Add(b.m_memberPath) ||
                     set.m_indexOfBindingToEnable != -1 || b.m_bitIndex != -1 ||
                     b.m_bindingType != (sbyte)BindingType.BINDING_TYPE_VARIABLE ||
@@ -97,18 +106,14 @@ public sealed class BlenderBindings
         var root = (hkbBlenderGenerator)generator;
         Masks = new float[]?[root.m_children.Count];
         clipCopies = root.m_children.Select(_ => new List<(int, string)>()).ToArray();
-        bool parametric = (root.m_flags & 16) != 0;
+        bool parametric = ((BlenderFlags)root.m_flags & BlenderFlags.Parametric) != 0;
         Add(root, -1, parametric ? ["referencePoseWeightThreshold", "blendParameter"] : ["referencePoseWeightThreshold"]);
         for (int i = 0; i < root.m_children.Count; i++)
         {
             var child = root.m_children[i];
-            // ADBACC -> B1F0A3 replaces the descriptor pointer, including
-            // non-null saved placeholders. The character mask is immutable.
-            if (child.m_variableBindingSet is { m_bindings: [{ m_memberPath: "boneWeights" }] } set)
-                Masks[i] = Properties.BoundBoneWeights(set, "boneWeights", variables, properties);
-            else
+            Add(child, i, parametric ? ["worldFromModelWeight"] : ["weight", "worldFromModelWeight"]);
+            if (Masks[i] == null)
             {
-                Add(child, i, parametric ? ["worldFromModelWeight"] : ["weight", "worldFromModelWeight"]);
                 Add(child.m_boneWeights, i);
                 Masks[i] = child.m_boneWeights?.m_boneWeights.ToArray();
             }
@@ -154,6 +159,11 @@ public sealed class BlenderBindings
         float[] keys = [.. previous.Keys], world = [.. previous.WorldWeights];
         foreach (var (index, path, child) in copies)
         {
+            if (path == "boneWeights")
+            {
+                order.Add(new(BlenderAction.CopyProperty, index));
+                continue;
+            }
             order.Add(new(BlenderAction.Copy, index));
             float value = variables.Real(index);
             if (!float.IsFinite(value)) throw new InvalidDataException($"Invalid binding value for {path}.");

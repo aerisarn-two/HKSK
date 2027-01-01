@@ -36,10 +36,10 @@ public sealed partial class BlenderPlayer
                 !live.Children.All(Supported) || !float.IsFinite(node.m_fTransitionDuration) ||
                 node.m_EventToFreezeBlendValue.m_payload != null || node.m_EventToCrossBlend.m_payload != null)
                 throw new NotSupportedException($"Expected an unbound synchronized compass with ordinary speed ladders: {node.m_name}.");
-            var clone = new Branch(id-1, b.m_name, b.m_flags, b.m_indexOfSyncMasterChild, b.m_minCyclicBlendParameter,
+            var clone = new Branch(id-1, b.m_name, (BlenderFlags)b.m_flags, b.m_indexOfSyncMasterChild, b.m_minCyclicBlendParameter,
                 b.m_maxCyclicBlendParameter, live.Inputs, null) { Children = live.Children, Compass = true };
             live.Compass = true;
-            return new Branch(id, node.m_name, 1, -1, 0, 0,
+            return new Branch(id, node.m_name, BlenderFlags.Synchronize, -1, 0, 0,
                 new(0, node.m_fBlendParameter, [], [1, 1]), new(node, variables))
                 { Children = [live, clone], Cyclic = new(node, live, clone) };
         }

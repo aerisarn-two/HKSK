@@ -6,9 +6,14 @@ using HKX2;
 namespace HKSK.Simulation;
 
 public sealed record BlenderChild(MotionClip Clip, float Key, float WorldWeight = 1, float[]? Mask = null);
+[Flags]
+public enum BlenderFlags
+{
+    None = 0, Synchronize = 1, SmoothWeights = 4, KeepActive = 8, Parametric = 16, Cyclic = 32
+}
 public readonly record struct BlenderDelta(int Child, float Seconds);
-public enum BlenderAction { Copy, Update, Blend, Activate, Deactivate, Seek, Select }
-/// <summary>Copy indexes graph variables. Other actions index leaves from 0, groups from −1 down.</summary>
+public enum BlenderAction { Copy, Update, Blend, Activate, Deactivate, Seek, Select, CopyProperty }
+/// <summary>Copy indexes variables, CopyProperty local character properties. Other actions index leaves from 0, groups from −1 down.</summary>
 public readonly record struct BlenderOperation(BlenderAction Action, int Index, float Seconds = 0);
 public sealed record BlenderNodeState(int Index, string Name, float Frequency, float SyncTime,
     int[] Children, float[] Weights, BlenderInputs? Inputs)
@@ -212,7 +217,7 @@ public sealed partial class BlenderPlayer
         public override void Copy(List<BlenderOperation> order) { }
     }
 
-    private sealed class Branch(int index, string name, int flags, int master, float minimum, float maximum,
+    private sealed class Branch(int index, string name, BlenderFlags flags, int master, float minimum, float maximum,
         BlenderInputs inputs, BlenderBindings? bindings) : Node(index, name)
     {
         public readonly BlenderBindings? Bindings = bindings;
@@ -241,9 +246,9 @@ public sealed partial class BlenderPlayer
         public Node[] Children = [];
         public int[] Slots = [];
         public float[] Weights = [];
-        public bool Synchronized => (flags & 1) != 0;
-        public bool KeepActive => (flags & 8) != 0;
-        public bool Parametric => (flags & 16) != 0;
+        public bool Synchronized => (flags & BlenderFlags.Synchronize) != 0;
+        public bool KeepActive => (flags & BlenderFlags.KeepActive) != 0;
+        public bool Parametric => (flags & BlenderFlags.Parametric) != 0;
         public int Master => master;
 
         public void Validate(bool needsSync)
@@ -264,7 +269,9 @@ public sealed partial class BlenderPlayer
                 !(Inputs.Threshold >= 0 && float.IsFinite(Inputs.Threshold)) ||
                 Inputs.WorldWeights.Any(w => !(w >= 0 && w <= 1)))
                 throw new ArgumentException("Expected valid blender children, master, threshold and world weights.");
-            if ((flags & ~(1 | 4 | 8 | 16 | 32)) != 0 || (flags & 48) == 32)
+            const BlenderFlags supported = BlenderFlags.Synchronize | BlenderFlags.SmoothWeights |
+                BlenderFlags.KeepActive | BlenderFlags.Parametric | BlenderFlags.Cyclic;
+            if ((flags & ~supported) != 0 || !Parametric && (flags & BlenderFlags.Cyclic) != 0)
                 throw new NotSupportedException($"Unsupported blender flags {flags}.");
         }
 
@@ -292,10 +299,10 @@ public sealed partial class BlenderPlayer
             var (_, at, keys, _) = Inputs;
             if (keys.Length != Children.Length || !keys.All(float.IsFinite) || !float.IsFinite(at))
                 throw new ArgumentException("Supply one finite key per child and a finite parameter.");
-            bool cyclic = (flags & 32) != 0;
+            bool cyclic = (flags & BlenderFlags.Cyclic) != 0;
             Weights = Parametric
                 ? GeneratorBlend.Parametric(keys, at, cyclic ? minimum : null, cyclic ? maximum : null)
-                : keys.Select(v => GeneratorBlend.Weight(v, (flags & 4) != 0)).ToArray();
+                : keys.Select(v => GeneratorBlend.Weight(v, (flags & BlenderFlags.SmoothWeights) != 0)).ToArray();
             if (Weights.All(w => w == 0))
                 throw new NotSupportedException("A material replay requires a contributing child.");
             if (Compass || Split) PreviousSlots = Slots;
@@ -411,7 +418,7 @@ public sealed partial class BlenderPlayer
 
     private static Branch Direct(BlenderChild[] children, int flags, float parameter,
         int master, float minimum, float maximum, float threshold) =>
-        new(-1, "root", flags, master, minimum, maximum, new(threshold, parameter,
+        new(-1, "root", (BlenderFlags)flags, master, minimum, maximum, new(threshold, parameter,
             children.Select(c => c.Key).ToArray(), children.Select(c => c.WorldWeight).ToArray()), null)
         {
             Children = children.Select((c, i) => new Leaf(i, c.Clip, null, i) { Mask = c.Mask }).ToArray()
@@ -513,8 +520,8 @@ public sealed partial class BlenderPlayer
         bool selectedOverlay = targetMachine != null && root is hkbManualSelectorGenerator manualRoot &&
             manualRoot.m_generators.Any(g => g is BSBoneSwitchGenerator);
         bool pair = create != null && (ActiveGenerators.ParallelMachines(root) || ActiveGenerators.SelectsMachines(root));
-        var independent = create != null && root is hkbBlenderGenerator slots && ActiveGenerators.FixedSlots(slots)
-            ? slots.m_children.Select(c => c.m_generator).OfType<hkbStateMachine>().ToHashSet() : null;
+        var independent = create != null && root is hkbBlenderGenerator
+            ? ActiveGenerators.FixedMachines(root).ToHashSet(ReferenceEqualityComparer.Instance) : null;
         bool directional = create != null && ActiveGenerators.DirectionalTarget(root) != null;
         if (directional && entry != null)
             throw new NotSupportedException($"Forced directional machine entry on {root.m_name}.");
@@ -650,7 +657,8 @@ public sealed partial class BlenderPlayer
             if (node is not hkbBlenderGenerator b)
                 throw new NotSupportedException($"Unsupported live generator: {node.m_name} ({node.GetType().Name}).");
             var bindings = new BlenderBindings(b, variables, properties);
-            var branch = new Branch(--group, b.m_name, b.m_flags, b.m_indexOfSyncMasterChild,
+            var flags = (BlenderFlags)b.m_flags;
+            var branch = new Branch(--group, b.m_name, flags, b.m_indexOfSyncMasterChild,
                 b.m_minCyclicBlendParameter, b.m_maxCyclicBlendParameter,
                 new(b.m_referencePoseWeightThreshold, b.m_blendParameter,
                     b.m_children.Select(c => c.m_weight).ToArray(),
@@ -674,7 +682,7 @@ public sealed partial class BlenderPlayer
             // A selector may reach the same synchronized ladder directly
             // or under a masked blender. Keep the whole timing parent;
             // its individual controls are private to the ladder.
-            if (controls != null && b.m_flags == 17 && b.m_indexOfSyncMasterChild == -1 &&
+            if (controls != null && flags == (BlenderFlags.Synchronize | BlenderFlags.Parametric) && b.m_indexOfSyncMasterChild == -1 &&
                 !b.m_subtractLastChild && b.m_children.All(c => c.m_generator is hkbClipGenerator &&
                     c.m_variableBindingSet == null))
             {
@@ -682,9 +690,10 @@ public sealed partial class BlenderPlayer
                 controls.Add(b, branch);
                 return branch;
             }
-            if ((b.m_flags is 0 or 16 && b.m_indexOfSyncMasterChild == -1 || b.m_flags == 1 && controls != null) &&
+            if ((flags is BlenderFlags.None or BlenderFlags.Parametric && b.m_indexOfSyncMasterChild == -1 ||
+                 flags == BlenderFlags.Synchronize && controls != null) &&
                 !b.m_subtractLastChild &&
-                b.m_children.All(c => (b.m_flags == 16 || c.m_weight > 0) &&
+                b.m_children.All(c => (flags == BlenderFlags.Parametric || c.m_weight > 0) &&
                     c.m_variableBindingSet is null or { m_bindings: [{ m_memberPath: "boneWeights" }] }))
                 controls ??= new(ReferenceEqualityComparer.Instance);
             else controls = null;

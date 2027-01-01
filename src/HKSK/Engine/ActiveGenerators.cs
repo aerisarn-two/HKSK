@@ -86,11 +86,24 @@ public static class ActiveGenerators
 
     // Independent descriptor edges preserve their own step, mask and
     // world weight. A nested state lookup visits them in saved order.
-    internal static bool FixedSlots(hkbBlenderGenerator b) =>
+    private static bool IndependentSlots(hkbBlenderGenerator b) =>
         b.GetType() == typeof(hkbBlenderGenerator) && b.m_flags == 0 &&
-        b.m_indexOfSyncMasterChild == -1 && !b.m_subtractLastChild &&
-        b.m_children.All(c => c.m_weight > 0 &&
-            c.m_variableBindingSet?.m_bindings.All(x => x.m_memberPath != "weight") != false);
+        b.m_indexOfSyncMasterChild == -1 && !b.m_subtractLastChild;
+
+    private static bool FixedSlot(hkbBlenderGeneratorChild c) => c.m_weight > 0 &&
+        c.m_variableBindingSet?.m_bindings.All(x => x.m_memberPath != "weight") != false;
+
+    internal static bool FixedSlots(hkbBlenderGenerator b) => IndependentSlots(b) && b.m_children.All(FixedSlot);
+
+    // Clip membership may change without retiring a machine on a different
+    // edge. Only the machine's own weight needs to stay positive.
+    internal static IEnumerable<hkbStateMachine> FixedMachines(hkbGenerator node)
+    {
+        if (node is not hkbBlenderGenerator b || !IndependentSlots(b)) yield break;
+        foreach (var child in b.m_children)
+            if (FixedSlot(child) && Unwrap(child.m_generator) is hkbStateMachine machine)
+                yield return machine;
+    }
 
     // The same attack contributes directly and as the first child of a
     // masked pair. The second child supplies independent locomotion.
@@ -188,11 +201,7 @@ public static class ActiveGenerators
         if (DirectionalTarget(node) is { } direction) return direction;
         if (node is hkbBlenderGenerator pair && ParallelMachines(pair))
             return (hkbStateMachine)pair.m_children[1].m_generator!;
-        if (node is hkbBlenderGenerator fixedSlots && FixedSlots(fixedSlots))
-        {
-            var last = fixedSlots.m_children.Select(c => c.m_generator).OfType<hkbStateMachine>().LastOrDefault();
-            if (last != null) return last;
-        }
+        if (node is hkbBlenderGenerator && FixedMachines(node).LastOrDefault() is { } last) return last;
         // A clip has no descriptor to overwrite the first arm's entry.
         // BlenderBindings resolves a fixed mask before the first pose.
         if (node is hkbBlenderGenerator blend && FixedPair(blend) &&
@@ -535,9 +544,6 @@ public static class ActiveGenerators
         seen.Remove(node);
     }
 
-    /// <summary>From the runtime's own <c>BlenderFlags</c>.</summary>
-    private const int FlagParametric = 16, FlagParametricCyclic = 32;
-
     /// <summary>
     /// How much of each child a blend takes, which is what decides which animation
     /// is sampled and therefore how fast the creature travels.
@@ -566,10 +572,11 @@ public static class ActiveGenerators
             weights[i] = Bindings.RealOf(
                 children[i], "weight", children[i].m_weight, variables, properties);
 
-        if ((blend.m_flags & FlagParametric) == 0)
+        var flags = (BlenderFlags)blend.m_flags;
+        if ((flags & BlenderFlags.Parametric) == 0)
         {
             for (int i = 0; i < weights.Length; i++)
-                weights[i] = GeneratorBlend.Weight(weights[i], (blend.m_flags & 4) != 0);
+                weights[i] = GeneratorBlend.Weight(weights[i], (flags & BlenderFlags.SmoothWeights) != 0);
             float total = weights.Sum();
             for (int i = 0; i < shares.Length; i++)
                 shares[i] = total > 0f ? weights[i] / total : 0f;
@@ -578,7 +585,7 @@ public static class ActiveGenerators
         }
 
         float at = Bindings.RealOf(blend, "blendParameter", blend.m_blendParameter, variables, properties);
-        return (blend.m_flags & FlagParametricCyclic) == 0
+        return (flags & BlenderFlags.Cyclic) == 0
             ? GeneratorBlend.Parametric(weights, at)
             : GeneratorBlend.Parametric(weights, at, blend.m_minCyclicBlendParameter, blend.m_maxCyclicBlendParameter);
     }

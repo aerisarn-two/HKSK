@@ -666,6 +666,45 @@ public sealed class MachineRuntimeTests
     }
 
     [Fact]
+    public void VariableClipMembershipKeepsWrappedMachineAndItsClock()
+    {
+        var words = Variables.Of(("weight", 0f));
+        var child = Machine();
+        child.m_states[0].m_generator!.m_name = "base";
+        var root = Machine();
+        root.m_states[0].m_generator = new hkbBlenderGenerator
+        {
+            m_indexOfSyncMasterChild = -1,
+            m_children = [new()
+            {
+                m_generator = new hkbClipGenerator { m_name = "layer" }, m_weight = 1,
+                m_variableBindingSet = new() { m_indexOfBindingToEnable = -1,
+                    m_bindings = [new() { m_memberPath = "weight", m_bitIndex = -1 }] }
+            }, new()
+            {
+                m_weight = 1, m_worldFromModelWeight = 1,
+                m_generator = new hkbModifierGenerator { m_generator = child,
+                    m_modifier = new hkbModifierList { m_enable = true } }
+            }]
+        };
+        var rig = new Skeleton { Name = "test", Bones = [new Bone("root", -1, BoneTransform.Identity)] };
+        var player = new MachinePlayer(root, words, c => new(c.m_name, rig, new()
+        {
+            Duration = 1, TrackCount = 1, FrameCount = 2, FrameDuration = 1,
+            Transforms = [BoneTransform.Identity, BoneTransform.Identity]
+        }), int.Parse);
+        for (int step = 1; step <= 4; step++)
+        {
+            words.Set(0, step == 3 ? 0f : .75f);
+            var frame = player.StepWrapper(.125f);
+            Assert.Empty(frame.NestedLifetimes);
+            Assert.Equal(step is 2 or 3 ? new[] { "layer", "base" } : ["base"], frame.ClipUpdates.Select(c => c.Clip));
+            Assert.Equal(step*.125f, player.ActiveClocks.Single(c => c.Clip == "base").Local);
+        }
+        Assert.Equal(0, player.ActiveClocks.Single(c => c.Clip == "layer").Local);
+    }
+
+    [Fact]
     public void MixedFadeTransfersOnlyTheCommonMachineWhenItsIndexChanges()
     {
         var root = Machine(new Edge { m_eventId = 7, m_toStateId = 1,

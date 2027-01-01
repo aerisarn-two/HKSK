@@ -2175,6 +2175,9 @@ internal static class NativeComparison
         }
     }
 
+    private static void MaskedBindings(JsonElement cases, Action<string, double, double, double> check) =>
+        Blenders(cases, OverlayRig(), check);
+
     private static void Blenders(JsonElement cases, Skeleton rig, Action<string, double, double, double> check)
     {
         int index = 0;
@@ -2241,8 +2244,35 @@ internal static class NativeComparison
                 };
                 if (rates)
                     foreach (var child in root.m_children) child.m_generator!.m_variableBindingSet = Bind("playbackSpeed");
+                Properties? properties = null;
+                if (test.TryGetProperty("mask", out var mask))
+                {
+                    var pointer = new hkbVariableInfo { m_type = (sbyte)VariableType.VARIABLE_TYPE_POINTER };
+                    variables = Variables.Of(new hkbBehaviorGraph { m_data = new()
+                    {
+                        m_stringData = new() { m_characterPropertyNames = ["mask"] },
+                        m_characterPropertyInfos = [pointer],
+                        m_variableInfos = Enumerable.Range(0,count).Select(_ => new hkbVariableInfo
+                            { m_type = (sbyte)VariableType.VARIABLE_TYPE_REAL }).ToArray()
+                    } });
+                    properties = Properties.Of(new hkbCharacterData
+                    {
+                        m_stringData = new() { m_characterPropertyNames = ["a","b","c","mask"] },
+                        m_characterPropertyInfos = [new(),new(),new(),pointer],
+                        m_characterPropertyValues = new()
+                        {
+                            m_wordVariableValues = [new(),new(),new(),new() { m_value = 1 }],
+                            m_variantVariableValues = [new hkbBoneWeightArray(),new hkbBoneWeightArray
+                                { m_boneWeights = mask.GetProperty("weights").Deserialize<float[]>()! }]
+                        }
+                    });
+                    root.m_children[1].m_variableBindingSet!.m_bindings.Insert(mask.GetProperty("position").GetInt32(),
+                        new() { m_memberPath = "boneWeights", m_bitIndex = -1,
+                            m_bindingType = (sbyte)BindingType.BINDING_TYPE_CHARACTER_PROPERTY });
+                }
                 Set(initial);
-                return BlenderPlayer.FromGenerator(root, variables, c => children[int.Parse(c.m_name)].Clip);
+                return BlenderPlayer.FromGenerator(root, variables, c => children[int.Parse(c.m_name)].Clip,
+                    properties: properties);
             }
             var player = bound ? BoundPlayer() : new BlenderPlayer(children, flags, initial[0].GetSingle(), master,
                 threshold: test.GetProperty("threshold").GetSingle());
@@ -2307,6 +2337,8 @@ internal static class NativeComparison
                         throw new InvalidDataException($"Blender {index}, step {step}, native {row.GetProperty("order")}, " +
                             $"managed {string.Join(", ", result.Order)}");
                     check("58522 copy order", result.Order.Length, order.Length, 0);
+                    if (test.TryGetProperty("mask", out _))
+                        check("B1F0A3 mixed mask copies", result.Order.Count(o => o.Action == BlenderAction.CopyProperty), 1, 0);
                 }
                 Match("59534 activation", "entered", result.Activated);
                 Match("59534 deactivation", "exited", result.Deactivated);
@@ -14686,6 +14718,7 @@ internal static class NativeComparison
         Graphs(data.GetProperty("linkedEffects"), rig, Check);
         Graphs(data.GetProperty("stockGlobalFlags"), rig, Check);
         Blenders(data.GetProperty("blenders"), rig, Check);
+        MaskedBindings(data.GetProperty("maskedBindings"), Check);
         NativeTreeComparison.Run(data.GetProperty("trees"), rig, Check);
         NativeTreeComparison.Selectors(data.GetProperty("selectorBindings"), Check);
         NativeTreeComparison.Run(data.GetProperty("selectorTrees"), rig, Check);
@@ -15798,7 +15831,7 @@ internal static class NativeComparison
         Console.WriteLine($"PE {data.GetProperty("sha256")}");
         foreach (var (key, stat) in stats)
             Console.WriteLine($"{key}: {stat.Count} comparisons, peak error {stat.Peak:G6}");
-        return stats.Count == (stock ? 1242 : 1220) && stats.All(s => s.Value.Count > 0 &&
+        return stats.Count == (stock ? 1243 : 1221) && stats.All(s => s.Value.Count > 0 &&
             s.Value.Peak < (s.Key == "composed clocks" ? 1e-5 : 2e-6)) ? 0 : 1;
     }
 
