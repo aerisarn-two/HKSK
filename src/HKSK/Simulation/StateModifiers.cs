@@ -102,6 +102,9 @@ internal sealed class StateModifiers
         bool fixedWriters = context != null && (Writer(wrapper.m_modifier) ||
             wrapper.m_modifier is hkbModifierList { m_enable: true, m_variableBindingSet: null } fixedList &&
             fixedList.m_modifiers.All(Writer));
+        bool latchList = wrapper.m_modifier is hkbModifierList { m_enable: true, m_variableBindingSet: null } latches &&
+            latches.m_modifiers.All(m => m is BSIsActiveModifier { m_enable: true } &&
+                m.m_variableBindingSet?.m_indexOfBindingToEnable is null or -1);
         if (!fixedWriters && context != null && wrapper.m_modifier is hkbModifierList { m_enable: true, m_variableBindingSet: null } list &&
             list.m_modifiers.All(m => Writer(m) || m is hkbEventDrivenModifier gate && Writer(gate.m_modifier)))
             assignments = new(words);
@@ -817,7 +820,8 @@ internal sealed class StateModifiers
                         if (pass == ModifierPass.Update && assignments.Updated.Add(node))
                             actions?.Invoke(pass, dt, suppressed, true);
                     });
-                else if (context != null && node is BSIsActiveModifier latch && ReferenceEquals(node, wrapper.m_modifier))
+                else if (context != null && node is BSIsActiveModifier latch &&
+                    (ReferenceEquals(node, wrapper.m_modifier) || latchList))
                 {
                     ExclusiveNodes.Remove(latch);
                     // B03E71 executes once per surviving wrapper, not per

@@ -407,12 +407,23 @@ def wrap(native, graph, states, spec, arena_start=0x134010):
     probe = Probe(native, words, timers, gates, enabled, prop)
     if "latchOwners" in spec:
         targets = {}
+        lists = set()
         for root, owner in zip(wrappers, spec["latchOwners"], strict=True):
-            latch = wrappers[owner]+768
-            put(root+72, "Q", latch)
-            targets[latch] = str(owner)
+            members = owner if isinstance(owner, list) else [owner]
+            nodes = [wrappers[j]+768 for j in members]
+            for latch, j in zip(nodes, members):
+                put(latch+48, "Q", spec.get("latchFlags", 0))
+                targets[latch] = str(j)
+            path = nodes[0]
+            if isinstance(owner, list):
+                path = root+256
+                lists.add(path)
+                put(path+48, "Q", 1)
+                put(path+80, "QII", path+96, len(nodes), len(nodes))
+                put(path+96, f"{len(nodes)}Q", *nodes)
+            put(root+72, "Q", path)
         if spec["clone"]:
-            probe.clone_nodes(graph, {SM, *states, *wrappers}, targets, 2)
+            probe.clone_nodes(graph, {SM, *states, *wrappers, *lists}, targets, 2)
     elif spec.get("clone"):
         nodes = {SM, *states, *wrappers, *gates}
         nodes.update(root + offset for root in wrappers for offset in (256, 512, 768))
@@ -446,6 +457,21 @@ def latch_vectors(native, generate=False):
         spec = dict(latch=True, latchOwners=owners, clone=clone, reverse=False, slot=slot, alarm=1, event=60)
         if generate:
             spec["generateLatch"] = True
+        shapes = [(d, r, [(0, .125), (1, .7*d)]) for d, r in ((1, 1), (1.2, .75), (1.375, 1.3), (2, 1))]
+        frames = [([1] if i in schedule else [], .0625, i % 2) for i in range(20)]
+        yield graph_steps(native, [(0, 5), (.35, 25)], frames, [0, .2, .125, .25],
+                          seconds=0 if fade is None else .25, flags=[fade or 0]*4, mode=1,
+                          sync=shapes, modifiers=spec)
+
+
+def latch_lists(native):
+    """Fixed lists and direct wrappers alias the same saved latches."""
+    for owners, clone, flags, fade, schedule in itertools.product(
+            ([0, [0], 0, [0]], [[0], 0, [1], 0], [[0], [1], [0], [1]],
+             [0, [1, 0], [0, 1], 1], [[0, 1, 2], [2, 1, 0], 1, [1, 2]]),
+            (False, True), (0, 2), (None, 0, 2), ((1, 6, 8), (2, 3, 4), (1, 7, 13))):
+        spec = dict(latch=True, latchOwners=owners, latchFlags=flags,
+                    clone=clone, reverse=False, slot=0, alarm=1, event=60, generateLatch=True)
         shapes = [(d, r, [(0, .125), (1, .7*d)]) for d, r in ((1, 1), (1.2, .75), (1.375, 1.3), (2, 1))]
         frames = [([1] if i in schedule else [], .0625, i % 2) for i in range(20)]
         yield graph_steps(native, [(0, 5), (.35, 25)], frames, [0, .2, .125, .25],

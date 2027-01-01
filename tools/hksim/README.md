@@ -1081,7 +1081,7 @@ Use a timer, `BSIsActiveModifier`,
 `hkbGetUpModifier`, `BSRagdollContactListenerModifier`, `hkbFootIkControlsModifier`, `hkbFootIkModifier`
 or a list of these. Use distinct nodes
 across active branches except for fixed-enabled `BSIsActiveModifier` nodes
-directly owned by wrappers, and fixed, enabled, unbound ragdoll drives
+owned by wrappers or their fixed latch lists, and fixed, enabled, unbound ragdoll drives
 and keyframe masks without target rows in cloned graphs. The replay rejects unsupported modifiers,
 event payloads, bit fields and property bindings other than BOOL `enable` and REAL foot control gains.
 
@@ -1130,6 +1130,14 @@ publishes on every generation. The 144 schedules with `C41730` produced
 5,842 writes, 2,002 of them during generation. The mixed blender fixture
 checks both saved bits and both execution modes: 448 schedules, 11,200
 steps and 12,224 latch writes, including 2,320 during generation.
+
+`latchLists` compares 180 schedules with direct latches and fixed lists
+of one to three latches. Distinct nodes write the same BOOL, including
+opposite values and reversed list order. Sharing a saved latch between
+lists or with a direct wrapper retains one update and one final release.
+Generation still visits each surviving path. The 3,600 frames include
+7,334 ordered writes, 1,630 of them during generation. The lists here
+are distinct; sharing an entire machine subtree requires separate ownership.
 
 Inside machine-owned trees, individual clip or group arms can carry
 chains of update and event modifiers. Each modifier follows its own

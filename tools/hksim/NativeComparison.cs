@@ -856,9 +856,17 @@ internal static class NativeComparison
                     states = states.Select((node, j) => Wrap(node, spec, j)).ToArray();
                     if (spec.TryGetProperty("latchOwners", out var owners))
                     {
-                        var latches = states.Cast<hkbModifierGenerator>().Select(w => w.m_modifier).ToArray();
+                        var latches = states.Cast<hkbModifierGenerator>().Select(w => w.m_modifier!).ToArray();
+                        if (spec.TryGetProperty("latchFlags", out var latchFlags))
+                            foreach (var latch in latches) latch.m_userData = latchFlags.GetUInt64();
                         for (int j = 0; j < states.Length; j++)
-                            ((hkbModifierGenerator)states[j]).m_modifier = latches[owners[j].GetInt32()];
+                        {
+                            var owner = owners[j];
+                            ((hkbModifierGenerator)states[j]).m_modifier = owner.ValueKind == JsonValueKind.Array
+                                ? new hkbModifierList { m_enable = true, m_userData = 1,
+                                    m_modifiers = owner.EnumerateArray().Select(id => latches[id.GetInt32()]).ToArray() }
+                                : latches[owner.GetInt32()];
+                        }
                     }
                 }
                 if (trees && tree.TryGetProperty("repeatWrapper", out var repeat) && repeat.GetBoolean())
@@ -2470,7 +2478,8 @@ internal static class NativeComparison
                         !result.Writes.Select(w => w.Value ? 1 : 0).SequenceEqual(expected[3].Deserialize<int[]>()!))
                         throw new InvalidDataException($"Graph step {i}, modifiers {spec}: native {expected}, managed " +
                             JsonSerializer.Serialize(new { result.Timers, result.Writes, result.ModifierEvents }));
-                    string metric = spec.TryGetProperty("latchOwners", out _) ? "58510 shared latch" :
+                    string metric = spec.TryGetProperty("latchFlags", out _) ? "58510 shared list latch" :
+                        spec.TryGetProperty("latchOwners", out _) ? "58510 shared latch" :
                         armModifiers ? "58510 arm modifiers" : innerControls ? "58510 child controls" : stacked && !nested ? "58510 wrapper chain" :
                         spec.TryGetProperty("branches", out _) ? spec.TryGetProperty("disabled", out _) ?
                             "B09AF0 disabled gates" : enables ? "58510 bound inner gates" : "58510 sibling gates" :
@@ -15133,6 +15142,7 @@ internal static class NativeComparison
         Graphs(data.GetProperty("wrappedReturns"), rig, Check);
         Graphs(data.GetProperty("machineModifiers"), rig, Check);
         Graphs(data.GetProperty("generatedLatches"), rig, Check);
+        Graphs(data.GetProperty("latchLists"), rig, Check);
         Graphs(data.GetProperty("modifierPayloads"), rig, Check);
         Graphs(data.GetProperty("machineBranches"), rig, Check);
         Graphs(data.GetProperty("disabledGates"), rig, Check);
@@ -16354,7 +16364,7 @@ internal static class NativeComparison
         Console.WriteLine($"PE {data.GetProperty("sha256")}");
         foreach (var (key, stat) in stats)
             Console.WriteLine($"{key}: {stat.Count} comparisons, peak error {stat.Peak:G6}");
-        return stats.Count == (stock ? 1308 : 1286) && stats.All(s => s.Value.Count > 0 &&
+        return stats.Count == (stock ? 1309 : 1287) && stats.All(s => s.Value.Count > 0 &&
             s.Value.Peak < (s.Key == "composed clocks" ? 1e-5 : 2e-6)) ? 0 : 1;
     }
 
