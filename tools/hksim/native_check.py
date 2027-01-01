@@ -665,6 +665,7 @@ class Native:
                            (0xb6ce7c, 0xb6e1b0), (0xb6e281, 0xb58080), (0xb6e326, 0xb6e800),
                            (0xb5b0cd, 0xb7c220), (0xb6e2a1, 0xb58b00), (0xb6e2b3, 0xb7c320),
                            (0xb7c349, 0xb58080), (0xb7c411, 0xb7b970), (0xb7c44f, 0xb58080),
+                           (0xb7c3af, 0xb608c0), (0xb7c3bc, 0xb58080), (0xb7b9e5, 0xb7be60),
                            (0xb6cd94, 0xb7c4a0), (0xb7c4e6, 0xc1eca0), (0xb7c4ee, 0xb7c510),
                            (0xb6e5bf, 0xb67210), (0xb8928b, 0xb67210), (0x104b238, 0xb4aff0), (0x104b27a, 0xb4aff0),
                            (0xb6df23, 0xb6d390), (0xb6d78c, 0xc03d90), (0xb6d7d7, 0xc042b0),
@@ -1565,6 +1566,7 @@ def collect(native, args, output):
     result["islandSplits"] = list(splits(native))
     result["splitActivity"] = list(splits(native,activity=True))
     result["splitGrouping"] = list(splits(native,cases=1152,grouping=True))
+    result["watchdogSplits"] = list(splits(native,cases=576,grouping=True,watchdog=True))
     result["splitConsolidation"] = list(splits(native,activity=True,consolidate=True))
     result["joinedIslands"] = list(synced(native, ragdoll=True, managed=True, powered="joined"))
     result["joinedMixed"] = list(synced(native, ragdoll=True, managed=True, powered="joinedMixed"))

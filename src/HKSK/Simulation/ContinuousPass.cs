@@ -5,10 +5,17 @@ namespace HKSK.Simulation;
 /// allocator's solver pool (slot +38), independently of general memory.</summary>
 public sealed record SolverMemory(Func<PhysicsSubstep,int> Prepare, Func<int,bool> Available)
 {
+    internal Action<PhysicsSubstep,Func<int,bool>,WorldWatchdog,CancellationToken>? RecoverIslands { get; init; }
+
     internal bool Admit(PhysicsSubstep step, WorldWatchdog? watchdog, CancellationToken cancellation)
     {
         if (Available(Prepare(step))) return true;
         if (watchdog == null) return false;
+        if (RecoverIslands != null)
+        {
+            RecoverIslands(step,Available,watchdog,cancellation);
+            return true;
+        }
         // B7C320 rebuilds the budget under a nested lock. With splitting
         // disabled it probes both before and after each reduction attempt.
         int peak = Prepare(step);
@@ -23,7 +30,8 @@ public sealed record SolverMemory(Func<PhysicsSubstep,int> Prepare, Func<int,boo
     }
 }
 
-/// <summary>Optional world +78, with automatic island splitting disabled.
+/// <summary>Optional world +78. Use RigidIslands.CreateSolverMemory for
+/// automatic splitting before reduction.
 /// Reserve checks the watchdog's general memory request (allocator +40).
 /// Recover services both that refusal and interrupted collisions. Reduce
 /// receives the peak solver bytes and one-based attempt number.</summary>

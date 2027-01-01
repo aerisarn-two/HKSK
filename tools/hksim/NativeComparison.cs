@@ -7579,13 +7579,56 @@ internal static class NativeComparison
                 counters = new(0,new(select[0].GetByte(),select[1].GetByte(),0),b => history[Array.IndexOf(bodies,b)]);
             }
             int visits = 0;
-            world.SplitActive(scene.GetProperty("enabled").GetBoolean(),b => lists[b],a =>
+            IReadOnlyList<object> Entities(object a)
             {
                 int id = Array.IndexOf(actions,a);
                 calls.Add(id);
                 return queries[id];
-            },_ => visits++,(a,b) => { edges.Add(a); edges.Add(b); },compact => moves.Add(compact ? 0xb603d9 : 0xb60562),
-                counters,mapping.AddRange);
+            }
+            void Edge(int a,int b) { edges.Add(a); edges.Add(b); }
+            void Move(bool compact) => moves.Add(compact ? 0xb603d9 : 0xb60562);
+            if (scene.TryGetProperty("trace",out var trace))
+            {
+                int cursor = 0, probes = 0;
+                int target = scene.GetProperty("target").GetInt32(), cutoff = scene.GetProperty("cutoff").GetInt32();
+                void Observe(string kind, params int[] values)
+                {
+                    var item = trace[cursor++];
+                    if (item[0].GetString() != kind || item.GetArrayLength() != values.Length+2)
+                        throw new InvalidDataException($"Watchdog {seed}:{cursor} {kind} vs {item}.");
+                    string label = "B7C320 island "+kind;
+                    check(label,world.MinimumIslandSize,item[1].GetInt32(),0);
+                    for (int j = 0; j < values.Length; j++) check(label,values[j],item[j+2].GetInt32(),0);
+                }
+                IslandBudget<object> Scan(PhysicsSubstep step)
+                {
+                    var result = world.Prepare(activity:counters);
+                    var part = result.Largest!;
+                    Observe("scan",result.PeakBytes,result.TotalBytes,part.Slot,part.Flags31);
+                    return result;
+                }
+                bool Probe(int bytes)
+                {
+                    bool ok = ++probes > 1 && (bytes <= target || probes >= cutoff);
+                    Observe("probe",bytes,ok ? 1 : 0);
+                    return ok;
+                }
+                var memory = world.CreateSolverMemory(Scan,Probe,b => lists[b],Entities,_ => counters,
+                    part => { visits++; Observe("split",part.Slot); },
+                    (part,ok) => Observe("connected",part.Slot,ok ? 1 : 0),Edge,Move,mapping.AddRange);
+                var clock = new PhysicsClock(0,0,0);
+                clock.AdvanceContinuous(.125f,.125f,new(new(0,0),0,(_,_) => {},
+                    _ => check("B7C47C restored threshold",world.MinimumIslandSize,threshold.GetInt32(),0),
+                    _ => true,_ => throw new InvalidDataException(),() => throw new InvalidDataException())
+                {
+                    Memory = memory,
+                    Watchdog = new(() => true,() => throw new InvalidDataException(),
+                        (peak,attempt) => Observe("reduce",peak,attempt))
+                });
+                if (cursor != trace.GetArrayLength()) throw new InvalidDataException($"Short watchdog trace {seed}.");
+            }
+            else world.SplitActive(scene.GetProperty("enabled").GetBoolean(),b => lists[b],Entities,
+                _ => visits++,Edge,Move,counters,mapping.AddRange);
             void Match(string label, IEnumerable<int> values, JsonElement expected)
             {
                 var actual = values.ToArray();
@@ -7593,7 +7636,9 @@ internal static class NativeComparison
                     throw new InvalidDataException($"{label} seed {seed}: {string.Join(',',actual)} vs {expected}.");
                 for (int j = 0; j < actual.Length; j++) check(label,actual[j],expected[j].GetInt32(),0);
             }
-            check("B608C0 maintenance visit",visits,scene.GetProperty("visited").GetBoolean() ? 1 : 0,0);
+            check("B608C0 maintenance visit",visits,trace.ValueKind == JsonValueKind.Array
+                ? trace.EnumerateArray().Count(t => t[0].GetString() == "split")
+                : scene.GetProperty("visited").GetBoolean() ? 1 : 0,0);
             if (grouping) Match("C12900 split grouping",mapping,scene.GetProperty("remap"));
             Match("B7BFFC action queries",calls,scene.GetProperty("calls"));
             int k = 0;
@@ -13897,6 +13942,7 @@ internal static class NativeComparison
         IslandSplitCases(data.GetProperty("islandSplits"), Check);
         IslandSplitCases(data.GetProperty("splitActivity"), Check);
         IslandSplitCases(data.GetProperty("splitGrouping"), Check);
+        IslandSplitCases(data.GetProperty("watchdogSplits"), Check);
         IslandSplitCases(data.GetProperty("splitConsolidation"), Check);
         RagdollManagerCases(data.GetProperty("joinedIslands"), Check);
         RagdollManagerCases(data.GetProperty("joinedMixed"), Check);
@@ -14347,7 +14393,7 @@ internal static class NativeComparison
         Console.WriteLine($"PE {data.GetProperty("sha256")}");
         foreach (var (key, stat) in stats)
             Console.WriteLine($"{key}: {stat.Count} comparisons, peak error {stat.Peak:G6}");
-        return stats.Count == (stock ? 1164 : 1142) && stats.All(s => s.Value.Count > 0 &&
+        return stats.Count == (stock ? 1170 : 1148) && stats.All(s => s.Value.Count > 0 &&
             s.Value.Peak < (s.Key == "composed clocks" ? 1e-5 : 2e-6)) ? 0 : 1;
     }
 

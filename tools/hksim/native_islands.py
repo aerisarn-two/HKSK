@@ -241,15 +241,45 @@ def merges(native, cases=128, scheduling=False):
             yield dict(islands=specs,initial=initial,rounds=rounds)
 
 
-def splits(native, cases=256, activity=False, grouping=False, consolidate=False):
+def splits(native, cases=256, activity=False, grouping=False, consolidate=False, watchdog=False):
     """B80A80 maintenance with no time rebase. Supply unkeyed type-2
     agents, master entries and action entity queries, not a component map."""
     u,base,put = native.u,native.base,native.movement.put
     w = 0x2100000
     p,fixed,manager,callback = w+0x1000,w+0x1800,w+0x800,w+0x900
+    pool,guard,stub,sim = w+0xa00,w+0xb00,w+0xc00,w+0xd00
 
     def get(ptr,fmt="Q"):
         return struct.unpack("<"+fmt,u.mem_read(ptr,struct.calcsize("<"+fmt)))
+
+    def pressure(u,at,size,_):
+        nonlocal probes
+        reg = u.reg_read
+        if at in (base+0xaa2af0,base+0xaa2b50):
+            u.reg_write(x.UC_X86_REG_RIP,stub+2)
+            return
+        if at==base+0xb6e2b8:
+            # Stop after admission. The supplied topology has accounting
+            # records but no solver atoms or body velocity buffers.
+            u.reg_write(x.UC_X86_REG_RIP,base+0xb6e5fe)
+            return
+        minimum = get(w+0x124,"I")[0]
+        if at==base+0xb58138:
+            peak,total,part = get(reg(x.UC_X86_REG_RBX),"IIQ")
+            trace.append(["scan",minimum,peak,total,get(part+44,"H")[0],get(part+49,"B")[0]])
+        elif at==stub:
+            probes += 1
+            amount = reg(x.UC_X86_REG_EDX)
+            ok = probes>1 and (amount<=target or probes>=cutoff)
+            trace.append(["probe",minimum,amount,int(ok)])
+            u.reg_write(x.UC_X86_REG_EAX,int(ok))
+        elif at==stub+1:
+            peak,total,part = get(reg(x.UC_X86_REG_RDX),"IIQ")
+            trace.append(["reduce",minimum,peak,reg(x.UC_X86_REG_R8D)])
+        elif at==base+0xb608c0:
+            trace.append(["split",minimum,get(reg(x.UC_X86_REG_RDX)+44,"H")[0]])
+        elif at==base+0xb7c416:
+            trace.append(["connected",minimum,get(reg(x.UC_X86_REG_RDI)+44,"H")[0],reg(x.UC_X86_REG_AL)])
 
     def watch(u,at,size,_):
         if at == callback:
@@ -300,6 +330,14 @@ def splits(native, cases=256, activity=False, grouping=False, consolidate=False)
             assert not activity
             at = base+0xc12900
             stack.callback(u.hook_del,u.hook_add(UC_HOOK_CODE,watch,begin=at,end=at))
+        if watchdog:
+            assert grouping
+            for addr,count in ((base+0x325bb70,8),(0x121008,40),(0x122000,128)):
+                stack.callback(u.mem_write,addr,bytes(u.mem_read(addr,count)))
+            put(base+0x325bb70,"Q",pool)
+            put(0x121008,"QQQQQ",0x126000,16384,0x122000,0x126000,0)
+            for at in (stub,stub+1,*(base+r for r in (0xaa2af0,0xaa2b50,0xb6e2b8,0xb58138,0xb608c0,0xb7c416))):
+                stack.callback(u.hook_del,u.hook_add(UC_HOOK_CODE,pressure,begin=at,end=at))
         if consolidate:
             assert activity
             for r in (0xb62160,0xb5ef36,0xb61bf3):
@@ -347,7 +385,7 @@ def splits(native, cases=256, activity=False, grouping=False, consolidate=False)
                 put(w+0x3e5,"BB",*selection)
                 remap,counters = [],[]
             put(p+0x30,"BB",phase,flags)
-            pending = activity or seed%4 == 2
+            pending = not watchdog and (activity or seed%4 == 2)
             if pending:
                 native.call(0xb61da0,w,p)
             bodies = [w+0x2000+0x800*j for j in range(n+1)]
@@ -430,10 +468,27 @@ def splits(native, cases=256, activity=False, grouping=False, consolidate=False)
             put(p+0x48,"QII",p+0x300,len(actions),0x80000020)
             put(p+0x300,"Q"*len(actions),*actions)
             visits,calls,edges,moves = [],[],[],[]
-            native.call(0xb80a80,manager,w,w+0x2b0,limit=500000)
+            if watchdog:
+                # Enter B7C320 from the real failed solver probe. No
+                # external body removals: the pool eventually recovers.
+                trace,probes = [],0
+                target,cutoff = (0,768,1536,2560)[seed//3%4],4+seed%9
+                put(w+0x78,"Q",guard)
+                put(pool,"Q",pool+16)
+                put(pool+72,"Q",stub)
+                put(guard,"Q",guard+16)
+                put(guard+56,"Q",stub+1)
+                u.mem_write(stub,b"\xc3"*3)
+                put(sim+24,"Q",w)
+                put(sim+128,"4f",0,.125,.125,8)
+                native.call(0xb6e1b0,sim,sim+128,limit=1000000)
+                assert get(w+0x124,"I")[0]==threshold and not get(w+0x130,"I")[0]
+                assert trace[-1][-1]==1 and trace[-1][0]=="probe"
+            else:
+                native.call(0xb80a80,manager,w,w+0x2b0,limit=500000)
             ptr,count = get(w+64,"QI")
             active = get(ptr,f"{count}Q")
-            assert active[0] == p and visits in ([],[p])
+            assert active[0] == p and (watchdog or visits in ([],[p]))
             def snapshot(slot,island):
                 assert get(island+44,"H")[0] == slot
                 ptr,count = get(island+96,"QI")
@@ -468,6 +523,8 @@ def splits(native, cases=256, activity=False, grouping=False, consolidate=False)
             if grouping:
                 row.update(threshold=threshold,deactivation=deactivation,selection=selection,
                            counters=counters,remap=remap)
+            if watchdog:
+                row.update(trace=trace,target=target,cutoff=cutoff)
             if consolidate:
                 row["minimum"] = minimum
             if activity:

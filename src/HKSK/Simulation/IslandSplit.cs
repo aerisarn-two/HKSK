@@ -33,21 +33,94 @@ public sealed partial class RigidIslands<T>
         {
             var island = active[j];
             if ((island.Flags31&3) == 0) continue;
-            bool joint = island.Key is JointRagdoll;
-            if (MinimumIslandSize < 0 ||
-                (joint && (masters != null || island.Actions.Count != 0 ||
-                    activity == null && (MinimumIslandSize != 0 || (island.Flags31&12) != 0))) ||
-                agents.Track(island.Key).Any(e => e.PendingManager != null ||
-                    (joint ? e.Support?.Partner == null : e.Support != null)))
-                throw new NotSupportedException("Expected supplied topology or intact rigs with automatic dynamic contacts and grouping histories.");
+            RequireSplit(island,masters,activity);
             visit?.Invoke(island);
-            Split(island,masters,entities,edge,moved,activity,remap);
+            CheckOrSplit(island,masters,entities,edge,moved,activity,remap,false);
         }
     }
 
-    private void Split(RigidIsland<T> island, Func<T,IReadOnlyList<IslandMaster<T>>>? masters,
+    /// <summary>B7C320 solver admission with live island splitting. Prepare must
+    /// return this world's current budget, including after a split or Reduce.
+    /// Supply the same topology and activity sources as SplitActive. Observers
+    /// must not mutate the world. The threshold is restored before integration.</summary>
+    public SolverMemory CreateSolverMemory(Func<PhysicsSubstep,IslandBudget<T>> prepare, Func<int,bool> available,
+        Func<T,IReadOnlyList<IslandMaster<T>>>? masters = null, Func<object,IReadOnlyList<T>>? entities = null,
+        Func<PhysicsSubstep,IslandActivity<T>?>? activity = null, Action<RigidIsland<T>>? visit = null,
+        Action<RigidIsland<T>,bool>? connected = null, Action<int,int>? edge = null,
+        Action<bool>? moved = null, Action<IReadOnlyList<int>>? remap = null)
+    {
+        return new(step => prepare(step).PeakBytes,available) { RecoverIslands = Recover };
+
+        void Recover(PhysicsSubstep step, Func<int,bool> probe, WorldWatchdog watchdog, CancellationToken cancellation)
+        {
+            int saved = MinimumIslandSize;
+            try
+            {
+                var budget = prepare(step);
+                for (int attempt = 1; !probe(budget.PeakBytes); attempt++)
+                {
+                    cancellation.ThrowIfCancellationRequested();
+                    // B7C393 follows the current maximum, which may now
+                    // be a child. Halve only on identical owner AND peak.
+                    while (MinimumIslandSize > 0 && (Largest().Flags31&12) != 0)
+                    {
+                        cancellation.ThrowIfCancellationRequested();
+                        var before = budget;
+                        Inspect(false);
+                        budget = prepare(step);
+                        if (before.Largest == budget.Largest && before.PeakBytes == budget.PeakBytes)
+                            minimumIslandSize >>= 1;
+                    }
+                    if (probe(budget.PeakBytes)) continue;
+                    if (!Inspect(true) && MinimumIslandSize > 0)
+                    {
+                        var part = Largest();
+                        part.Flags31 = (byte)((part.Flags31&~8)|4);
+                        continue;
+                    }
+                    watchdog.Reduce(budget.PeakBytes,attempt);
+                    budget = prepare(step);
+                }
+
+                RigidIsland<T> Largest()
+                {
+                    var part = budget.Largest;
+                    if (part == null || (uint)part.Slot >= active.Count || active[part.Slot] != part || pending.Count != 0)
+                        throw new InvalidOperationException("Expected an active largest island and no pending pairs.");
+                    return part;
+                }
+                bool Inspect(bool checkOnly)
+                {
+                    var part = Largest();
+                    var state = activity?.Invoke(step);
+                    RequireSplit(part,masters,state);
+                    if (!checkOnly) visit?.Invoke(part);
+                    bool result = CheckOrSplit(part,masters,entities,edge,moved,state,remap,checkOnly);
+                    if (checkOnly) connected?.Invoke(part,result);
+                    return result;
+                }
+            }
+            finally { minimumIslandSize = saved; }
+        }
+    }
+
+    private void RequireSplit(RigidIsland<T> island, Func<T,IReadOnlyList<IslandMaster<T>>>? masters,
+        IslandActivity<T>? activity)
+    {
+        bool joint = island.Key is JointRagdoll;
+        if (MinimumIslandSize < 0 ||
+            (joint && (masters != null || island.Actions.Count != 0 ||
+                activity == null && (MinimumIslandSize != 0 || (island.Flags31&12) != 0))) ||
+            agents.Track(island.Key).Any(e => e.PendingManager != null ||
+                (joint ? e.Support?.Partner == null : e.Support != null)))
+            throw new NotSupportedException("Expected supplied topology or intact rigs with automatic dynamic contacts and grouping histories.");
+    }
+
+    // Both B7B970 and B5F3D0 call B7BE60. The connectivity-only
+    // path must not alter grouping flags, slots, actions or tracks.
+    private bool CheckOrSplit(RigidIsland<T> island, Func<T,IReadOnlyList<IslandMaster<T>>>? masters,
         Func<object,IReadOnlyList<T>>? entities, Action<int,int>? edge, Action<bool>? moved,
-        IslandActivity<T>? activity, Action<IReadOnlyList<int>>? remap)
+        IslandActivity<T>? activity, Action<IReadOnlyList<int>>? remap, bool checkOnly)
     {
         var bodies = island.Members.ToArray();
         var index = new Dictionary<T,int>(ReferenceEqualityComparer.Instance);
@@ -111,12 +184,13 @@ public sealed partial class RigidIslands<T>
             }
             return parent[0] == -bodies.Length;
         }
+        if (!checkOnly) island.Flags31 &= 0xfc;
         bool connected = Connected();
-        island.Flags31 &= 0xfc;
+        if (checkOnly) return connected;
         if (connected)
         {
             island.Flags31 &= 0xf3;
-            return;
+            return true;
         }
 
         // C126F0 numbers components by first encounter. C12AA0 swaps
@@ -137,7 +211,7 @@ public sealed partial class RigidIslands<T>
                     foreach (int k in groups[j]) ids[k] = map[j];
                 groups = Enumerable.Range(0,bodies.Length).GroupBy(k => ids[k])
                     .OrderBy(g => g.Key).Select(g => g.ToArray()).ToArray();
-                if (groups.Length == 1) return;
+                if (groups.Length == 1) return false;
             }
         }
         int largest = 0;
@@ -190,6 +264,7 @@ public sealed partial class RigidIslands<T>
             slots.Add(a);
         }
         agents.Partition(parts,solver,moved);
+        return false;
     }
 
     private int[]? Regroup(int[][] groups, T[] bodies, IReadOnlyList<IslandMaster<T>>[] entries,

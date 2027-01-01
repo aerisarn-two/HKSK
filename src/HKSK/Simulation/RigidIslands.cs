@@ -70,10 +70,11 @@ public sealed partial class RigidIslands<T> where T : class
     public IReadOnlyList<RigidIsland<T>> Active => active;
     public IReadOnlyList<RigidIsland<T>> Inactive => inactive;
     public IReadOnlyList<RigidIsland<T>?> Dirty => dirty;
+    private int minimumIslandSize;
     /// <summary>World +124 when +148 enables consolidation, otherwise zero.
     /// Split grouping uses master counts. Preparation can consolidate
     /// supplied topology, including fixed and internal agent links.</summary>
-    public int MinimumIslandSize { get; init; }
+    public int MinimumIslandSize { get => minimumIslandSize; init => minimumIslandSize = value; }
     /// <summary>B62160 observer: current island, requested size, wake path.</summary>
     public Action<RigidIsland<T>,int,bool>? Searching { get; init; }
     /// <summary>Survivor and source before an automatic merge.</summary>
