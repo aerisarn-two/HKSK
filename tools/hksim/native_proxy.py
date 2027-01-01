@@ -559,8 +559,8 @@ def grazing_scenes():
             yield frame, surfaces, (0,(-8,-2,-4,-1)[i//16%4],0), old, .125, i >= 64, 1, True
 
 
-def integration(native, multiple=False, rotating=False, quad=False, solid=False, grazing=False):
-    """1098C90 through phantom publication, using planes or a live sphere and boxes."""
+def integration(native, multiple=False, rotating=False, quad=False, solid=False, grazing=False, capsules=False):
+    """1098C90 through phantom publication, using planes or an attached caching phantom."""
     from native_machine import STUB
     from native_movement import bits
     u, base, put = native.u, native.base, native.movement.put
@@ -657,7 +657,7 @@ def integration(native, multiple=False, rotating=False, quad=False, solid=False,
             else:
                 outputs.append(read(u.reg_read(x.UC_X86_REG_RBP)+0x30, "3f4x3f4xf"))
         if solid:
-            from native_linear import dispatcher, sphere_world
+            from native_linear import dispatcher, corner_world
             assert multiple and not rotating and not quad
             table = dispatcher(native, shared)
             seed = 0
@@ -682,6 +682,9 @@ def integration(native, multiple=False, rotating=False, quad=False, solid=False,
                 elif at == base+0xb6f9f0:
                     stores.append(read(dst, "3f4x3f"))
                 elif at == base+0xcc1d30:
+                    if capsules:
+                        expected = 0x1a1a570 if "capsule" in spec else 0x1a1a370
+                        assert read(u.reg_read(x.UC_X86_REG_RCX), "Q")[0] == base+expected
                     casts[-1]["agents"].append((u.reg_read(x.UC_X86_REG_R8)-body-32)//0x400)
                 else:
                     target = collectors.index(u.reg_read(x.UC_X86_REG_RCX))
@@ -691,6 +694,7 @@ def integration(native, multiple=False, rotating=False, quad=False, solid=False,
         for at in (stub+16, base+0x1067e90, base+0xc2cf30, base+0xb9f004, base+0xb9f488):
             hooks.append(u.hook_add(UC_HOOK_CODE, observe, begin=at, end=at))
         assert not grazing or solid
+        assert not capsules or (solid and not grazing)
         origin = (3.25, -4.1, .375) if grazing else (.25, -.5, 1.25)
         primary = itertools.product(
                 (UP, (-1, 0, 0), (.6, 0, .8)), ((1, 0, -2), ZERO, (3, -1, -3)),
@@ -757,7 +761,8 @@ def integration(native, multiple=False, rotating=False, quad=False, solid=False,
                 if not frame:
                     stack.close()
                     put(controller+0x350+0x228, "QI4xI", arena+0x5000, 4, 0)
-                    spec = sphere_world(native, ctx, stack, seed, origin, surfaces, table, grazing=grazing)
+                    spec = corner_world(native, ctx, stack, seed, origin, surfaces, table,
+                                        grazing=grazing, capsules=capsules)
                     seed += 1
             if quad:
                 notices, rays, step_rays, lookups = [], [], [], []

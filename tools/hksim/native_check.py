@@ -1163,6 +1163,7 @@ def collect(native, args, output):
     result["sphereBoxes"] = list(linear_casts(native))
     result["solidCorners"] = list(native_proxy.integration(native, multiple=True, solid=True))
     result["negativeCasts"] = list(native_proxy.integration(native, multiple=True, solid=True, grazing=True))
+    result["capsuleCorners"] = list(native_proxy.integration(native, multiple=True, solid=True, capsules=True))
     result["capsulePairs"] = list(linear_casts(native, "capsules"))
     result["sphereCapsules"] = list(linear_casts(native, "sphereCapsule"))
     result["capsuleBoxSeeds"] = list(capsule_box_seeds(native))

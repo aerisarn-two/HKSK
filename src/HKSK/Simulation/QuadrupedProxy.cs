@@ -38,8 +38,23 @@ public sealed record ProxyBroadphase(float WorldTolerance, float KeepContactTole
     public void StoreSphere(FootRayScene scene, float radius, float keepDistance, Vector3 position) =>
         scene.MovePhantom(SweepBounds.Sphere(position, radius, Padding(keepDistance, false)));
 
+    /// <summary>Supply to ProxyIntegration.Step for a capsule with fixed orientation.
+    /// Each prediction or recast supplies its own start position.</summary>
+    public IEnumerable<ProxyCastHit> CastCapsule(FootRayScene scene, ProxyCapsule capsule, float keepDistance,
+        Matrix4x4 frame, ProxySweep query)
+    {
+        frame.Translation = query.Start;
+        var bounds = SweepBounds.Capsule(frame, capsule.Start, capsule.End, capsule.Radius, Padding(keepDistance, false));
+        return Cast(scene, bounds, keepDistance, frame, query);
+    }
+
+    /// <summary>Publish the accepted capsule frame to the same cache after integration.</summary>
+    public void StoreCapsule(FootRayScene scene, ProxyCapsule capsule, float keepDistance, Matrix4x4 frame) =>
+        scene.MovePhantom(SweepBounds.Capsule(frame, capsule.Start, capsule.End, capsule.Radius,
+            Padding(keepDistance, false)), frame);
+
     internal IEnumerable<ProxyCastHit> Cast(FootRayScene scene, QuadrupedBody body, Matrix4x4 frame, ProxySweep query) =>
-        Cast(scene, Bounds(body, frame, false), body.Settings.KeepDistance, frame, query);
+        CastCapsule(scene, new(body.EndA, body.EndB, body.Geometry.Radius), body.Settings.KeepDistance, frame, query);
 
     private IEnumerable<ProxyCastHit> Cast(FootRayScene scene, SweepBounds box, float keepDistance,
         Matrix4x4 frame, ProxySweep query)

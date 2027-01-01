@@ -1253,6 +1253,15 @@ The fixture supplies collector history storage, body velocities and the
 steep step decision. The native box constructor (`B36FE0`) writes shape type
 4; type 3 would take the triangle branch in `10DD570`.
 
+For a capsule with fixed orientation, initialize with `SweepBounds.Capsule`
+and use `q => broadphase.CastCapsule(scene, capsule, settings.KeepDistance,
+frame, q)`. Each cast replaces the translation with `q.Start`. Set
+`frame.Translation = result.Position` before calling
+`broadphase.StoreCapsule(scene, capsule, settings.KeepDistance, frame)`.
+`capsuleCorners` tests both movers against two to four oriented capsules,
+retaining the phantom, manifold and previous proposal over three frames.
+The targets have fixed transforms and supplied surface velocities.
+
 The standard dispatcher with the world extension (`104AB4E`, `104D647`)
 uses 18 alternate types and 47 slots with optional hooks absent. The
 `B66850` phantom reads `+2B0[32*A+B]` and calls the factory at
@@ -3327,6 +3336,7 @@ when `/tmp` is a RAM filesystem.
 | `CC1D30`, `C86A90`, `B3B650` | [Sphere-box casts](native_linear.py): 4,096 calls, 6,589 closest-point evaluations, 1,578 start contacts and 2,272 swept hits. Both collectors fired in 1,002 cases, including 91 with different normals. All sample positions, distances, normals and fractions exact. |
 | `1098C90`, `B661D0`, `CC1D30`, `10DD570` | [Solid corners](native_proxy.py): 512 worlds, 1,536 frames, 5,405 bounds, 3,869 casts, 8,701 agent calls, 2,954 start contacts and 2,002 swept hits. All 1,939 solver advances and final publications exact, including 372 new recast contacts. |
 | `B9EB60`, `B9F220`, `BA0AE0` | [Grazing sphere](native_proxy.py): 128 worlds, 384 frames and 800 casts. All 96 negative predictive fractions and 32 negative recast fractions, contact distances, 400 solver advances and final publications exact. |
+| `C82560`, `C84A40`, `CC1D30`, `1098C90` | [Capsule corners](native_proxy.py): 512 worlds, 1,536 frames, 4,073 casts including 2,019 recasts. Exact 4,594 sphere-capsule and 4,662 capsule-pair agent visits, 2,935 initial and 1,895 swept contacts, 2,054 solver advances and 5,609 bounds. |
 | `B34430`, `C2E590`, `C7B460`, `B66850`, `CC2EF0`, `C95760` | [Agent registration and GSK seeds](native_linear.py): 2,048 capsule-box creations, all 16 initial vertex combinations and 18 box directions with negative zero. Relative frames, directions and IDs exact. Native creation (1,620 calls) and removal (917 calls) reproduced the supplied-factory solid-corner vectors byte for byte. |
 | `CC29A0`, `C95A90`, `C977D0`, `C980D0` | [Capsule-box publication](native_linear.py): 8,192 persistent queries, 828 penetration branches, 1,799 edge pairs, 3,664 contacts, 4,409 cache writes including 1,623 on misses. Exact from geometry and the preceding cache. |
 | `C95B84`, `C981E0`, `C983F0`, `C98D80` | [Capsule-box search](../../src/HKSK/Simulation/CapsuleBoxSearch.cs): 13,896 exact passes including 1,015 edge-triangle and 159 point-tetrahedron reductions, 410 triangle flips and 828 penetration decisions. All 4,409 writeback decisions exact. |

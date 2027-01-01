@@ -5584,6 +5584,9 @@ internal static class NativeComparison
             geometry.NormalThreshold, false), true, default, new(geometry, proxy.Phantom));
     }
 
+    private static ProxyCapsule ReadCapsule(JsonElement data) =>
+        new(SweepVector(data), SweepVector(data, 3), data[6].GetSingle());
+
     private sealed class AttachedStride
     {
         public readonly FootRayScene Scene;
@@ -5603,27 +5606,30 @@ internal static class NativeComparison
             var sweep = NewSweep<FootRayShape>(spec);
             FootRayShape controller = new(input.ControllerFilter, frame, _ => throw new InvalidOperationException());
             Tolerance = spec.GetProperty("tolerance").GetSingle();
-            sweep.Add(controller, capsule is { } body
-                ? SweepBounds.Capsule(frame, body.EndA, body.EndB, body.Geometry.Radius, Tolerance*.5f)
+            ProxyCapsule? source = capsule is { } body ? new(body.EndA, body.EndB, body.Geometry.Radius)
+                : spec.TryGetProperty("capsule", out var geometry) ? ReadCapsule(geometry) : null;
+            sweep.Add(controller, source is { } mover
+                ? SweepBounds.Capsule(frame, mover.Start, mover.End, mover.Radius, Tolerance*.5f)
                 : SweepBounds.Sphere(frame.Translation, .25f, Tolerance*.5f));
             foreach (var shape in input.Phantom!)
             {
                 var b = spec.GetProperty("shapes")[Id.Count][2];
                 Id.Add(shape, Id.Count);
-                sweep.Add(shape, SweepBounds.Box(new(shape.Transform, SweepVector(b), b[3].GetSingle()), Tolerance*.5f));
+                sweep.Add(shape, b.GetArrayLength() == 7
+                    ? SweepBounds.Capsule(shape.Transform, SweepVector(b), SweepVector(b, 3), b[6].GetSingle(), Tolerance*.5f)
+                    : SweepBounds.Box(new(shape.Transform, SweepVector(b), b[3].GetSingle()), Tolerance*.5f));
             }
             FootPhantomWorld world = new(sweep, controller) { InspectMove = Stores.Add };
-            if (capsule is { } solid && spec.TryGetProperty("epsilon", out var epsilon))
+            if (capsule.HasValue && spec.TryGetProperty("epsilon", out var epsilon))
             {
                 Epsilon = epsilon.GetSingle();
                 Iterations = spec.GetProperty("iterations").GetInt32();
-                ProxyCapsule source = new(solid.EndA, solid.EndB, solid.Geometry.Radius);
                 world = world with
                 {
                     CreateCapsuleBox = (shape, pose) =>
                     {
                         var b = spec.GetProperty("shapes")[Id[shape]][2];
-                        CapsuleBoxAgent agent = new(source, pose, new(shape.Transform, SweepVector(b), b[3].GetSingle()));
+                        CapsuleBoxAgent agent = new(source!.Value, pose, new(shape.Transform, SweepVector(b), b[3].GetSingle()));
                         Lifecycle.Add((Id[shape], new CapsuleBoxCache(agent.Cache.V0, agent.Cache.V1)));
                         return agent;
                     },
@@ -6158,6 +6164,7 @@ internal static class NativeComparison
     private sealed class SolidCorners(JsonElement spec, Vector3 origin)
     {
         private readonly AttachedStride world = new(spec, Matrix4x4.CreateTranslation(origin));
+        private readonly ProxyCapsule? source = spec.TryGetProperty("capsule", out var data) ? ReadCapsule(data) : null;
 
         public IEnumerable<ProxyCastHit> Cast(JsonElement surfaces, ProxySweep query, JsonElement expected,
             Action<string, double, double, double> check)
@@ -6177,12 +6184,20 @@ internal static class NativeComparison
             IEnumerable<ProxyCastHit> Agent(FootRayShape shape, ProxyLinearCast input)
             {
                 int id = world.Id[shape];
-                check("CC1D30 corner agents", id, expected.GetProperty("agents")[agents++].GetInt32(), 0);
                 var b = spec.GetProperty("shapes")[id][2];
-                ProxyBox box = new(shape.Transform, SweepVector(b), b[3].GetSingle());
+                bool capsule = b.GetArrayLength() == 7;
+                check(!capsule ? "CC1D30 corner agents" : source.HasValue ? "C84390 corner agents" : "C81C70 corner agents",
+                    id, expected.GetProperty("agents")[agents++].GetInt32(), 0);
+                ProxyClosestPoint? Closest(Matrix4x4 frame, float range)
+                {
+                    if (!capsule) return ProxyClosestPoint.SphereBox(frame.Translation, .25f,
+                        new(shape.Transform, SweepVector(b), b[3].GetSingle()), range);
+                    var target = ReadCapsule(b);
+                    return source is { } mover ? mover.Closest(frame, target, shape.Transform, range)
+                        : target.Sphere(frame.Translation, .25f, shape.Transform, range);
+                }
                 var speed = SweepVector(surfaces[id][2]);
-                var hit = input.Iterate(id, new(default, speed, default, speed == default ? 5 : 4),
-                    (frame, range) => ProxyClosestPoint.SphereBox(frame.Translation, .25f, box, range),
+                var hit = input.Iterate(id, new(default, speed, default, speed == default ? 5 : 4), Closest,
                     spec.GetProperty("epsilon").GetSingle(), spec.GetProperty("iterations").GetInt32(),
                     BitConverter.Int32BitsToSingle(0x7f7fffee), surfaces[id][3].GetInt32());
                 if (hit is not { } h) yield break;
@@ -6191,7 +6206,9 @@ internal static class NativeComparison
                 yield return h;
             }
             ProxyBroadphase sweep = new(world.Tolerance, .025f, Agent);
-            foreach (var hit in sweep.CastSphere(world.Scene, .25f, .05f, query)) yield return hit;
+            var results = source is { } mover ? sweep.CastCapsule(world.Scene, mover, .05f, Matrix4x4.Identity, query)
+                : sweep.CastSphere(world.Scene, .25f, .05f, query);
+            foreach (var hit in results) yield return hit;
             if (agents != expected.GetProperty("agents").GetArrayLength() || hits != targets.GetArrayLength() ||
                 expected.GetProperty("limit").GetSingle() != BitConverter.Int32BitsToSingle(0x7f7fffee))
                 throw new InvalidDataException($"Solid cast {query}: {agents} agents, {hits} hits: {expected}");
@@ -6200,7 +6217,8 @@ internal static class NativeComparison
         public void Store(Vector3 position, JsonElement stores)
         {
             ProxyBroadphase sweep = new(world.Tolerance, .025f, (_, _) => throw new InvalidOperationException());
-            sweep.StoreSphere(world.Scene, .25f, .05f, position);
+            if (source is { } mover) sweep.StoreCapsule(world.Scene, mover, .05f, Matrix4x4.CreateTranslation(position));
+            else sweep.StoreSphere(world.Scene, .25f, .05f, position);
             if (!world.Stores.SequenceEqual(stores.EnumerateArray().Select(SweepBox)))
                 throw new InvalidDataException($"Solid bounds: {string.Join("; ", world.Stores)} vs {stores}");
             world.Stores.Clear();
@@ -6791,6 +6809,7 @@ internal static class NativeComparison
         LinearCastCases(data.GetProperty("sphereBoxes"), Check);
         CornerCases(data.GetProperty("solidCorners"), Check);
         CornerCases(data.GetProperty("negativeCasts"), Check);
+        CornerCases(data.GetProperty("capsuleCorners"), Check);
         LinearCastCases(data.GetProperty("capsulePairs"), Check);
         LinearCastCases(data.GetProperty("sphereCapsules"), Check);
         CapsuleBoxSeeds(data.GetProperty("capsuleBoxSeeds"), Check);
@@ -7978,7 +7997,7 @@ internal static class NativeComparison
         Console.WriteLine($"PE {data.GetProperty("sha256")}");
         foreach (var (key, stat) in stats)
             Console.WriteLine($"{key}: {stat.Count} comparisons, peak error {stat.Peak:G6}");
-        return stats.Count == (stock ? 745 : 723) && stats.All(s => s.Value.Count > 0 &&
+        return stats.Count == (stock ? 747 : 725) && stats.All(s => s.Value.Count > 0 &&
             s.Value.Peak < (s.Key == "composed clocks" ? 1e-5 : 2e-6)) ? 0 : 1;
     }
 
