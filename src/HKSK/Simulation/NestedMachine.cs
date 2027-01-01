@@ -111,6 +111,7 @@ internal sealed class NestedMachine
         {
             Player = existing;
             Player.ActivationChanged = activation;
+            Runtime.ResolveArm = Player.ResolveArm;
             Runtime.Nested = Player.DestinationMachine?.Runtime;
             return;
         }
@@ -247,7 +248,7 @@ internal sealed class NestedMachine
                 sharedClock = clock;
                 return;
             }
-            var child = create(nested, entry, below: pendingBelow);
+            var child = Player.EnterMachine(create, nested, entry, pendingBelow, fade, activate);
             if (child.Player.ActiveLeaves.Any(c => root.IsActive(c) && !Player.IsActive(c)))
                 throw new NotSupportedException($"Shared descendant clip in {machine.m_name}.");
             Player.Transition(child, fade, pending.m_toStateId, activate(saved, Player));
@@ -283,7 +284,8 @@ internal sealed class NestedMachine
     }
 
     public IReadOnlyList<Crossing> Advance(float dt, float frameTime, bool suppressed, bool retiringBranch, List<ClipUpdate>? clips,
-        Action<Crossing>? cue, bool deferRetirement, bool? overlaySuppressed = null, bool wrapper = false)
+        Action<Crossing>? cue, bool deferRetirement, bool? overlaySuppressed = null, bool wrapper = false,
+        (float Step, bool Muted)? retained = null)
     {
         // When both levels retire together the old active list determines
         // the order, including the child's destination before its source.
@@ -316,7 +318,7 @@ internal sealed class NestedMachine
         if (Player.SharedGroup != null) UpdateMachine();
         else crossings = Player.Step(dt, true, steps, clips, sharedClock, suppressAll: suppressed,
             retiringBranch: retiringBranch, frameTime: frameTime, deferRetirement: deferRetirement,
-            overlaySuppressed: overlaySuppressed, wrapper: wrapper, updateMachine: UpdateMachine).Crossings;
+            overlaySuppressed: overlaySuppressed, wrapper: wrapper, updateMachine: UpdateMachine, retained: retained).Crossings;
         sharedClock = null;
         Runtime.Nested = Player.DestinationMachine?.Runtime;
         return crossings;

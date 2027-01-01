@@ -469,6 +469,10 @@ def graph_steps(native, cues, frames, starts=None, loop=True, rate=1, markers=()
         if nested.get("wrapper") and nested["wrapper"].get("additive"):
             put(0x13e100+4*128+64, "B", 1)
         probe = install(native, graph, states, nested, tracks)
+        if nested.get("reparent", {}).get("bound"):
+            hook = resolved_effects(native)
+            words = probe.modifier.words+24
+            bound_effect = True
         if "parallel" in nested:
             # MachineWords owns the first six output words.
             config = nested["parallel"]

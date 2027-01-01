@@ -461,7 +461,6 @@ internal static class NativeComparison
             bool parallel = nested && hierarchy.TryGetProperty("parallel", out _);
             JsonElement bridge = default;
             bool machineBridge = parallel && hierarchy.GetProperty("parallel").TryGetProperty("bridge", out bridge);
-            bool bridgeDuration = machineBridge && bridge.GetProperty("bound").GetBoolean();
             bool reverseBridge = machineBridge && bridge.GetProperty("reverse").GetBoolean();
             bool switchMachines = parallel && hierarchy.GetProperty("parallel").TryGetProperty("switch", out _);
             bool triple = parallel && hierarchy.GetProperty("parallel").TryGetProperty("triple", out _);
@@ -516,6 +515,10 @@ internal static class NativeComparison
             bool outputWords = nested && hierarchy.TryGetProperty("machineWords", out machineWords);
             JsonElement wrapConfig = default;
             bool machineWrapper = nested && hierarchy.TryGetProperty("machineWrapper", out wrapConfig);
+            JsonElement reparentConfig = default;
+            bool reparent = nested && hierarchy.TryGetProperty("reparent", out reparentConfig);
+            bool reparentDuration = reparent && reparentConfig.GetProperty("bound").GetBoolean();
+            bool transferDuration = reparentDuration || machineBridge && bridge.GetProperty("bound").GetBoolean();
             test.TryGetProperty("modifiers", out var spec);
             bool innerControls = nested && hierarchy.GetProperty("wrapper").ValueKind == JsonValueKind.Null &&
                 hierarchy.GetProperty("timers").ValueKind == JsonValueKind.Object;
@@ -641,7 +644,7 @@ internal static class NativeComparison
             bool driveArms = sharedDrives && trees;
             hkbModifierGenerator[] driveWrappers = [];
             bool clone = blendLatch ? hierarchy.GetProperty("parallel").GetProperty("clone").GetBoolean() :
-                machineWrapper ? wrapConfig.GetProperty("clone").GetBoolean() :
+                machineWrapper ? wrapConfig.GetProperty("clone").GetBoolean() : reparent ? reparentDuration :
                 wrappedGlobals ? hierarchy.GetProperty("wild").GetProperty("clone").GetBoolean() :
                 (wrapped || siblingAssignments) && spec.TryGetProperty("clone", out var copy) && copy.GetBoolean();
             Properties? properties = null;
@@ -877,7 +880,8 @@ internal static class NativeComparison
             {
                 int index = Array.FindIndex(nodes, n => ReferenceEquals(n, node));
                 float duration = synchronized ? sync[index][0].GetSingle() : test.GetProperty("duration").GetSingle();
-                var pose = parallel || machineWrapper || sharedOverlay || syncReturn || clipReturn ? new BoneTransform(index * Vector3.UnitX, Quaternion.Identity, Vector3.One) :
+                var pose = parallel || machineWrapper || reparent || sharedOverlay || syncReturn || clipReturn ?
+                    new BoneTransform(index * Vector3.UnitX, Quaternion.Identity, Vector3.One) :
                     damping && trees && index % 2 == 1
                     ? new BoneTransform(Vector3.UnitX, Quaternion.Identity, Vector3.One) : BoneTransform.Identity;
                 var clip = new MotionClip(index.ToString(), rig, new()
@@ -1008,9 +1012,10 @@ internal static class NativeComparison
                 {
                     List<string> wordNames = ["active", "state", "childActive", "childState"];
                     if (parallel) wordNames.AddRange(["secondActive", "secondState"]);
-                    else if (machineWrapper) wordNames.Add("ready");
+                    else if (machineWrapper || reparent) wordNames.Add("ready");
                     else wordNames.Add("start");
-                    if (bridgeDuration) wordNames.Add("duration");
+                    if (reparentDuration) wordNames.Add("unused");
+                    if (transferDuration) wordNames.Add("duration");
                     if (selectedMachine || selectorOwner) wordNames.Add("slot");
                     if (splitMachine) wordNames.Add("speed");
                     if (weightedMachine) wordNames.Add("direction");
@@ -1023,7 +1028,7 @@ internal static class NativeComparison
                         m_data = new()
                         {
                             m_stringData = new() { m_variableNames = wordNames },
-                            m_variableInfos = parallel || machineWrapper ? Enumerable.Range(0, wordNames.Count).Select(k =>
+                            m_variableInfos = parallel || machineWrapper || reparent ? Enumerable.Range(0, wordNames.Count).Select(k =>
                                 new hkbVariableInfo { m_type = (sbyte)(k >= 6 ? 4 : k % 2 * 3) }).ToArray() :
                                 [new() { m_type = 0 }, new() { m_type = 3 }, new() { m_type = 0 },
                                 new() { m_type = 3 }, new() { m_type = 3 }]
@@ -1031,7 +1036,7 @@ internal static class NativeComparison
                     });
                     variables.Set(3, -1);
                     if (parallel) variables.Set(5, -1);
-                    else if (!machineWrapper) variables.Set(4, 32);
+                    else if (!machineWrapper && !reparent) variables.Set(4, 32);
                     static hkbVariableBindingSet Outputs(int first, string[] fields) => new()
                     {
                         m_indexOfBindingToEnable = -1,
@@ -1532,8 +1537,8 @@ internal static class NativeComparison
                         }
                     };
                 }
-                if (bridgeDuration)
-                    foreach (var edge in new[] { leave, back })
+                if (transferDuration)
+                    foreach (var edge in new[] { leave, reparent ? graph.m_states[3].m_transitions!.m_transitions[0] : back })
                         ((hkbBlendingTransitionEffect)edge.m_transition!).m_variableBindingSet = new()
                         {
                             m_indexOfBindingToEnable = -1,
@@ -1577,6 +1582,30 @@ internal static class NativeComparison
                 {
                     var other = Inner("sibling", 97, 64, sibling.GetProperty("event").GetInt32(),
                         sibling.GetProperty("fade").GetBoolean(), nodes[3], nodes[4]);
+                    if (reparent)
+                    {
+                        var shared = Inner("common", 96, 80, 18, false, nodes[1], nodes[5]);
+                        hkbModifierGenerator Latch(bool inverted) => new()
+                        {
+                            m_generator = shared, m_modifier = new BSIsActiveModifier
+                            {
+                                m_enable = true, m_bInvertActive0 = inverted, m_name = inverted ? "off" : "on",
+                                m_variableBindingSet = new() { m_indexOfBindingToEnable = -1,
+                                    m_bindings = [new() { m_memberPath = "bIsActive0", m_variableIndex = 4, m_bitIndex = -1 }] }
+                            }
+                        };
+                        hkbGenerator[] paths = [shared, Latch(false), Latch(true)];
+                        var slots = reparentConfig.GetProperty("paths");
+                        child.m_states[0].m_generator = paths[slots[0].GetInt32()];
+                        other.m_states[0].m_generator = paths[slots[1].GetInt32()];
+                        if (reparentConfig.GetProperty("middle").GetBoolean())
+                        {
+                            leave.m_toStateId = 3;
+                            var resume = graph.m_states[3].m_transitions!.m_transitions[0];
+                            resume.m_toStateId = 2;
+                            resume.m_eventId = 9;
+                        }
+                    }
                     if (siblingAssignments)
                     {
                         int j = 0;
@@ -1720,7 +1749,7 @@ internal static class NativeComparison
                     variables.Set(4, frame[2][2].GetInt32());
                 }
                 else if (selectedMachine || selectorOwner || syncSelectors || hands != null || splitMachine ||
-                    weightedMachine || directional || wrapperAlias || bridgeDuration)
+                    weightedMachine || directional || wrapperAlias || transferDuration)
                 {
                     for (int j = 6; j < variables.Count; j++) variables.Set(j, frame[2][j-6].GetSingle());
                 }
@@ -1799,7 +1828,7 @@ internal static class NativeComparison
                     .SequenceEqual(row[12].Deserialize<float[]>()!);
                 bool targets = player.Runtime.ActiveTargets.SequenceEqual(row[9].Deserialize<int[]>()!);
                 bool ages = player.Runtime.ActiveAges.SequenceEqual(row[10].Deserialize<float[]>()!);
-                if (durationInput || bridgeDuration)
+                if (durationInput || transferDuration)
                 {
                     var effects = player.Runtime.ActiveDurations.Zip(player.Runtime.ActiveRemaining).ToArray();
                     var timings = row[row.GetArrayLength() - 2];
@@ -1807,7 +1836,7 @@ internal static class NativeComparison
                     for (int j = 0; j < effects.Length; j++)
                     {
                         var (duration, remaining) = effects[j];
-                        check(bridgeDuration ? "B1B750 machine transfer duration" : nested ? "AF4A70 global duration" : "B1B750 duration",
+                        check(transferDuration ? "B1B750 machine transfer duration" : nested ? "AF4A70 global duration" : "B1B750 duration",
                             duration, timings[j][0].GetSingle(), 0);
                         if (remaining != timings[j][1].GetSingle())
                             throw new InvalidDataException($"Step {i} effect {j} mode {endMode} sync {sync}, frame {frame}: native {row}, managed remaining {remaining:R}.");
@@ -1832,7 +1861,7 @@ internal static class NativeComparison
                 if (test.TryGetProperty("traceModes", out var traceModes) && traceModes.GetBoolean())
                 {
                     var samples = player.ActiveControls.ToArray();
-                    var expected = row[row.GetArrayLength() - (durationInput || bridgeDuration ? 3 : 2)];
+                    var expected = row[row.GetArrayLength() - (durationInput || transferDuration ? 3 : 2)];
                     if (samples.Length != expected.GetArrayLength()) throw new InvalidDataException("Mode control count.");
                     for (int j = 0; j < samples.Length; j++)
                     {
@@ -1884,12 +1913,13 @@ internal static class NativeComparison
                     {
                         var copies = observed[5];
                         var machineCopies = copies[0].EnumerateArray().Select(c => (c[0].GetInt32(), c[1].GetInt32()));
-                        if (machineWrapper)
+                        if (machineWrapper || reparent)
                         {
                             if (!result.Writes.Select(w => w.Value ? 1 : 0).SequenceEqual(copies[4].Deserialize<int[]>()!) ||
                                 result.Writes.Count(w => w.Pass == ModifierPass.Generate) != copies[5].GetInt32())
                                 throw new InvalidDataException($"Machine wrapper step {i}, {hierarchy}: native {copies}, managed {JsonSerializer.Serialize(result.Writes)}");
-                            check("65198 machine wrapper", result.Pose.Local[0].Translation.X, copies[2].GetSingle(), 0);
+                            check(reparent ? "65198 reparent" : "65198 machine wrapper",
+                                result.Pose.Local[0].Translation.X, copies[2].GetSingle(), reparent ? 1e-6 : 0);
                         }
                         if (blendLatch || unwrap)
                         {
@@ -1969,6 +1999,8 @@ internal static class NativeComparison
                         c.Active.Zip(c.Ages).SequenceEqual(r[3].EnumerateArray().Select(v => (v[0].GetInt32(), v[1].GetSingle())));
                     var second = siblings ? (child?.Machine == "sibling" ? child : null) :
                         parallel && !defaultTurn ? child?.Sibling : child?.Child;
+                    if (reparent && (!Matches(child?.Child, observed[0][2]) || child?.Sibling?.Child != null))
+                        throw new InvalidDataException($"Reparented machine step {i}: native {observed}, managed {child?.Child}.");
                     if (sharedOverlay)
                     {
                         check("65198 shared overlay pose", result.Pose.Local[0].Translation.X, observed[5][0].GetSingle(), 0);
@@ -2018,6 +2050,7 @@ internal static class NativeComparison
                         choices != null ? "58510 selector choices" :
                         selectorOwner ? "58510 shared selector" :
                         machineWrapper ? "58510 machine wrapper" :
+                        reparent ? "58510 reparent" :
                         syncedPair ? "58510 synchronized machine pair" :
                         triple ? "58510 fixed machine triples" :
                         machineBridge ? "58510 direct machine transfer" : directional ? "58510 directional machines" :
@@ -15135,6 +15168,7 @@ internal static class NativeComparison
         Graphs(data.GetProperty("transferredArms"), rig, Check);
         Graphs(data.GetProperty("machineBridges"), rig, Check);
         Graphs(data.GetProperty("machineWrappers"), rig, Check);
+        Graphs(data.GetProperty("reparents"), rig, Check);
         Graphs(data.GetProperty("graphs"), rig, Check);
         Graphs(data.GetProperty("machineNotifications"), rig, Check);
         Graphs(data.GetProperty("machineTrees"), rig, Check);
@@ -16364,7 +16398,7 @@ internal static class NativeComparison
         Console.WriteLine($"PE {data.GetProperty("sha256")}");
         foreach (var (key, stat) in stats)
             Console.WriteLine($"{key}: {stat.Count} comparisons, peak error {stat.Peak:G6}");
-        return stats.Count == (stock ? 1309 : 1287) && stats.All(s => s.Value.Count > 0 &&
+        return stats.Count == (stock ? 1311 : 1289) && stats.All(s => s.Value.Count > 0 &&
             s.Value.Peak < (s.Key == "composed clocks" ? 1e-5 : 2e-6)) ? 0 : 1;
     }
 

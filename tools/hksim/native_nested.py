@@ -61,6 +61,9 @@ def build_table(native, graph, deep, siblings, assign_ids=False, parallel=False,
         assert count == 4 and [ptr(descriptors+48*i) for i in range(4)] == order
         assert struct.unpack("<4i", u.mem_read(ptr(ptr(descriptors+32)), 16)) == (-1, 1, order.index(GRAND), -1)
         assert struct.unpack("<ii", u.mem_read(descriptors+48*order.index(COMMON)+40, 8)) == (extra_arm, 0)
+        if common == "reparent":
+            for index in (1, 3):
+                assert struct.unpack("<2i", u.mem_read(ptr(ptr(descriptors+48*index+32)), 8)) == (2, -1)
         return
     if third:
         assert count == 4 and [ptr(descriptors+48*i) for i in range(4)] == [SM, CHILD, GRAND, COMMON]
@@ -345,6 +348,69 @@ class MachineWrapperJob(MachineWords):
             refs, parent, muted = struct.unpack("<i8xi8xB", read(record+0x6c, 25))
             assert refs in (1, 2) and (refs == 1 or nodes[parent] == self.wrapper)
             link = [refs, nodes[parent] == self.wrapper, muted]
+        return [*super().snapshot(), struct.unpack("<f", read(self.pose.output+176, 4))[0],
+                link, self.latch.writes.copy(), len(self.latch.writes)-before]
+
+    def close(self):
+        self.pose.close()
+        self.latch.close()
+        super().close()
+
+
+class ReparentJob(MachineWords):
+    """Two distinct parent machines use one live child through saved paths."""
+    def __init__(self, native, graph, states, spec, tracks):
+        from native_modifiers import arm_latches, Probe as Outputs
+        super().__init__(native, graph, spec["machineWords"])
+        self.graph = graph
+        put = native.movement.put
+        machine(native, COMMON, [states[1], states[5]], 96, 18, 80, False)
+        wrappers = [COMMON, COMMON]
+        word = arm_latches(native, graph, wrappers, 4)
+        put(word, "I", 0)
+        self.latch = Outputs(native, word, [], [], output_only=True)
+        config = spec["reparent"]
+        nodes = [COMMON, *wrappers]
+        self.paths = [nodes[j] for j in config["paths"]]
+        if config["bound"]:
+            put(0x13f318, "II", 7, 7)
+            put(graph+0x628, "II", 7, 7)
+            put(0x13f500+6*6+4, "B", 4)
+            table = 0x13fa00
+            put(table+16, "QIIiB", table+64, 1, 1, -1, 0)
+            put(table+80, "iiiibBBBB", 0x51, 0, 0, 6, -1, 0, 11, 4, 0)
+            for node in (0x13bd00, 0x13bf00):
+                put(node+16, "Q", table)
+            if any(config["paths"]):
+                self.latch.clone_nodes(graph, {SM, CHILD, GRAND, COMMON, *states, *wrappers},
+                                       {p+128: str(i) for i, p in enumerate(wrappers) if p in self.paths}, 2)
+        for parent, path in zip((CHILD, GRAND), self.paths):
+            put(parent+0x258, "Q", path)
+        if config["middle"]:
+            put(0x139a20+52, "i", 3)
+            put(0x13a420+48, "ii", 9, 2)
+        self.pose = BridgePoseJob(native, graph, tracks)
+
+    def begin(self, *inputs):
+        super().begin()
+        self.latch.begin()
+
+    def snapshot(self):
+        before = len(self.latch.writes)
+        self.pose.generate()
+        read = self.native.u.mem_read
+        array, = struct.unpack("<Q", read(self.graph+0x98, 8))
+        start, count = struct.unpack("<QI", read(array, 12))
+        nodes = [struct.unpack("<Q", read(start+144*i+0x58, 8))[0] for i in range(count)]
+        parents = [i for i, owner in enumerate((CHILD, GRAND)) if owner in nodes]
+        assert nodes.count(COMMON) == bool(parents)
+        link = None
+        if parents:
+            record = start+144*nodes.index(COMMON)
+            refs, parent, muted = struct.unpack("<i8xi8xB", read(record+0x6c, 25))
+            edges = [self.paths[i] if self.paths[i] != COMMON else (CHILD, GRAND)[i] for i in parents]
+            assert refs == len(set(edges)) and nodes[parent] == edges[0]
+            link = [refs, nodes[parent], muted]
         return [*super().snapshot(), struct.unpack("<f", read(self.pose.output+176, 4))[0],
                 link, self.latch.writes.copy(), len(self.latch.writes)-before]
 
@@ -1142,13 +1208,16 @@ def install(native, graph, states, spec, tracks):
         modifier = MachineWrapperJob(native, graph, states, spec, tracks)
     triple = "triple" in spec.get("parallel", {})
     rewrap = "machineWrapper" in spec
+    if "reparent" in spec:
+        modifier = ReparentJob(native, graph, states, spec, tracks)
+        common, extra_arm = "reparent", 1
     build_table(native, graph, deep, bool(sibling), "wild" in spec, two, common,
                 deep and spec["grand"].get("reverse", False), third, extra_arm,
                 bridge or spec.get("parallel", {}).get("transfer") or "unwrap" in spec.get("parallel", {}) or rewrap and not deep,
                 deep and (rewrap or spec["grand"].get("pairs", False)), directions, spec.get("parallel", {}).get("choices"), triple)
     if parallel:
         modifier = ParallelJob(native, graph, spec["machineWords"], child, spec["parallel"], tracks, clones)
-    elif "machineWords" in spec and "machineWrapper" not in spec:
+    elif "machineWords" in spec and not rewrap and "reparent" not in spec:
         modifier = MachineWords(native, graph, spec["machineWords"])
     elif "payloads" in spec:
         from native_machine import NotificationProbe
@@ -2458,6 +2527,37 @@ def transferred_arms(native):
             yield graph_steps(native, [(.35, 40), (.5, 50), (.625, 85)], frames, [0, .125, .2, .25, .3, 0],
                               seconds=seconds, mode=mode, flags=[0]*4, sync=shapes, nested=dict(spec, event=event), tree=tree,
                               trace_modes=True, reentry=3)
+
+
+def reparented_machines(native):
+    native.u.mem_map(COMMON-16, 4096)
+    try:
+        for paths, mode, dt, seconds, middle, concurrent, bound in itertools.product(
+                ([0, 0], [1, 1], [1, 2], [0, 1], [1, 0]), (1, 2, 3), (1/30, .0625), (0, .25),
+                (False, True), (False, True), (False, True)):
+            if not seconds and (mode != 1 or middle or bound):
+                continue
+            spec = dict(target=-1, guard=-1, event=4, seconds=seconds, childFade=False,
+                        sibling=dict(event=16, guard=-1, target=-1, fade=False), wrapper=None, timers=None,
+                        reparent=dict(paths=paths, middle=middle, bound=bound),
+                        machineWords=dict(fields=["isActive", "currentStateId"], mode=0))
+            shapes = [(d, r, [(0, .125), (1, .7*d)]) for d, r in (
+                (1, 1), (1.2, .75), (1.375, 1.3), (2, 1), (.875, 1.1), (1.5, .9))]
+            events = {1: [1], 12: [4], 15: [18], 24: [18], 30: [3]}
+            if middle:
+                events[13] = [9]
+            if concurrent:
+                spec["event"] = 18
+                events[12] = [18]
+            frames = [(events.get(i, []), dt, [.1875 if i >= 15 else .25]) if bound else
+                      (events.get(i, []), dt) for i in range(40)]
+            sample = graph_steps(native, [(.35, 40), (.5, 50)], frames, [0, .125, .2, .25, .3, .05],
+                                 seconds=seconds, mode=mode, flags=[0]*4, sync=shapes, nested=spec, trace_modes=True)
+            overlap = [row[14][5][3] for row in sample["rows"] if all(row[14][0])]
+            assert bool(overlap) == bool(seconds) and all(link[2] == (mode == 2) for link in overlap)
+            yield sample
+    finally:
+        native.u.mem_unmap(COMMON-16, 4096)
 
 
 def shared_overlays(native):

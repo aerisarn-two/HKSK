@@ -416,7 +416,8 @@ public sealed class MachinePlayer
             if (direct && player.ReenterMachine(nested, fade, entry, player, CreateNested) is { } clock)
                 sharedClock = clock;
             else if (!direct || state == Runtime.Current || !player.RepeatMachine(nested, fade, edge.m_toStateId, entry))
-                player.Transition(CreateNested(nested, entry, below: below), fade, edge.m_toStateId, Activate(saved));
+                player.Transition(player.EnterMachine(CreateNested, nested, entry, below, fade, Activate),
+                    fade, edge.m_toStateId, Activate(saved));
             peak = Math.Max(peak, Runtime.ActiveCount);
             return;
         }

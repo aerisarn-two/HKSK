@@ -217,6 +217,11 @@ Chaurus event 38 has this name, not `combatStanceStop` as requested by
 the initial plan. Both return to a single idle on frame 89. The revised
 plan completes 39 runs, 36 with both immediate transitions (6,015 frames,
 8,876 clocks and 372 queued deliveries).
+VampireBruteProject also completes. `CombatIdle` retains its clock across
+the interrupted equip transition (0.13333334 on frame 3, 0.33333334 on
+frame 9). It retires during unequip and starts at zero on frame 93.
+The plan now completes 40 runs, 37 with both immediate transitions
+(6,163 frames, 9,041 clocks and 379 queued deliveries).
 
 | Scope | Evidence | What a pass does not establish |
 |---|---|---|
@@ -709,6 +714,18 @@ The 448 native schedules cover 17,008 generated frames, 18,556 clocks,
 35,286 machine deliveries, 68,032 machine writes and 10,204 latch writes
 (1,772 during generation). They use cuts or independent fixed-duration
 effects with zero start fraction and no interruption of the parent fade.
+
+`reparents` changes between two different machines whose initial states
+reach the same child directly, through a shared wrapper or through distinct
+latch wrappers. The destination owns the only child update, movement visit
+and generation. During overlap the older parent supplies the step and
+event mask, even when a third state interrupts the first fade. Suppressing
+the destination parent need not suppress this child. The fixture checks
+260 schedules, 10,400 generated frames, 13,460 clocks, 29,520 deliveries,
+30,200 machine writes and 9,144 latch writes. It checks the reference
+count and delta parent in native records, including 960 overlap frames.
+These cases use cuts or independent default-reentry effects with fixed
+or bound duration. Both parents keep their chosen state during overlap.
 
 With the same fixed weights and timing, a **machine followed by a clip**
 keeps the first arm as the nested target. Both masks affect the pose;
