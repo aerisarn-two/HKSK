@@ -6715,6 +6715,7 @@ internal static class NativeComparison
         LinearCastCases(data.GetProperty("capsulePairs"), Check);
         LinearCastCases(data.GetProperty("sphereCapsules"), Check);
         CapsuleBoxSeeds(data.GetProperty("capsuleBoxSeeds"), Check);
+        CapsuleBoxContacts(data.GetProperty("capsuleBoxContacts"), Check);
         StrideCases(data.GetProperty("jumpStride"), Check);
         AirActions(data.GetProperty("airActions"), Check);
         StrideCases(data.GetProperty("actorStride"), Check);
@@ -7890,7 +7891,7 @@ internal static class NativeComparison
         Console.WriteLine($"PE {data.GetProperty("sha256")}");
         foreach (var (key, stat) in stats)
             Console.WriteLine($"{key}: {stat.Count} comparisons, peak error {stat.Peak:G6}");
-        return stats.Count == (stock ? 715 : 693) && stats.All(s => s.Value.Count > 0 &&
+        return stats.Count == (stock ? 717 : 695) && stats.All(s => s.Value.Count > 0 &&
             s.Value.Peak < (s.Key == "composed clocks" ? 1e-5 : 2e-6)) ? 0 : 1;
     }
 
@@ -8193,6 +8194,41 @@ internal static class NativeComparison
                 throw new InvalidDataException($"Capsule-box seed {seed}: {u}, {v}, {row}");
             check("B3B730 capsule support", seed.CapsuleId, native[0], 0);
             check("B37060 box support", seed.BoxId, native[1], 0);
+        }
+    }
+
+    private static void CapsuleBoxContacts(JsonElement cases, Action<string, double, double, double> check)
+    {
+        foreach (var row in cases.EnumerateArray())
+        {
+            var frame = CollisionFrame(row.GetProperty("a"));
+            ProxyCapsule capsule = new(SweepVector(row.GetProperty("start")), SweepVector(row.GetProperty("end")), .25f);
+            ProxyBox box = new(CollisionFrame(row.GetProperty("b")), SweepVector(row.GetProperty("half")), .025f);
+            CapsuleBoxFeatures cache = new(CapsuleBoxCache.Create(capsule, frame, box));
+            foreach (var sample in row.GetProperty("samples").EnumerateArray())
+            {
+                frame.Translation = SweepVector(sample.GetProperty("position"));
+                var ids = sample.GetProperty("features").Deserialize<int[][]>()!;
+                int[] v = [.. ids[0], .. ids[1], 0, 0];
+                CapsuleBoxFeatures features = new(v[0], v[1], v[2], v[3], ids[0].Length, ids[1].Length);
+                var axis = SweepVector(sample.GetProperty("axis"));
+                var result = features.Publish(capsule, frame, box, sample.GetProperty("tolerance").GetSingle(),
+                    sample.TryGetProperty("penetration", out _) ? axis : null);
+                var plane = sample.GetProperty("plane");
+                Vector3? edge = sample.TryGetProperty("edge", out var e) ? SweepVector(e) : null;
+                ProxyClosestPoint? expected = sample.TryGetProperty("hit", out var h)
+                    ? new(SweepVector(h), SweepVector(h, 3), h[6].GetSingle()) : null;
+                if (result.Axis != axis || result.Edge != edge || result.Hit != expected ||
+                    result.LocalPlane != new Vector4(SweepVector(plane), plane[3].GetSingle()))
+                    throw new InvalidDataException($"GSK publication {features}: {result} vs {sample}");
+                check("C977D0 GSK publication", result.LocalPlane.W, plane[3].GetSingle(), 0);
+                if (sample.GetProperty("changed").GetBoolean()) cache = features.Store(cache);
+                var saved = sample.GetProperty("cache").Deserialize<int[]>()!;
+                if (saved is not [_, _, _, _, _, _, 0xf2, 0] ||
+                    cache != new CapsuleBoxFeatures(saved[0], saved[1], saved[2], saved[3], saved[4], saved[5]))
+                    throw new InvalidDataException($"GSK writeback {cache} vs {sample}");
+                check("C980D0 GSK cache", cache.V0, saved[0], 0);
+            }
         }
     }
 

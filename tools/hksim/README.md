@@ -1234,6 +1234,17 @@ computes its initial vertex IDs. A capsule support tie selects the second
 endpoint (byte offset 16). The box takes all three sign bits, including
 negative zero. The initial IDs alone do not determine a contact.
 
+`CapsuleBoxFeatures.Publish` takes the **selected** vertices in solver
+order. It reconstructs the local separation plane, the closest point on
+the capsule axis for two edges, and the world-space contact. The native
+penetration branch supplies its own axis. `Store` takes the *previous*
+cache, keeps unused IDs and rotates the largest box ID to the front
+without reversing a triangle. Publish before storing. Even a miss can
+update the next query's cache. Of 2,048 four-query sequences, 210
+returned different contacts at identical first and last transforms
+when both queries hit. This check supplies feature selection, the
+writeback decision and penetration axes from the native solver.
+
 ### Finding overlapping world volumes
 
 [`AxisSweep<T>`](../../src/HKSK/Simulation/AxisSweep.cs) models the
@@ -3219,6 +3230,7 @@ when `/tmp` is a RAM filesystem.
 | `CC1D30`, `C86A90`, `B3B650` | [Sphere-box casts](native_linear.py): 4,096 calls, 6,589 closest-point evaluations, 1,578 start contacts and 2,272 swept hits. Both collectors fired in 1,002 cases, including 91 with different normals. All sample positions, distances, normals and fractions exact. |
 | `1098C90`, `B661D0`, `CC1D30`, `10DD570` | [Solid corners](native_proxy.py): 512 worlds, 1,536 frames, 5,405 bounds, 3,869 casts, 8,701 agent calls, 2,954 start contacts and 2,002 swept hits. All 1,939 solver advances and final publications exact, including 372 new recast contacts. |
 | `B34430`, `C2E590`, `C7B460`, `B66850`, `CC2EF0`, `C95760` | [Agent registration and GSK seeds](native_linear.py): 2,048 capsule-box creations, all 16 initial vertex combinations and 18 box directions with negative zero. Relative frames, directions and IDs exact. Native creation (1,620 calls) and removal (917 calls) reproduced the supplied-factory solid-corner vectors byte for byte. |
+| `CC29A0`, `C95A90`, `C977D0`, `C980D0` | [Capsule-box publication](native_linear.py): 8,192 persistent queries, 828 penetration branches, 1,799 edge pairs, 3,664 contacts, 4,409 cache writes including 1,623 on misses. Exact from selected features and supplied penetration axes. |
 | `C84390`, `C948D0`, `C01870` | [Capsule pairs](native_linear.py): 4,096 casts, 6,773 segment pairs including 395 zero distances and all nine endpoint masks. 1,522 start and 2,010 swept contacts exact. |
 | `C81C70`, `C01AC0` | [Sphere-capsule](native_linear.py): 4,096 casts, 6,996 projections including 2,998 clamped endpoints. 1,280 start and 1,901 swept contacts exact. |
 | `689370`, `6BE2F0`, `11E3A50`, `11E2320`, `1098800` | [NPC controller dispatch](native_distant.py): 1,024 calls, 578 ordinary and 121 alternate controller inputs, 351 triangle lookups, 26 misses, 325 placements including 271 orientation updates and 26 stationary commands. All 16,415 comparisons exact. |

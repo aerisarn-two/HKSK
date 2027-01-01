@@ -76,7 +76,7 @@ def sphere_world(native, scene, stack, seed, origin, surfaces, table):
     return spec
 
 
-def capsule_box_seeds(native):
+def capsule_box_seeds(native, contacts=False):
     """Actual B66850 pair creation, including the first GSK support pair."""
     from native_machine import STUB
     u, base, put = native.u, native.base, native.movement.put
@@ -94,12 +94,39 @@ def capsule_box_seeds(native):
         else:
             directions.append(read(u.reg_read(x.UC_X86_REG_RDX), "3f"))
 
+    def contact(u, at, size, _):
+        sp = u.reg_read(x.UC_X86_REG_RSP)
+        if at == base+0xc97d30:
+            sample["penetration"] = True
+        elif at == base+0xc9671b:
+            sample["axis"] = read(u.reg_read(x.UC_X86_REG_RBX)+0x120, "3f")
+        elif at == base+0xc9787f:
+            assert u.reg_read(x.UC_X86_REG_EAX) == 0
+            na, nb = read(sp+64, "ii")
+            assert (na,nb) in ((1,1), (2,1), (1,2), (1,3), (2,2))
+            sample["features"] = [[read(sp+offset+16*j+12, "H")[0] for j in range(count)]
+                                  for offset,count in ((0x60,na), (0x120,nb))]
+            sample["changed"] = bool(read(sp+0x54, "i")[0])
+            sample["plane"] = read(sp+0x30, "4f")
+            if na == nb == 2:
+                sample["edge"] = read(sp+0x170, "3f")
+        else:
+            assert u.reg_read(x.UC_X86_REG_RCX) == arena+0x1400
+            sample["hit"] = read(u.reg_read(x.UC_X86_REG_RDX), "3f4x4f")
+
     with ExitStack() as stack:
         table = dispatcher(native, stack)
         u.mem_map(arena, 8192)
         stack.callback(u.mem_unmap, arena, 8192)
         stack.callback(u.mem_write, STUB+32, bytes(u.mem_read(STUB+32, 8)))
-        for r in (0xc95760, 0xb3b730, 0xb37060):
+        if contacts:
+            # 15A7F70 checks the stack limit during penetration resolution.
+            stack.callback(u.reg_write, x.UC_X86_REG_GS_BASE, u.reg_read(x.UC_X86_REG_GS_BASE))
+            u.reg_write(x.UC_X86_REG_GS_BASE, arena+0x1800)
+            put(arena+0x1810, "Q", 0x100000)
+            for r in (0xc97d30, 0xc9671b, 0xc9787f, 0xb3b650):
+                stack.callback(u.hook_del, u.hook_add(UC_HOOK_CODE, contact, begin=base+r, end=base+r))
+        for r in (() if contacts else (0xc95760, 0xb3b730, 0xb37060)):
             stack.callback(u.hook_del, u.hook_add(UC_HOOK_CODE, observe, begin=base+r, end=base+r))
         put(world+0xc8, "Q8xQ", inputs, table)
         put(inputs, "Q", table)
@@ -129,10 +156,23 @@ def capsule_box_seeds(native):
             agent, candidate = read(cache, "QQ")
             assert candidate == body+32 and read(agent, "Q") == (base+0x1a1ee58,)
             assert read(agent+0x24, "4f")[:2] == (-1, .125)
-            assert len(relative) == 1 and len(directions) == 2
-            yield dict(a=read(fa, "3f4x3f4x3f4x3f"), b=read(fb, "3f4x3f4x3f4x3f"),
-                       start=start, end=end, half=half, relative=relative[0], directions=directions,
-                       seed=read(agent+0x18, "4H4B"))
+            row = dict(a=read(fa, "3f4x3f4x3f4x3f"), b=read(fb, "3f4x3f4x3f4x3f"),
+                       start=start, end=end, half=half)
+            if contacts:
+                row["samples"] = []
+                for j, offset in enumerate(((0,0,0), (.025,-.075,.125), (-.25,.25,-.375), (0,0,0))):
+                    put(fa+48, "3f", *(a+b for a,b in zip(origin,offset)))
+                    put(inputs+16, "f", (2, .075, 0, .5)[j])
+                    put(arena+0x1400, "Qf", base+0x19568f0, 1e30)
+                    put(native.stack+40, "Q", arena+0x1400)
+                    sample = dict(position=read(fa+48, "3f"), tolerance=read(inputs+16, "f")[0])
+                    native.call(0xcc29a0, agent, phantom+32, body+32, inputs, limit=500000)
+                    sample["cache"] = read(agent+0x18, "4H4B")
+                    row["samples"].append(sample)
+            else:
+                assert len(relative) == 1 and len(directions) == 2
+                row.update(relative=relative[0], directions=directions, seed=read(agent+0x18, "4H4B"))
+            yield row
 
 
 def linear_casts(native, pair="sphereBox"):

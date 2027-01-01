@@ -366,6 +366,8 @@ class Native:
                            (0xc2e599, 0xb3c790), (0xc2e5ed, 0xc2e680), (0xc2e689, 0xc79460),
                            (0xc794a9, 0xb34770), (0xb3482a, 0xb35ed0), (0xc79aea, 0xcc2ef0),
                            (0xcc2f3b, 0xaa4460), (0xcc2f5c, 0xc95760),
+                           (0xcc2a53, 0xc977d0), (0xc9787a, 0xc95a90), (0xc9788e, 0xc980d0),
+                           (0xc95c6c, 0xc01870), (0xc96716, 0xc97d30), (0xc97f2b, 0xcc4c40),
                            (0xb6fbb4, 0xc042b0), (0xb6fbe1, 0xc04200), (0xb6fc0a, 0xb6fdb0),
                            (0xc03f0b, 0xaa6930), (0xc03fd7, 0xaa6700), (0xc040bb, 0xaa6bf0),
                            (0x68a05a, 0x1a53d0), (0x1a5490, 0x1a3a00), (0x1a3a50, 0x227120),
@@ -731,7 +733,9 @@ class Native:
                        (0xb6f000, 0xb70000), (0xb7b000, 0xb7c000),
                        (0xcc1000, 0xcc3000), (0xc86000, 0xc87000),
                        (0xc84000, 0xc85000), (0xc94000, 0xc95000), (0xc01000, 0xc02000),
-                       (0xc81000, 0xc83000), (0xc95000, 0xc96000), (0x1a1e000, 0x1a1f000),
+                       (0xc81000, 0xc83000), (0xc95000, 0xc99000), (0x1a1e000, 0x1a20000),
+                       (0xc93000, 0xc94000), (0xcc4000, 0xcc7000), (0xcc8000, 0xcc9000),
+                       (0x15a7000, 0x15a8000), (0x1a1b000, 0x1a1c000),
                        (0xb34000, 0xb36000), (0xb3c000, 0xb3d000), (0xc2f000, 0xc32000),
                        (0xc33000, 0xc35000), (0xc79000, 0xc7c000), (0xc7e000, 0xc7f000),
                        (0xc80000, 0xc81000), (0xc83000, 0xc84000), (0xc87000, 0xc8c000),
@@ -1140,6 +1144,7 @@ def collect(native, args, output):
     result["capsulePairs"] = list(linear_casts(native, "capsules"))
     result["sphereCapsules"] = list(linear_casts(native, "sphereCapsule"))
     result["capsuleBoxSeeds"] = list(capsule_box_seeds(native))
+    result["capsuleBoxContacts"] = list(capsule_box_seeds(native, contacts=True))
     result["jumpStride"] = list(native_stride.stride(native, jumping=True))
     import native_actor
     result["airActions"] = list(native_actor.actions(native))
