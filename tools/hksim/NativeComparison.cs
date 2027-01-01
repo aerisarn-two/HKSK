@@ -439,6 +439,7 @@ internal static class NativeComparison
             bool mixedBlend = parallel && !selectedMachine && !switchMachines &&
                 hierarchy.GetProperty("parallel").TryGetProperty("mixed", out _);
             bool blendLatch = mixedBlend && hierarchy.GetProperty("parallel").TryGetProperty("latch", out _);
+            bool wrapperAlias = blendLatch && hierarchy.GetProperty("parallel").TryGetProperty("alias", out _);
             bool splitMachine = mixedBlend && hierarchy.GetProperty("parallel").TryGetProperty("split", out _);
             bool unwrap = splitMachine && hierarchy.GetProperty("parallel").TryGetProperty("unwrap", out _);
             bool directional = parallel && hierarchy.GetProperty("parallel").TryGetProperty("directions", out _);
@@ -926,7 +927,7 @@ internal static class NativeComparison
                     if (selectedMachine) wordNames.Add("slot");
                     if (splitMachine) wordNames.Add("speed");
                     if (directional) wordNames.AddRange(["speed", "direction"]);
-                    if (repeatedMachine) wordNames.Add("weight");
+                    if (repeatedMachine || wrapperAlias) wordNames.Add("weight");
                     if (hands != null) wordNames.AddRange(["outer", "inner"]);
                     variables = Variables.Of(new hkbBehaviorGraph
                     {
@@ -1192,6 +1193,21 @@ internal static class NativeComparison
                             graph.m_states[1].m_generator = latch;
                         }
                         else owner.m_children[0].m_generator = latch;
+                        if (wrapperAlias)
+                        {
+                            owner.m_children[1].m_generator = hierarchy.GetProperty("parallel").GetProperty("alias").GetString() == "nested"
+                                ? new hkbBlenderGenerator
+                                {
+                                    m_indexOfSyncMasterChild = -1,
+                                    m_children = [new() { m_generator = nodes[3], m_weight = 1, m_worldFromModelWeight = 1 },
+                                        new() { m_generator = latch, m_weight = 1 }]
+                                } : latch;
+                            owner.m_children[1].m_variableBindingSet = new()
+                            {
+                                m_indexOfBindingToEnable = -1,
+                                m_bindings = [new() { m_memberPath = "weight", m_variableIndex = 6, m_bitIndex = -1 }]
+                            };
+                        }
                     }
                     else if (parallel && hierarchy.GetProperty("parallel").TryGetProperty("innerWeight", out var innerWeight))
                         owner.m_children[0].m_generator = new hkbBlenderGenerator
@@ -1435,7 +1451,7 @@ internal static class NativeComparison
                     variables.Set(1, frame[2][1].GetSingle());
                     variables.Set(4, frame[2][2].GetInt32());
                 }
-                else if (selectedMachine || hands != null || splitMachine || directional)
+                else if (selectedMachine || hands != null || splitMachine || directional || wrapperAlias)
                 {
                     for (int j = 6; j < variables.Count; j++) variables.Set(j, frame[2][j-6].GetSingle());
                 }
@@ -1604,7 +1620,8 @@ internal static class NativeComparison
                             if (!result.Writes.Select(w => w.Value ? 1 : 0).SequenceEqual(values) ||
                                 result.Writes.Count(w => w.Pass == ModifierPass.Generate) != copies[5].GetInt32())
                                 throw new InvalidDataException($"Arm latch step {i}, {hierarchy}: native {copies}, managed {JsonSerializer.Serialize(result.Writes)}");
-                            check("BB8550 blender arm latch", result.Writes.Length, values.Count(), 0);
+                            check(wrapperAlias ? "BB8550 aliased arm latch" : "BB8550 blender arm latch",
+                                result.Writes.Length, values.Count(), 0);
                             machineCopies = machineCopies.Where(c => c.Item1 != 4);
                         }
                         if (!result.MachineWrites.Select(w => (variables.IndexOf(w.Variable), w.Value)).SequenceEqual(
@@ -14665,6 +14682,7 @@ internal static class NativeComparison
         Graphs(data.GetProperty("commonChildren"), rig, Check);
         Graphs(data.GetProperty("commonExits"), rig, Check);
         Graphs(data.GetProperty("innerArms"), rig, Check);
+        Graphs(data.GetProperty("wrapperAliases"), rig, Check);
         Graphs(data.GetProperty("switchTurns"), rig, Check);
         Graphs(data.GetProperty("clipReturns"), rig, Check);
         Graphs(data.GetProperty("repeatedMachines"), rig, Check);
@@ -15897,7 +15915,7 @@ internal static class NativeComparison
         Console.WriteLine($"PE {data.GetProperty("sha256")}");
         foreach (var (key, stat) in stats)
             Console.WriteLine($"{key}: {stat.Count} comparisons, peak error {stat.Peak:G6}");
-        return stats.Count == (stock ? 1253 : 1231) && stats.All(s => s.Value.Count > 0 &&
+        return stats.Count == (stock ? 1254 : 1232) && stats.All(s => s.Value.Count > 0 &&
             s.Value.Peak < (s.Key == "composed clocks" ? 1e-5 : 2e-6)) ? 0 : 1;
     }
 

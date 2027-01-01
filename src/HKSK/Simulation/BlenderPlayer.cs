@@ -344,6 +344,7 @@ public sealed partial class BlenderPlayer
     private bool MachinePair => arms.Length == 2 && root.Children is [MachineArm, MachineArm];
     internal bool Directional { get; }
     private MachineArm[] liveArms = [];
+    private Dictionary<MachineArm, (GeneratorPose Pose, BoneTransform Delta)>? wrapperOutputs;
     internal bool PublishesMachineClock => MachinePair || Directional || arms.Length > 0 && (root.Selector != null || root.Master == 0 || root.Split);
     private bool Parallel => MachinePair && root.Selector == null;
     private MachineArm FirstLiveArm => arms[MachinePair && !Parallel ? root.Slots[0] : 0];
@@ -542,7 +543,8 @@ public sealed partial class BlenderPlayer
         var split = ActiveGenerators.SplitBasis(root);
         int group = 0, leaf = 0;
         Node Visit(hkbGenerator? node, BlenderBindings? parent, int slot,
-            Dictionary<hkbGenerator, Node>? controls = null)
+            Dictionary<hkbGenerator, Node>? controls = null,
+            Dictionary<hkbModifierGenerator, MachineArm>? wrappers = null)
         {
             // AF14B1 reuses a saved clip reached through independent
             // descriptors. Each parent still owns its mask and weight.
@@ -550,6 +552,11 @@ public sealed partial class BlenderPlayer
             {
                 existing.SharedPath = true;
                 return existing;
+            }
+            if (node is hkbModifierGenerator alias && wrappers?.TryGetValue(alias, out var sharedArm) == true)
+            {
+                sharedArm.SharedPath = true;
+                return sharedArm;
             }
             if (node == null || !seen.Add(node))
                 throw new NotSupportedException($"Missing, shared or cyclic generator: {node?.m_name}.");
@@ -562,8 +569,9 @@ public sealed partial class BlenderPlayer
                 var target = ActiveGenerators.Unwrap(wrapper);
                 var child = target is hkbClipGenerator direct
                     ? Visit(direct, new BlenderBindings(direct, variables), 0)
-                    : Visit(target, parent, slot);
+                    : Visit(target, parent, slot, wrappers: wrappers);
                 child.Wrapper = wrapper;
+                if (child is MachineArm arm) wrappers?.Add(wrapper, arm);
                 return child;
             }
             if (node is hkbClipGenerator clip)
@@ -730,7 +738,13 @@ public sealed partial class BlenderPlayer
                     c.m_variableBindingSet is null or { m_bindings: [{ m_memberPath: "boneWeights" }] }))
                 controls ??= new(ReferenceEqualityComparer.Instance);
             else controls = null;
-            branch.Children = b.m_children.Select((c, i) => Visit(c.m_generator, bindings, i, controls)).ToArray();
+            // Independent descriptors may point to the very same wrapper.
+            // Keep the entire saved generator, not just its child machine:
+            // the wrapper has one modifier lifetime and one generated pose.
+            if (flags == BlenderFlags.None && b.m_indexOfSyncMasterChild == -1 && !b.m_subtractLastChild)
+                wrappers ??= new(ReferenceEqualityComparer.Instance);
+            else wrappers = null;
+            branch.Children = b.m_children.Select((c, i) => Visit(c.m_generator, bindings, i, controls, wrappers)).ToArray();
             return branch;
         }
         var top = (Branch)Visit(root, null, -1);
@@ -1229,6 +1243,11 @@ public sealed partial class BlenderPlayer
     private (GeneratorPose Pose, BoneTransform Delta) Generate(Node node, float weight, float[] weights,
         List<ClockSample> clocks, bool generateModifiers = false)
     {
+        // C41730 runs the shared wrapper only once per generation, even
+        // across nested groups. Each parent still applies its own mask.
+        if (node == root) wrapperOutputs?.Clear();
+        if (node is MachineArm repeated && wrapperOutputs?.TryGetValue(repeated, out var output) == true)
+            return output;
         var (pose, delta) = ChildPose(node, weight, weights, clocks, generateModifiers);
         if (generateModifiers && node.Mirror != null) node.Controls = node.Mirror.Controls;
         if (generateModifiers && node.Modifiers is { HasGeneration: true } modifiers)
@@ -1245,6 +1264,8 @@ public sealed partial class BlenderPlayer
             }
             if (modifiers.GeneratedWorld is { } world) pose = pose with { World = world };
         }
+        if (node is MachineArm { SharedPath: true, Wrapper: not null } shared)
+            (wrapperOutputs ??= [])[shared] = (pose, delta);
         return (pose, delta);
     }
 

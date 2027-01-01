@@ -267,6 +267,11 @@ class ParallelJob(MachineWords):
             inputs = [blend, 0x13ac20]
         if "hands" in config:
             inputs += [0x13ac20, 0x13ae00]
+        if config.get("alias"):
+            desc = blend+384+128
+            put(blend+24, "QII", blend+768, 1, 1)
+            put(blend+768, "Q", desc)
+            inputs = [desc]
         for i, node in enumerate(inputs):
             # Inputs follow the six machine output words.
             slot = 6+i
@@ -277,6 +282,8 @@ class ParallelJob(MachineWords):
             put(node+16, "Q", table)
             put(table+16, "QIIiB", table+64, 1, 1, -1, 0)
             member, kind = (0x4d, 11) if self.split or self.directional else (0x59, 3)
+            if config.get("alias"):
+                member, kind = 0x41, 11
             put(table+80, "iiiibBBBB", member, 0, 0, slot, -1, 0, kind, 4, 0)
             if "repeated" in config:
                 # The first machine descriptor copies a REAL weight. The
@@ -596,6 +603,16 @@ def install(native, graph, states, spec, tracks):
                     put(latch+81, "B", config["latch"])
                     put(latch+48, "Q", config["userData"])
                     put(descriptor+48, "Q", wrapped[0])
+                    if config.get("alias") == "nested":
+                        from native_tree import blender_node
+                        inner = 0x13b800
+                        native.u.mem_write(inner, bytes(704))
+                        blender_node(native, inner, [states[3], wrapped[0]], 0, [1, 0])
+                        put(inner+384+64, "f", 1)
+                        put(descriptor+128+48, "Q", inner)
+                        wrapped.append(inner)
+                    elif config.get("alias"):
+                        put(descriptor+128+48, "Q", wrapped[0])
                     if config["clone"]:
                         clones = Outputs(native, None, [], [])
                         clones.clone_nodes(graph, {SM, CHILD, *states, clip, *wrapped}, {latch: "ready"}, 2)
@@ -1602,7 +1619,7 @@ def split_machines(native, unwrap=False):
 
 
 def parallel_arms(native, shared=False, switch=False, default_turn=False, mixed=False, latch=False, direct=False,
-                  hands=False, inner=False):
+                  hands=False, inner=False, alias=False):
     """A machine with a second machine or clip under a fixed blender or bone switch."""
     for master, dt, markers, seconds, mode, fade, simultaneous in itertools.product(
             (-1, 0), (.0625, 1/30), (0, 2), (0, .25), (1, 2, 3), (False, True), (False, True)):
@@ -1650,6 +1667,13 @@ def parallel_arms(native, shared=False, switch=False, default_turn=False, mixed=
             if simultaneous:
                 events[10] = [16]
         frames = [(events.get(i, []), dt, []) for i in range(25)]
+        if alias:
+            assert mixed and latch
+            if master != -1:
+                continue
+            spec["parallel"]["alias"] = "nested" if simultaneous else "direct"
+            for i, (_, _, values) in enumerate(frames):
+                values.append((0, .375, 1, 0)[(i//2) % 4])
         if hands:
             assert switch and mixed
             spec["parallel"]["hands"] = "override"

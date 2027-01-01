@@ -603,6 +603,14 @@ covers 112 schedules, 2,800 frames, 7,319 clocks, 7,119 event deliveries
 and 6,024 machine updates with a second machine or a direct clip beside
 the inner blender.
 
+Independent descriptors can also reuse the same modifier-wrapped
+machine directly or through another blender. Only one active record
+updates and generates the wrapper; each descriptor still applies its own
+mask and world weight. `wrapperAliases` switches the second path between
+zero, partial and full weight using a bound REAL. Its 224 schedules cover
+5,600 frames, 9,104 clocks, 9,400 deliveries, 10,160 machine updates and
+6,112 observed latch writes across cloned and in-place modifiers.
+
 Both kinds of parallel parents may also point directly to the **same
 child machine**. The first path owns the child and its visitor entry.
 The second consumes its output without another update, dispatch or
