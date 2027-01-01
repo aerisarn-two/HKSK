@@ -45,6 +45,91 @@ def angular_stream(native, get, stream, scratch, count, seed):
     return groups, (results-scratch)//4
 
 
+def angular_atoms(native, get, segment, arena, rsp, stream, scratch, count, seed):
+    """Execute the island's two priority traversals and C1F070 atom compiler."""
+    u, put = native.u, native.movement.put
+    table, query = arena+0x300, arena+0x4500
+    island, fixed, entries = arena+0x900, arena+0x3900, arena+0x4600
+    bodies = [fixed]+[get(table+8*j, "Q")[0] for j in range(count)]
+    put(fixed+0x170, "16f", *(float(i in (0, 5, 10)) for i in range(16)))
+    for body in bodies:
+        put(body+0x100, "QH", 0, 0)
+    # B6E3DB fills query input from solver info, including the microstep duration.
+    u.reg_write(x.UC_X86_REG_RCX, arena+0x4000)
+    u.reg_write(x.UC_X86_REG_R15, arena+0x200)
+    u.reg_write(x.UC_X86_REG_RSP, query-0x50)
+    segment(0xb6e3db, 0xb6e4ce)
+    u.reg_write(x.UC_X86_REG_RSP, rsp)
+    inputs = []
+    for j in range(1+seed%5):
+        owner = 1+(seed//5+j*3)%count
+        other = (owner+1)%(count+1)
+        first, second = (owner, other) if (seed+j)%2 else (other, owner)
+        priority = (seed+3*j)%7
+        atom, runtime = arena+0x5000+j*0x200, arena+0x6000+j*0x100
+        u.mem_write(atom, bytes(512))
+        u.mem_write(runtime, bytes(256))
+        cursor = atom
+        local = []
+        if (seed+j)%3:
+            put(atom, "H", 2)
+            for h in range(2):
+                p = atom+16+h*64
+                put(p+48, "4f", *transform(0, .11*(seed+5*j+h), h)[4:8])
+                native.call(0xaa3f40, p, p+48)
+                local.append(get(p, "12f"))
+            cursor += 144
+        axis = (seed//3+j)%3
+        kind = (12, 13, 13, 13)[(seed//7+j)%4]
+        locks = 2 if kind == 12 else 1+(seed//7+j-1)%4
+        put(cursor, "HBB", kind, axis, locks)
+        cursor += 4
+        friction = 1+(seed//4+j)%3
+        start = (seed+j)%(4-friction)
+        enabled = (seed+j)%6 != 0
+        put(cursor, "HBBB3xf", 17, enabled, start, friction, (0, .37, 5, 700)[(seed//6+j)%4])
+        torque = get(cursor+8, "f")[0]
+        for k in range(locks+friction):
+            put(runtime+k*8, "ff", -.3*j, .17*(k+j-2))
+        body = bodies[owner]
+        n = get(body+0x108, "H")[0]
+        entry = entries+0x140*(owner-1)+64*n
+        put(body+0x100, "QH", entry-64*n, n+1)
+        put(entry, "4QHBB12xQ", atom-16, bodies[first], bodies[second], atom,
+            cursor+12-atom, 0, priority, runtime)
+        inputs.append(dict(owner=owner, first=first, second=second, priority=priority, local=local,
+            kind=kind, axis=axis, locks=locks, start=start, friction=friction, enabled=enabled,
+            torque=torque, history=get(runtime, f"{2*(locks+friction)}f")))
+    # Restore the registers live at B88D04 after the independent setup calls.
+    for reg, value in ((x.UC_X86_REG_RSP, rsp), (x.UC_X86_REG_RBP, rsp+0x100),
+                       (x.UC_X86_REG_RBX, table), (x.UC_X86_REG_RDI, count), (x.UC_X86_REG_R12, island),
+                       (x.UC_X86_REG_R13, stream+0x800), (x.UC_X86_REG_R14, query),
+                       (x.UC_X86_REG_R15, scratch), (x.UC_X86_REG_RCX, 0), (x.UC_X86_REG_RDX, 0)):
+        u.reg_write(reg, value)
+    put(island+0x1c, "I", 128)
+    u.mem_write(stream, bytes(0x800))
+    segment(0xb88d04, 0xb8918f)
+    groups, cursor, results = [], stream, scratch
+    while get(cursor, "B")[0]:
+        header, first, second, runtime = get(cursor, "H2xHHQ")
+        assert header == 0x801
+        cursor += 32
+        rows = []
+        while (op := get(cursor, "B")[0]) not in (0, 1):
+            if op == 3:
+                cursor += 16
+                continue
+            assert op in (12, 14), (hex(cursor), op)
+            nr = 1 if op == 12 else 2
+            rows.append(dict(op=op, axes=get(cursor, "8f"), extra=get(cursor+32, f"{nr-1}f"),
+                             initial=get(results, f"{nr}f")))
+            results += nr*4
+            cursor += 32 if op == 12 else 48
+        groups.append(dict(first=first, second=second, rows=rows, index=(runtime-arena-0x6000)//256))
+    assert len(groups) == len(inputs)
+    return inputs, groups, (results-scratch)//4
+
+
 def accumulators(native, solve=False, angular=False):
     """Run the B889C0 boundaries with supplied velocities or the real
     C12E20 iteration loop and an empty or angular constraint stream."""
@@ -53,6 +138,9 @@ def accumulators(native, solve=False, angular=False):
     u, base, put = native.u, native.base, native.movement.put
     arena = 0x1f60000
     info, step, table, output = arena, arena+0x200, arena+0x300, arena+0x400
+    atoms = angular == "atoms"
+    if atoms:
+        info = arena+0x42c0
     rsp = native.stack-0x1208
     rbp = rsp+0x100
     def get(p, fmt):
@@ -67,8 +155,11 @@ def accumulators(native, solve=False, angular=False):
                     inverse=get(a+48, "4f"), basis=get(a+64, "12f"), center=get(a+112, "3f"))
 
     with ExitStack() as stack:
-        u.mem_map(arena, 0x4000)
-        stack.callback(u.mem_unmap, arena, 0x4000)
+        u.mem_map(arena, 0x7000)
+        stack.callback(u.mem_unmap, arena, 0x7000)
+        if atoms:
+            u.ctl_remove_cache(base+0xb6e3db, base+0xb6e4d4)
+            stack.callback(u.ctl_remove_cache, base+0xb6e3db, base+0xb6e4d4)
         if solve:
             u.mem_map(base+0x3271000, 4096)
             stack.callback(u.mem_unmap, base+0x3271000, 4096)
@@ -163,7 +254,15 @@ def accumulators(native, solve=False, angular=False):
                 if angular:
                     passes = []
                     put(info+8, "f", .7)
-                    groups, size_results = angular_stream(native, get, stream, scratch, count, i)
+                    if atoms:
+                        put(info+0x54, "f", .31+.09*(i%4))
+                        put(info+0x10c, "ff", dt/n, n/dt)
+                        put(rbp-0x80, "Q", scratch)
+                        put(rsp+0x50, "Q", stream)
+                        inputs, groups, size_results = angular_atoms(native, get, segment, arena, rsp, stream, scratch, count, i)
+                        extra.update(atoms=inputs, tau=get(info+0x54, "f")[0])
+                    else:
+                        groups, size_results = angular_stream(native, get, stream, scratch, count, i)
                     extra.update(groups=groups, passes=passes, repeats=1+i%3, damping=get(info+8, "f")[0])
                 put(rbp-0x80, "Q", scratch)
                 put(rsp+0x50, "Q", stream)
@@ -172,6 +271,10 @@ def accumulators(native, solve=False, angular=False):
                 assert all(len(r["iterations"]) == n for r in rows)
                 if angular:
                     assert len(passes) == n*(1+i%3)
+                if atoms:
+                    segment(0xb89232, 0xb89247)
+                    for j, entry in enumerate(inputs):
+                        entry["runtime"] = get(arena+0x6000+256*j, f"{len(entry['history'])}f")
                 extra["solver"] = dict(steps=n, gravity=get(info+16, "3f"), threshold=get(info, "f")[0],
                     scale=get(info+48, "f")[0], inverse=get(info+64, "f")[0],
                     classes=[get(info+0x64+28*j, "4f") for j in range(5)])

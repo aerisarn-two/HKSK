@@ -65,4 +65,18 @@ public readonly record struct AngularJacobian(byte Opcode, Vector3 First, Vector
     }
 
     private Vector3 Project(Vector3 x, Vector3 y) => First * x + Second * y;
+
+    /// <summary>C263A0 exports the solved impulse and residual to joint
+    /// runtime. Use the integration sums, not the final velocities.</summary>
+    public AngularResult Export(AngularImpulse impulse, SolverVelocities first, SolverVelocities second,
+        float duration, int steps)
+    {
+        if (Opcode is < 12 or > 15) throw new NotSupportedException($"Unsupported angular schema {Opcode}.");
+        if (!(duration > 0) || steps <= 0) throw new ArgumentOutOfRangeException();
+        float delta = duration * (1f / steps);
+        var v = Project(first.SumAngular, second.SumAngular);
+        float rhs = Opcode == 15 ? Rhs + impulse.Offset : Rhs;
+        float error = rhs * delta - (v.X + v.Y + v.Z) * (steps * delta);
+        return new(impulse.Total, Opcode >= 14 ? error * impulse.Fraction : error);
+    }
 }
