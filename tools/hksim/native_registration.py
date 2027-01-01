@@ -320,14 +320,15 @@ class PassiveRegistration(LiveRegistration):
 
 
 class MotorRegistration(PassiveRegistration):
-    """Positive full drive with dynamic bodies and two live ragdoll joints."""
+    """Positive full drive with dynamic bodies and two live joints."""
     motors = True
 
-    def __init__(self, native, wrappers, get, stack, seed):
+    def __init__(self, native, wrappers, get, stack, seed, hinges=False):
         super().__init__(native, wrappers, get, stack, seed)
         from native_tracks import transform
         u, base, put = native.u, native.base, native.movement.put
         self.samples = []
+        self.hinge = seed%2 if hinges else -1
         for w, s, spec in zip(wrappers, self.states, self.specs):
             put(s+0x200, "4i", 0, -1, 1, 2)
             put(w+0x8720, "QI", s+0x2800, 2)
@@ -338,16 +339,21 @@ class MotorRegistration(PassiveRegistration):
                 put(s+0x2800+8*j, "Q", c)
                 put(c+0x10, "QQ", self.physics, data)
                 put(c+0x28, "QQ", s+0x1300+j*0x300, s+0x1000+j*0x300)
-                put(data, "Q", base+0x19f33d8)
-                put(data+0x122, "B", 1)
+                hinge = j == self.hinge
+                put(data, "Q", base+(0x19f2d88 if hinge else 0x19f33d8))
+                put(data+(0xda if hinge else 0x122), "B", 1)
                 put(c+0x60, "Q", c+0x80)
                 put(c+0xb0, "Q", c+0x400)
                 put(c+0x480, "12f", *transform(.3, .04*(seed+1), j))
                 native.call(0xaa8260, c+0x480, data+0x30)
                 spec["axes"].append(get(data+0x30, "12f"))
-                for k in range(3):
+                if hinge:
+                    put(c+0x480, "12f", *transform(.5, -.11*seed, 2))
+                    native.call(0xaa8260, c+0x480, data+0x70)
+                    spec.update(hinge=j, second=get(data+0x70, "12f"))
+                for k in range(1 if hinge else 3):
                     motor = c+0x300+64*k
-                    put(data+0x100+8*k, "Q", motor)
+                    put(data+(0xd0 if hinge else 0x100)+8*k, "Q", motor)
                     put(motor+0x10, "B", 1)
                     put(motor+0x18, "6f", -10, 10, .25, 1, 2, .5)
 
@@ -373,8 +379,11 @@ class MotorRegistration(PassiveRegistration):
 
     def snapshot(self):
         get = self.get
-        def joint(c):
+        def joint(c, j):
+            if j == self.hinge:
+                return dict(enabled=get(c+0x1c2, "B")[0], friction=get(c+0x1da, "B")[0],
+                            settings=[get(c+0x318, "6f")], angle=get(c+0x1cc, "f")[0])
             return dict(enabled=get(c+0x1c2, "B")[0], friction=get(c+0x222, "B")[0],
                         settings=[get(c+0x318+64*k, "6f") for k in range(3)], target=get(c+0x1d0, "12f"))
         return dict(samples=self.samples.copy(),
-                    joints=[[joint(s+0x3000+j*0x500) for j in range(2)] for s in self.states])
+                    joints=[[joint(s+0x3000+j*0x500, j) for j in range(2)] for s in self.states])

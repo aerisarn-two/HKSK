@@ -165,7 +165,8 @@ def run(native, arena, frame, dt, config, passes, steps, events, updates, child_
             if "forces" in config:
                 from native_registration import MotorRegistration
                 cls = MotorRegistration
-            physics = cls(native, wrappers, get, stack, config["registration"])
+            physics = cls(native, wrappers, get, stack, config["registration"],
+                          **({"hinges": True} if config.get("hinges") else {}))
             stack.callback(physics.close)
         if "writers" in config:
             from native_scene_foot import LiveFeet

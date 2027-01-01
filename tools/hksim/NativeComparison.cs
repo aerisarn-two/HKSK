@@ -3550,6 +3550,23 @@ internal static class NativeComparison
         }), int.Parse, properties: properties, ragdollBoneCount: boneCount);
     }
 
+    private static void HingeCases(JsonElement cases, Action<string, double, double, double> check)
+    {
+        static Quaternion Q(JsonElement a) => new(SweepVector(a, 0), a[3].GetSingle());
+        int index = 0;
+        foreach (var row in cases.EnumerateArray())
+        {
+            var target = HingeTarget.Compute(BodyBasis(row.GetProperty("first")), BodyBasis(row.GetProperty("second")),
+                Q(row.GetProperty("rotation")));
+            var expected = new HingeTarget(Q(row.GetProperty("relative")), Q(row.GetProperty("swing")),
+                row.GetProperty("angle").GetSingle());
+            if (target != expected)
+                throw new InvalidDataException($"Limited hinge {index}: {target} vs {expected}.");
+            check("BF09E0 hinge angle", target.Angle, expected.Angle, 0);
+            index++;
+        }
+    }
+
     private static void MotorCases(JsonElement cases, Action<string, double, double, double> check)
     {
         static PoweredDrive Settings(JsonElement a, int i = 0) => new(a[i].GetSingle(), a[i+1].GetSingle(),
@@ -6448,9 +6465,15 @@ internal static class NativeComparison
                     new RagdollRecovery(ReadMapper(b.GetProperty("reverse")), ReadMapper(b.GetProperty("forward")))).ToArray();
                 if (row.TryGetProperty("forces", out _))
                     motors = rigs.EnumerateArray().Select(b => new RagdollMotors(b.GetProperty("mapping").Deserialize<int[]>()!,
-                        b.GetProperty("axes").EnumerateArray().Select(a => new MotorConstraint(true, false, true,
-                            Enumerable.Range(0, 3).Select(_ => new RagdollMotor(1, -10, new(10, .25f, 1, 2, .5f))).ToArray(),
-                            new byte[48]) { Frame = BodyBasis(a) }).ToArray())).ToArray();
+                        b.GetProperty("axes").EnumerateArray().Select((a, j) =>
+                        {
+                            bool hinge = b.TryGetProperty("hinge", out var h) && h.GetInt32() == j;
+                            return new MotorConstraint(true, false, true, Enumerable.Range(0, hinge ? 1 : 3)
+                                .Select(_ => new RagdollMotor(1, -10, new(10, .25f, 1, 2, .5f))).ToArray(), new byte[48])
+                            {
+                                Frame = BodyBasis(a), SecondFrame = hinge ? BodyBasis(b.GetProperty("second")) : Matrix4x4.Identity
+                            };
+                        }).ToArray())).ToArray();
                 live = row.TryGetProperty("writers", out _) ? [new(row), new(row)] : null;
                 manager = new(Enumerable.Range(0, 2).Select(i => new GraphBinding(
                     WrapperPlayer(false, .35f, row, i, live?[i].Words), [])
@@ -6662,13 +6685,19 @@ internal static class NativeComparison
                     {
                         var joint = motors[i].Constraints[j]!;
                         var expected = observed.GetProperty("joints")[i][j];
-                        var basis = BodyBasis(expected.GetProperty("target"));
                         if (joint.Enabled != (expected.GetProperty("enabled").GetInt32() != 0) ||
-                            joint.Friction != (expected.GetProperty("friction").GetInt32() != 0) ||
-                            (joint.Target ?? new Matrix4x4 { M44 = 1 }) != basis)
-                            throw new InvalidDataException($"Joint target {index}:{i}:{j}: {joint.Target} vs {basis}.");
-                        check("BF07E0 motor basis", joint.Target?.M11 ?? 0, basis.M11, 0);
-                        for (int k = 0; k < 3; k++)
+                            joint.Friction != (expected.GetProperty("friction").GetInt32() != 0))
+                            throw new InvalidDataException($"Joint state {index}:{i}:{j}.");
+                        if (expected.TryGetProperty("angle", out var angle))
+                            check("BF09E0 live hinge", joint.Hinge?.Angle ?? 0, angle.GetSingle(), 0);
+                        else
+                        {
+                            var basis = BodyBasis(expected.GetProperty("target"));
+                            if ((joint.Target ?? new Matrix4x4 { M44 = 1 }) != basis)
+                                throw new InvalidDataException($"Joint target {index}:{i}:{j}: {joint.Target} vs {basis}.");
+                            check("BF07E0 motor basis", joint.Target?.M11 ?? 0, basis.M11, 0);
+                        }
+                        for (int k = 0; k < joint.Motors.Length; k++)
                         {
                             var m = joint.Motors[k]!;
                             var fields = expected.GetProperty("settings")[k];
@@ -8642,8 +8671,10 @@ internal static class NativeComparison
         RagdollManagerCases(data.GetProperty("ragdollLive"), Check);
         RagdollManagerCases(data.GetProperty("poweredLive"), Check);
         RagdollManagerCases(data.GetProperty("motorLive"), Check);
+        RagdollManagerCases(data.GetProperty("hingeLive"), Check);
         DriveRouteCases(data.GetProperty("driveRoutes"), Check);
         MotorCases(data.GetProperty("motors"), Check);
+        HingeCases(data.GetProperty("hinges"), Check);
         FeedbackCases(data.GetProperty("feedback"), Check);
         FeedbackCases(data.GetProperty("actionFeedback"), Check);
         FeedbackCases(data.GetProperty("preparedFeedback"), Check);
@@ -9075,7 +9106,7 @@ internal static class NativeComparison
         Console.WriteLine($"PE {data.GetProperty("sha256")}");
         foreach (var (key, stat) in stats)
             Console.WriteLine($"{key}: {stat.Count} comparisons, peak error {stat.Peak:G6}");
-        return stats.Count == (stock ? 812 : 790) && stats.All(s => s.Value.Count > 0 &&
+        return stats.Count == (stock ? 814 : 792) && stats.All(s => s.Value.Count > 0 &&
             s.Value.Peak < (s.Key == "composed clocks" ? 1e-5 : 2e-6)) ? 0 : 1;
     }
 

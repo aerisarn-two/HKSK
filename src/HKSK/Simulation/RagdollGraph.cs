@@ -64,8 +64,8 @@ public sealed class RagdollGraph
             var f = plan.Controls.Fractions;
             if (f.Powered != 1 || f.Rigid != 0 || f.Keyframed != 0 || f.Targets != 0 ||
                 plan.Controls.Powered!.Any(p => p == null) ||
-                motors.Constraints.Any(c => c is not { Attached: true, Motors.Length: 3 }))
-                throw new NotSupportedException("Expected fully assigned powered controls and attached ragdoll joints.");
+                motors.Constraints.Any(c => c is not { Attached: true }))
+                throw new NotSupportedException("Expected fully assigned powered controls and attached joints.");
             targets = recovery.Drive(pose, cadence.Character.Scale.X, motors);
             step = new(State with { Powered = true, Rigid = false, PreviousRigid = 0 },
                 plan.Controls.WorldFromModel ?? fallback, 0, true, false, true, null);

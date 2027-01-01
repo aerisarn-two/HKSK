@@ -471,8 +471,9 @@ def ragdoll_manager(native, actor, process, middle, high, stubs, gates, feet, re
                 config.update(registration=k, loop=False)
             if powered:
                 config.update(powered=[(k+i)%5 for i in range(4)])
-                if powered == "motors":
+                if powered in ("motors", "hinges"):
                     config.update(forces=[(0, 7.3, 21, 40)[(k+i)%4] for i in range(4)])
+                    config["hinges"] = powered == "hinges"
             elif feet or registration and k%4 >= 2:
                 from native_scene_foot import live_config
                 config.update(live_config(k, True), feet=k, boxes=True)

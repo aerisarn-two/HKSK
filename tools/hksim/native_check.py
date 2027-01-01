@@ -615,6 +615,9 @@ class Native:
                            (0xac9455, 0xbecaa0), (0xac946c, 0xbf1410), (0xac7d40, 0xac9010),
                            (0xac80d0, 0xbf07e0), (0xbf086a, 0xb65860), (0xbf0880, 0xaa3f40),
                            (0xbf088d, 0xb657a0),
+                           (0xbf08ad, 0xaa4730), (0xbf08bb, 0xaa4730), (0xbf09d2, 0xaa4d50),
+                           (0xaa4d8a, 0xaa4a50), (0xaa4c36, 0xaa46d0), (0xaa4c79, 0x15a98fa),
+                           (0xaa4d0a, 0xaa46d0), (0xaa4e51, 0x15a98fa),
                            (0xbcae1f, 0xac6cb0), (0xbcae39, 0xac6cb0), (0xac6f73, 0xac6b60),
                            (0xac6f89, 0xaca000), (0xaca0d4, 0xbf3ed0), (0xaca0e5, 0xbf3c40),
                            (0x5499fe, 0xac8fe0), (0xac9055, 0xaa5f70), (0xac9069, 0xbf06e0),
@@ -1222,10 +1225,12 @@ def collect(native, args, output):
     result["ragdollLive"] = list(synced(native, ragdoll=True, managed=True, registration=True))
     result["poweredLive"] = list(synced(native, ragdoll=True, managed=True, powered=True))
     result["motorLive"] = list(synced(native, ragdoll=True, managed=True, powered="motors"))
+    result["hingeLive"] = list(synced(native, ragdoll=True, managed=True, powered="hinges"))
     from native_drive import routes
     result["driveRoutes"] = list(routes(native))
-    from native_motors import motors
+    from native_motors import motors, hinges
     result["motors"] = list(motors(native))
+    result["hinges"] = list(hinges(native))
     from native_channels import channels
     result["channels"] = list(channels(native))
     from native_channels import bindings

@@ -1,5 +1,6 @@
 using System.Numerics;
 using HKFBX.Model;
+using static HKSK.Simulation.RagdollMapper;
 
 namespace HKSK.Simulation;
 
@@ -19,6 +20,8 @@ public sealed class MotorConstraint
     /// <summary>Ragdoll joint frame at +30 and last commanded basis at +D0.</summary>
     public Matrix4x4 Frame { get; init; } = Matrix4x4.Identity;
     public Matrix4x4? Target { get; internal set; }
+    public Matrix4x4 SecondFrame { get; init; } = Matrix4x4.Identity;
+    public HingeTarget? Hinge { get; internal set; }
 
     public MotorConstraint(bool attached, bool enabled, bool friction, RagdollMotor?[] motors, byte[]? runtime)
     {
@@ -33,6 +36,40 @@ public sealed class MotorConstraint
         Friction = !enabled;
         // B64C60 / B65880 clear one pair of solver results per axis.
         Runtime?.AsSpan(0, Motors.Length * 16).Clear();
+    }
+}
+
+/// <summary>BF0897 limited-hinge target. The constraint receives Angle
+/// in radians after the relative rotation's swing is removed.</summary>
+public readonly record struct HingeTarget(Quaternion Relative, Quaternion Swing, float Angle)
+{
+    public static HingeTarget Compute(Matrix4x4 first, Matrix4x4 second, Quaternion rotation)
+    {
+        static Quaternion Frame(Matrix4x4 m) => PoseMatcher.Frame(new(m.M11, m.M12, m.M13),
+            new(m.M21, m.M22, m.M23), new(m.M31, m.M32, m.M33));
+        var a = Multiply(rotation, Frame(first));
+        var b = Frame(second);
+        Vector3 u = new(a.X, a.Y, a.Z), v = new(b.X, b.Y, b.Z);
+        // BF0982 uses a different reduction order from Multiply(conjugate(b), a).
+        Quaternion relative = new(Cross(u, v) + u*b.W - v*a.W,
+            (a.X*b.X + a.Z*b.Z) + (a.Y*b.Y + a.W*b.W));
+        var direction = Rotate(Vector3.UnitX, relative);
+        float dot = direction.X;
+        Quaternion swing;
+        if (dot - 1 > -.001f) swing = Quaternion.Identity;
+        else if (dot + 1 < .001f)
+        {
+            var axis = Perpendicular(Vector3.UnitX);
+            swing = ControllerRotation.Axis(new(axis.X, axis.Y, axis.Z), MathF.PI);
+        }
+        else
+        {
+            var axis = Cross(Vector3.UnitX, direction);
+            swing = ControllerRotation.Axis(axis * ReciprocalRoot(Dot(axis, axis)), (float)Math.Acos(dot));
+        }
+        var twist = Multiply(Quaternion.Conjugate(swing), relative);
+        float angle = 2 * (float)Math.Acos(Math.Min(Math.Abs(twist.W), 1));
+        return new(relative, swing, twist.X * twist.W < 0 ? -angle : angle);
     }
 }
 
@@ -52,7 +89,8 @@ public sealed record RagdollMotors(int[] BoneToBody, MotorConstraint?[] Constrai
         for (int i = 0; i < BoneToBody.Length; i++)
         {
             if (BoneToBody[i] <= 0 || Constraints[BoneToBody[i]-1] is not { Enabled: true } c) continue;
-            c.Target = ControllerRotation.Compose(ControllerRotation.Basis(locals[i].Rotation), c.Frame);
+            if (c.Motors.Length == 1) c.Hinge = HingeTarget.Compute(c.Frame, c.SecondFrame, locals[i].Rotation);
+            else c.Target = ControllerRotation.Compose(ControllerRotation.Basis(locals[i].Rotation), c.Frame);
         }
     }
 

@@ -28,7 +28,7 @@ public static class ControllerRotation
 {
     internal static Quaternion Yaw(float angle) => Axis(Vector3.UnitZ, -angle);
 
-    private static Quaternion Axis(Vector3 axis, float angle) =>
+    internal static Quaternion Axis(Vector3 axis, float angle) =>
         new(axis * (float)Math.Sin(angle * .5f), (float)Math.Cos(angle * .5f));
 
     /// <summary>Returns false when Skyrim leaves the phantom untouched.</summary>

@@ -2180,7 +2180,7 @@ For an enabled powered writer on a direct clip state:
   from the current buffer, using the fallback if the writer omitted it.
   For positive full steps pass `motors` and `recovery` as well. This
   requires powered coverage on every ragdoll bone, no other drives
-  and attached three-axis joints. `Targets` exposes the completed
+  and attached ragdoll or limited-hinge joints. `Targets` exposes the completed
   animation and the commanded local pose in physics units.
 * In `After`, use `graph.PublishDriven(bodies, recovery, out animation)`
   with one persistent `RagdollRecovery` per wrapper. `animation` is the
@@ -2201,6 +2201,12 @@ scale X times the reciprocal at `+325BB84`; this is one float32 step
 above the controller conversion constant. `BF07E0` writes the mapped
 rotation composed with the joint frame. The passive route can leave
 previously enabled motors and their targets in place.
+
+For a limited hinge, supply both `Frame` and `SecondFrame`. The
+command is `Hinge.Angle` in radians. `BF0897` converts both bases to
+quaternions and removes the swing of local X before extracting signed
+twist. `AA4A50` uses distinct near-parallel and near-opposite branches.
+A disabled hinge preserves the last angle.
 
 For populated controls, `RagdollDrivePlan.Select` takes the current
 and older `RagdollControls`, publication weights and substep fraction.
@@ -3797,6 +3803,7 @@ when `/tmp` is a RAM filesystem.
 | `BCA840`, `AC8590`, `BCAB40`, `AC8B80` | [Live powered writers](native_registration.py): 960 paired frames, 912 graph updates, 3,840 buffer checks, 293 passive and 211 zero-step full calls, 504 insertions, 429 scene writes, 1,109 written locals and 1,124 Actor placements exact. Of 75 empty late poses, 57 carried powered controls. |
 | `AC90E0`, `AC9310`, `B64C60`, `B65880` | [Hinge and ragdoll motors](native_motors.py): 576 updates, 2,883 active joint visits, 5,515 motor visits, 1,387 enables and 1,377 disables. All 6,912 joint states and 11,040 motor records exact. |
 | `AC6FB0`, `AC9350`, `BF07E0` | [Positive powered steps](native_registration.py): 429 full steps (218 interpolated, 67 empty prefixes), 75 passive steps, 1,716 physical locals, 3,840 joint bases and 11,520 motor records exact. Includes 42 still-enabled joints on the passive path. |
+| `BF0897`, `AA4D50`, `AA4A50` | [Limited hinges](native_motors.py): 4,096 exact relative rotations, swings and signed angles, including 538 parallel and 278 opposite cases. [Mixed live joints](native_registration.py): 1,920 hinge and 1,920 ragdoll snapshots exact; 122 disabled hinge snapshots retained nonzero angles. |
 | `BC0680` → `BDA400` → `6B1AB0`, then `67C380` | 28 paired-graph sequences, 1,120 actor updates, 1,652 graph updates and 1,120 sink deliveries. All 23,520 components exact. 108 nonzero actor displacements with only the reusing wrapper subscribed, six with no subscription. |
 | `AE8881`, `ACDE1C`, `BC0999` | 16 paired schedules × 40 frames, repeated with job generation. 880 updates, 400 reuses, 25,600 buffered root components and 15,360 transform event components exact. |
 | `AE8881` → `6B1AB0` → `6B61C0` → `67C380` | Embedded motion with a live attached `bIsSynced` slot, independently absent movement manager. 1,540 graph updates, 646 synchronized, 114 missing-manager decisions and 360 bypasses; all 23,520 actor components exact. |

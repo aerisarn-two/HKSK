@@ -1,8 +1,55 @@
 """AC90E0: powered palette assignment to live constraint motors."""
 from contextlib import ExitStack
 import struct
+import math
 from unicorn import UC_HOOK_CODE
 from unicorn import x86_const as x
+from native_tracks import transform
+
+
+def hinges(native):
+    """BF07E0: two joint frames, full local rotation and signed twist."""
+    u, base, put = native.u, native.base, native.movement.put
+    instance = 0x1f40000
+    rig, joint, data, pose = (instance+i for i in (0x100, 0x200, 0x300, 0x500))
+
+    def get(p, count=4):
+        return struct.unpack(f"<{count}f", u.mem_read(p, count*4))
+
+    def watch(u, at, size, _):
+        if at == base+0xaa4d50:
+            row["relative"] = get(u.reg_read(x.UC_X86_REG_RCX))
+        elif at == base+0xaa4d8f:
+            row["swing"] = get(u.reg_read(x.UC_X86_REG_RBX))
+        else:
+            row["branch"] = at-base
+
+    with ExitStack() as stack:
+        u.mem_map(instance, 4096)
+        stack.callback(u.mem_unmap, instance, 4096)
+        for r in (0xaa4d50, 0xaa4d8f, 0xaa4b15, 0xaa4b40, 0xaa4c40):
+            stack.callback(u.hook_del, u.hook_add(UC_HOOK_CODE, watch, begin=base+r, end=base+r))
+        put(instance+0x20, "QI4xQI4xQ", rig+64, 1, rig+80, 2, rig)
+        put(rig+48, "I", 2)
+        put(rig+64, "Q", joint)
+        put(rig+80, "2i", 0, 1)
+        put(joint+24, "Q", data)
+        put(data, "Q", base+0x19f2d88)
+        for i in range(4096):
+            angle = (i%511-255)*.024
+            a, b = (.071*i, -.13*i) if i%4 else (0, 0)
+            for j, value in enumerate((a, b)):
+                put(pose, "12f", *transform(0, value, (i//7+j)%3))
+                native.call(0xaa8260, pose, data+0x30+64*j)
+            if i%4 == 0:
+                # Straddle both AA4A50 swing thresholds.
+                angle = [0, .0447, .0448, math.pi-.0447, math.pi-.0448, math.pi, -math.pi, angle][i//4%8]
+            put(pose+48, "12f", *transform(0, angle, i%3, (-1)**(i//5)))
+            put(data+0xc2, "B", 1)
+            row = dict(first=get(data+0x30, 12), second=get(data+0x70, 12), rotation=get(pose+64))
+            native.call(0xbf07e0, instance, pose)
+            row["angle"] = get(data+0xcc, 1)[0]
+            yield row
 
 
 def motors(native):
