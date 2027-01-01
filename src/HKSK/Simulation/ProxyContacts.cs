@@ -86,7 +86,10 @@ internal sealed class ProxyContacts(float sensitivity, IReadOnlyList<ProxyContac
             {
                 var normal = hit.SweptNormal ?? hit.Normal;
                 float closing = -Dot(normal, displacement);
-                if (!(f is >= 0 and <= 1) || !(closing > 0))
+                // B9EB60 / B9F220 multiply the signed fraction, including
+                // negative residuals after a zero-threshold refinement.
+                // Only BA0AE0 clamps the accepted portion of a recast.
+                if (!float.IsFinite(f) || f > 1 || !(closing > 0))
                     throw new InvalidDataException("Expected a forward hit on the supplied surface.");
                 var impact = point with { Position = hit.SweptPosition ?? point.Position, Normal = normal, Distance = closing * f };
                 Validate(impact);

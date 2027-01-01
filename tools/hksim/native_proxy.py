@@ -547,7 +547,19 @@ def proxy_scene(native, quad):
         u.mem_unmap(arena, 0x6000)
 
 
-def integration(native, multiple=False, rotating=False, quad=False, solid=False):
+def grazing_scenes():
+    """A sphere within one position ULP of the wall. A lower floor gap
+    can exclude the wall from start contacts before the second cast."""
+    for i in range(128):
+        wall = ((0,1,0), 0, ZERO, 1, False)
+        floor = (UP, (-.025,0,.025,.05)[i//2%4], ZERO, 1, False)
+        surfaces = [floor, wall] if i%2 else [wall, floor]
+        old = (0,-1,0) if i//8%2 else ZERO
+        for frame in range(3):
+            yield frame, surfaces, (0,(-8,-2,-4,-1)[i//16%4],0), old, .125, i >= 64, 1, True
+
+
+def integration(native, multiple=False, rotating=False, quad=False, solid=False, grazing=False):
     """1098C90 through phantom publication, using planes or a live sphere and boxes."""
     from native_machine import STUB
     from native_movement import bits
@@ -678,7 +690,8 @@ def integration(native, multiple=False, rotating=False, quad=False, solid=False)
                 hooks.append(u.hook_add(UC_HOOK_CODE, trace, begin=base+r, end=base+r))
         for at in (stub+16, base+0x1067e90, base+0xc2cf30, base+0xb9f004, base+0xb9f488):
             hooks.append(u.hook_add(UC_HOOK_CODE, observe, begin=at, end=at))
-        origin = (.25, -.5, 1.25)
+        assert not grazing or solid
+        origin = (3.25, -4.1, .375) if grazing else (.25, -.5, 1.25)
         primary = itertools.product(
                 (UP, (-1, 0, 0), (.6, 0, .8)), ((1, 0, -2), ZERO, (3, -1, -3)),
                 (1, .05, .02, .125), (ZERO, (.125, 0, -.25)), (.125, .03), (False, True))
@@ -695,7 +708,8 @@ def integration(native, multiple=False, rotating=False, quad=False, solid=False)
             for n, v, d, old, dt, quick, speed, allow, moving in itertools.chain(
                     ((*r, ZERO, False, True) for r in primary), extra()):
                 yield 0, [(n, d, speed, 1, allow)], v, old, dt, quick, 0, moving
-        for frame, rows, velocity, old, dt, quick, sensitivity, moving in (corner_scenes() if multiple else singles()):
+        scenes = grazing_scenes() if grazing else corner_scenes() if multiple else singles()
+        for frame, rows, velocity, old, dt, quick, sensitivity, moving in scenes:
             casts, inputs, outputs, advances, probes, refreshed = [], [], [], [], [], []
             surfaces = []
             put(STUB+32, "Q", heap if solid and frame else native.machine_scratch)
@@ -743,7 +757,7 @@ def integration(native, multiple=False, rotating=False, quad=False, solid=False)
                 if not frame:
                     stack.close()
                     put(controller+0x350+0x228, "QI4xI", arena+0x5000, 4, 0)
-                    spec = sphere_world(native, ctx, stack, seed, origin, surfaces, table)
+                    spec = sphere_world(native, ctx, stack, seed, origin, surfaces, table, grazing=grazing)
                     seed += 1
             if quad:
                 notices, rays, step_rays, lookups = [], [], [], []

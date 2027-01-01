@@ -1196,8 +1196,12 @@ The sweep collector may receive a different position and normal; use
 
 The instance path applies the final distance correction even on the
 last iteration. Three zero-threshold cases produced slightly negative
-fractions at the native collector. `Iterate` retains those values for
-comparison. `ProxyIntegration` still requires fractions in [0,1].
+fractions at the native collector. `Iterate` and `ProxyIntegration`
+retain the signed value: `B9EB60` and `B9F220` multiply it by the
+closing displacement to form a manifold distance. Only `BA0AE0` clamps
+the accepted portion of a recast after subtracting the keep distance.
+In `negativeCasts` all 32 such recasts kept the new contact without
+moving the proxy or consuming solver time.
 For dispatcher calls use `IterateStatic` (`CC2120`). Both routes use
 the same input units and expanded tolerance. Static casts emit fraction
 zero for an accepted initial gap within the threshold. During refinement
@@ -3313,6 +3317,7 @@ when `/tmp` is a RAM filesystem.
 | `1064D20`, `C97D30`, `C9671B`, `10DD570` | [Overlapping ledge](native_stride.py): 2,304 frames, 2,393 substeps, 4,539 casts, 5,308 feature caches and 674 penetration axes in 315 frames. All 2,539 initial and 175 swept contacts, 829 step tests, 2,600 tilt rays and actor publications exact. |
 | `CC1D30`, `C86A90`, `B3B650` | [Sphere-box casts](native_linear.py): 4,096 calls, 6,589 closest-point evaluations, 1,578 start contacts and 2,272 swept hits. Both collectors fired in 1,002 cases, including 91 with different normals. All sample positions, distances, normals and fractions exact. |
 | `1098C90`, `B661D0`, `CC1D30`, `10DD570` | [Solid corners](native_proxy.py): 512 worlds, 1,536 frames, 5,405 bounds, 3,869 casts, 8,701 agent calls, 2,954 start contacts and 2,002 swept hits. All 1,939 solver advances and final publications exact, including 372 new recast contacts. |
+| `B9EB60`, `B9F220`, `BA0AE0` | [Grazing sphere](native_proxy.py): 128 worlds, 384 frames and 800 casts. All 96 negative predictive fractions and 32 negative recast fractions, contact distances, 400 solver advances and final publications exact. |
 | `B34430`, `C2E590`, `C7B460`, `B66850`, `CC2EF0`, `C95760` | [Agent registration and GSK seeds](native_linear.py): 2,048 capsule-box creations, all 16 initial vertex combinations and 18 box directions with negative zero. Relative frames, directions and IDs exact. Native creation (1,620 calls) and removal (917 calls) reproduced the supplied-factory solid-corner vectors byte for byte. |
 | `CC29A0`, `C95A90`, `C977D0`, `C980D0` | [Capsule-box publication](native_linear.py): 8,192 persistent queries, 828 penetration branches, 1,799 edge pairs, 3,664 contacts, 4,409 cache writes including 1,623 on misses. Exact from geometry and the preceding cache. |
 | `C95B84`, `C981E0`, `C983F0`, `C98D80` | [Capsule-box search](../../src/HKSK/Simulation/CapsuleBoxSearch.cs): 13,896 exact passes including 1,015 edge-triangle and 159 point-tetrahedron reductions, 410 triangle flips and 828 penetration decisions. All 4,409 writeback decisions exact. |

@@ -6171,7 +6171,8 @@ internal static class NativeComparison
                 if (kind != target[0].GetInt32() || id != target[1].GetInt32() ||
                     position != SweepVector(p) || normal != SweepVector(p, 3))
                     throw new InvalidDataException($"Solid contact {id}: {position} {normal}, {target}");
-                check("10DD570 sphere contacts", value, p[6].GetSingle(), 0);
+                check(kind == 1 && value < 0 ? "10DD570 negative sweep" : "10DD570 sphere contacts",
+                    value, p[6].GetSingle(), 0);
             }
             IEnumerable<ProxyCastHit> Agent(FootRayShape shape, ProxyLinearCast input)
             {
@@ -6789,6 +6790,7 @@ internal static class NativeComparison
         StrideCases(data.GetProperty("coreStride"), Check);
         LinearCastCases(data.GetProperty("sphereBoxes"), Check);
         CornerCases(data.GetProperty("solidCorners"), Check);
+        CornerCases(data.GetProperty("negativeCasts"), Check);
         LinearCastCases(data.GetProperty("capsulePairs"), Check);
         LinearCastCases(data.GetProperty("sphereCapsules"), Check);
         CapsuleBoxSeeds(data.GetProperty("capsuleBoxSeeds"), Check);
@@ -7973,7 +7975,7 @@ internal static class NativeComparison
         Console.WriteLine($"PE {data.GetProperty("sha256")}");
         foreach (var (key, stat) in stats)
             Console.WriteLine($"{key}: {stat.Count} comparisons, peak error {stat.Peak:G6}");
-        return stats.Count == (stock ? 740 : 718) && stats.All(s => s.Value.Count > 0 &&
+        return stats.Count == (stock ? 741 : 719) && stats.All(s => s.Value.Count > 0 &&
             s.Value.Peak < (s.Key == "composed clocks" ? 1e-5 : 2e-6)) ? 0 : 1;
     }
 

@@ -35,7 +35,7 @@ def dispatcher(native, stack):
     return table
 
 
-def sphere_world(native, scene, stack, seed, origin, surfaces, table):
+def sphere_world(native, scene, stack, seed, origin, surfaces, table, *, grazing=False):
     """Attach the sphere proxy and two to four oriented boxes. Use the
     native sphere-box linear cast slot for every cached agent."""
     from native_stride import attach_cache
@@ -43,6 +43,8 @@ def sphere_world(native, scene, stack, seed, origin, surfaces, table):
     base, put = native.base, native.movement.put
     read, phantom = scene.read, scene.phantom
     spec.update(epsilon=(.001, .01, .05)[seed%3], iterations=(1, 4, 8)[seed//3%3])
+    if grazing:
+        spec.update(epsilon=0, iterations=8)
     put(inputs+0x90, "Q", inputs+0x100)
     put(inputs+0x100, "fi", spec["epsilon"], spec["iterations"])
     put(inputs, "Q", table)
@@ -61,7 +63,9 @@ def sphere_world(native, scene, stack, seed, origin, surfaces, table):
             else:
                 x_axis, y_axis = (1, 0, 0), (0, nz, -ny)
             half = (1, 1, .475) if seed%3 == 0 else (.21, .3, .475)
-            center = tuple(p-n*(distance+.75) for p, n in zip(origin, normal))
+            if grazing:
+                half = (1, 1, .625 if ny else .475)
+            center = tuple(p-n*(distance+(half[2]+.275)) for p, n in zip(origin, normal))
             put(frame, "16f", *x_axis, 0, *y_axis, 0, *normal, 0, *center, 0)
             put(a+0x400, "4f", *half, 0)
             native.call(0xb36fe0, shape, a+0x400, xmm2=.025)
