@@ -5591,14 +5591,17 @@ internal static class NativeComparison
         public readonly List<SweepBounds> Stores = [];
         public readonly Dictionary<FootRayShape, int> Id = new(ReferenceEqualityComparer.Instance);
 
-        public AttachedStride(JsonElement spec, QuadrupedProxy state)
+        public AttachedStride(JsonElement spec, QuadrupedProxy state) : this(spec, state.Phantom, state.Body) { }
+
+        public AttachedStride(JsonElement spec, Matrix4x4 frame, QuadrupedBody? capsule = null)
         {
             var input = RayScene(spec, (index, _) => Boxes.Add(index));
             var sweep = NewSweep<FootRayShape>(spec);
-            FootRayShape controller = new(input.ControllerFilter, state.Phantom, _ => throw new InvalidOperationException());
+            FootRayShape controller = new(input.ControllerFilter, frame, _ => throw new InvalidOperationException());
             Tolerance = spec.GetProperty("tolerance").GetSingle();
-            var body = state.Body;
-            sweep.Add(controller, SweepBounds.Capsule(state.Phantom, body.EndA, body.EndB, body.Geometry.Radius, Tolerance*.5f));
+            sweep.Add(controller, capsule is { } body
+                ? SweepBounds.Capsule(frame, body.EndA, body.EndB, body.Geometry.Radius, Tolerance*.5f)
+                : SweepBounds.Sphere(frame.Translation, .25f, Tolerance*.5f));
             foreach (var shape in input.Phantom!)
             {
                 var b = spec.GetProperty("shapes")[Id.Count][2];
@@ -6077,6 +6080,57 @@ internal static class NativeComparison
         }
     }
 
+    private sealed class SolidCorners(JsonElement spec, Vector3 origin)
+    {
+        private readonly AttachedStride world = new(spec, Matrix4x4.CreateTranslation(origin));
+
+        public IEnumerable<ProxyCastHit> Cast(JsonElement surfaces, ProxySweep query, JsonElement expected,
+            Action<string, double, double, double> check)
+        {
+            int agents = 0, hits = 0;
+            var targets = expected.GetProperty("hits");
+            void Match(int id, int kind, Vector3 position, Vector3 normal, float value)
+            {
+                var target = targets[hits++];
+                var p = target[2];
+                if (kind != target[0].GetInt32() || id != target[1].GetInt32() ||
+                    position != SweepVector(p) || normal != SweepVector(p, 3))
+                    throw new InvalidDataException($"Solid contact {id}: {position} {normal}, {target}");
+                check("10DD570 sphere contacts", value, p[6].GetSingle(), 0);
+            }
+            IEnumerable<ProxyCastHit> Agent(FootRayShape shape, ProxyLinearCast input)
+            {
+                int id = world.Id[shape];
+                check("CC1D30 corner agents", id, expected.GetProperty("agents")[agents++].GetInt32(), 0);
+                var b = spec.GetProperty("shapes")[id][2];
+                ProxyBox box = new(shape.Transform, SweepVector(b), b[3].GetSingle());
+                var speed = SweepVector(surfaces[id][2]);
+                var hit = input.Iterate(id, new(default, speed, default, speed == default ? 5 : 4),
+                    (frame, range) => ProxyClosestPoint.SphereBox(frame.Translation, .25f, box, range),
+                    spec.GetProperty("epsilon").GetSingle(), spec.GetProperty("iterations").GetInt32(),
+                    BitConverter.Int32BitsToSingle(0x7f7fffee), surfaces[id][3].GetInt32());
+                if (hit is not { } h) yield break;
+                if (h.Hits.Separation is { } d) Match(id, 0, h.Position, h.Normal, d);
+                if (h.Hits.Fraction is { } f) Match(id, 1, h.SweptPosition!.Value, h.SweptNormal!.Value, f);
+                yield return h;
+            }
+            ProxyBroadphase sweep = new(world.Tolerance, .025f, Agent);
+            foreach (var hit in sweep.CastSphere(world.Scene, .25f, .05f, query)) yield return hit;
+            if (agents != expected.GetProperty("agents").GetArrayLength() || hits != targets.GetArrayLength() ||
+                expected.GetProperty("limit").GetSingle() != BitConverter.Int32BitsToSingle(0x7f7fffee))
+                throw new InvalidDataException($"Solid cast {query}: {agents} agents, {hits} hits: {expected}");
+        }
+
+        public void Store(Vector3 position, JsonElement stores)
+        {
+            ProxyBroadphase sweep = new(world.Tolerance, .025f, (_, _) => throw new InvalidOperationException());
+            sweep.StoreSphere(world.Scene, .25f, .05f, position);
+            if (!world.Stores.SequenceEqual(stores.EnumerateArray().Select(SweepBox)))
+                throw new InvalidDataException($"Solid bounds: {string.Join("; ", world.Stores)} vs {stores}");
+            world.Stores.Clear();
+        }
+    }
+
     private static void CornerCases(JsonElement cases, Action<string, double, double, double> check)
     {
         static Vector3 V(JsonElement v, int i = 0) => new(v[i].GetSingle(), v[i+1].GetSingle(), v[i+2].GetSingle());
@@ -6085,10 +6139,12 @@ internal static class NativeComparison
         ProxyResult previous = default;
         ControllerTilt tilt = default;
         Vector3 origin = default;
+        SolidCorners? solid = null;
         foreach (var test in cases.EnumerateArray())
         {
             bool first = test.GetProperty("frame").GetInt32() == 0;
             if (first) origin = V(test.GetProperty("position"));
+            if (first) solid = test.TryGetProperty("solid", out var spec) ? new(spec, origin) : null;
             var surfaces = test.GetProperty("surfaces");
             bool rotating = test.TryGetProperty("rotations", out var rotations);
             var start = first ? origin : previous.Position;
@@ -6100,6 +6156,14 @@ internal static class NativeComparison
             {
                 if (calls >= casts.GetArrayLength()) throw new InvalidDataException($"Unexpected cast {query}: {test}");
                 var expected = casts[calls++];
+                if (solid != null)
+                {
+                    var q = expected.GetProperty("query");
+                    if (query != new ProxySweep(V(q[1]), V(q[2]), q[0].GetBoolean()))
+                        throw new InvalidDataException($"Solid cast {calls}: {test}, managed {query}");
+                    foreach (var hit in solid.Cast(surfaces, query, expected, check)) yield return hit;
+                    yield break;
+                }
                 if (query != new ProxySweep(V(expected[1]), V(expected[2]), expected[0].GetBoolean()))
                     throw new InvalidDataException($"Corner cast {calls}: {test}, managed {query}");
                 check(quad != null ? "B9E824 quadruped casts" : rotating ? "BA18F0 rotating casts" : "7E9810 multi-surface casts",
@@ -6135,6 +6199,7 @@ internal static class NativeComparison
             if (calls != casts.GetArrayLength() || !probes.SequenceEqual(test.GetProperty("probes").EnumerateArray().Select(p => p.GetInt32())))
                 throw new InvalidDataException($"Corner probes: {test}, managed {string.Join(", ", probes)}");
             CompareIntegration(test, result, true, check);
+            solid?.Store(result.Position, test.GetProperty("stores"));
             if (quad != null) tilt = quad.Verify(result, first ? null : tilt, dt, check);
             previous = result;
         }
@@ -6646,6 +6711,7 @@ internal static class NativeComparison
         StrideCases(data.GetProperty("stride"), Check);
         StrideCases(data.GetProperty("attachedStride"), Check);
         SphereBoxCases(data.GetProperty("sphereBoxes"), Check);
+        CornerCases(data.GetProperty("solidCorners"), Check);
         StrideCases(data.GetProperty("jumpStride"), Check);
         AirActions(data.GetProperty("airActions"), Check);
         StrideCases(data.GetProperty("actorStride"), Check);
@@ -7821,7 +7887,7 @@ internal static class NativeComparison
         Console.WriteLine($"PE {data.GetProperty("sha256")}");
         foreach (var (key, stat) in stats)
             Console.WriteLine($"{key}: {stat.Count} comparisons, peak error {stat.Peak:G6}");
-        return stats.Count == (stock ? 707 : 685) && stats.All(s => s.Value.Count > 0 &&
+        return stats.Count == (stock ? 709 : 687) && stats.All(s => s.Value.Count > 0 &&
             s.Value.Peak < (s.Key == "composed clocks" ? 1e-5 : 2e-6)) ? 0 : 1;
     }
 

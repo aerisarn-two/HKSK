@@ -195,7 +195,7 @@ def provider(native, characters=(CHARACTER,), physical=None):
                     put(shape+32+0x24, "I", spec["keys"][j])
                 geometry = shape+192
                 if spec.get("boxes"):
-                    put(geometry, "Q16xI4xf12x3f", base+0x19e6e00, 3, data[3], *data[:3])
+                    put(geometry, "Q16xI4xf12x3f", base+0x19e6e00, 4, data[3], *data[:3])
                 else:
                     put(geometry, "Q", tables)
                 put(shape+32, "Q8xQ", 0 if spec.get("missing") == j else geometry, shape+128)
@@ -455,7 +455,7 @@ def box_rays(native):
             else:
                 shape = tuple(rng.uniform(.01, 1) for _ in range(4))
                 start, end = [tuple(rng.uniform(-2, 2) for _ in range(3)) for _ in range(2)]
-            put(box, "Q16xI4xf12x3f", native.base+0x19e6e00, 3, shape[3], *shape[:3])
+            put(box, "Q16xI4xf12x3f", native.base+0x19e6e00, 4, shape[3], *shape[:3])
             put(box+128, "8f", *start, 0, *end, 0)
             put(box+272, "f", 1)
             put(box+320, "I", 0)

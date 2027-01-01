@@ -1202,6 +1202,16 @@ This comparison covers the instance path, with matching geometric and
 reported normals. The separate static dispatch at `CC2120` has different
 termination rules.
 
+For spherical movement, initialize the sweep with `SweepBounds.Sphere`
+at half the world tolerance. Pass `q => broadphase.CastSphere(scene,
+radius, settings.KeepDistance, q)` to `ProxyIntegration.Step`, then
+call `broadphase.StoreSphere(scene, radius, settings.KeepDistance,
+result.Position)`. Keep the same cache between frames. `solidCorners`
+uses geometry for every movement contact, including recasts. It supplies
+agent creation, collector history storage, body velocities and the steep
+step decision. The native box constructor (`B36FE0`) writes shape type
+4; type 3 would take the triangle branch in `10DD570`.
+
 ### Finding overlapping world volumes
 
 [`AxisSweep<T>`](../../src/HKSK/Simulation/AxisSweep.cs) models the
@@ -3185,6 +3195,7 @@ when `/tmp` is a RAM filesystem.
 | `10645E0`, `1064D20`, `10C8030`, `10C7CC0`, `6B21B0` | [Integrated jumps and falls](native_stride.py): 80 sequences × 36 frames, 3,061 substeps, 64 jumps (34 launched within the request frame), 16 drops including eight blocked requests. Exact through 692 in-air substeps, 80 impacts and 2,880 actor positions. |
 | `1098AE4`, `B9E824`, `B9F101`, `B661D0`, `B9F66A` | [Attached stride](native_stride.py): 2,880 frames, 3,000 substeps, 11,030 bounds, 5,150 casts (2,107 recasts, 408 empty), 35,418 ordered agent calls, 3,759 tilt rays, 22,905 box calls and 19,162 final cache slots. Exact through actor publication. |
 | `CC1D30`, `C86A90`, `B3B650` | [Sphere-box casts](native_linear.py): 4,096 calls, 6,589 closest-point evaluations, 1,578 start contacts and 2,272 swept hits. Both collectors fired in 1,002 cases, including 91 with different normals. All sample positions, distances, normals and fractions exact. |
+| `1098C90`, `B661D0`, `CC1D30`, `10DD570` | [Solid corners](native_proxy.py): 512 worlds, 1,536 frames, 5,405 bounds, 3,869 casts, 8,701 agent calls, 2,954 start contacts and 2,002 swept hits. All 1,939 solver advances and final publications exact, including 372 new recast contacts. |
 | `689370`, `6BE2F0`, `11E3A50`, `11E2320`, `1098800` | [NPC controller dispatch](native_distant.py): 1,024 calls, 578 ordinary and 121 alternate controller inputs, 351 triangle lookups, 26 misses, 325 placements including 271 orientation updates and 26 stationary commands. All 16,415 comparisons exact. |
 | `68A011` → `1A53D0` → `2B04B0`, `6770A0` → `1098800` | [Exterior height and correction](native_terrain.py): 2,048 cases, 1,781 queries, 1,071 exact triangles, 998 relocations including 203 from fallback heights. All 97 exact 30-unit boundaries skipped correction. [Continuous feedback](native_physical.py): 1,120 frames, 672 queries, 55 corrections, 981 substeps, 351 Fall and 24 Land calls, 1,434 graph updates. |
 | `689971`, `689C78`, `689CC6`, `689D89`, `689DE0` | [Actor frames](native_actor.py): 324 isolated player/NPC decisions plus 2,880 NPC frames with 3,075 real controller substeps. Exact input records, tilt, positions, action order and `VelocityZ`. 329 Fall and 88 Land requests, including eight blocked jumps with no impact. |

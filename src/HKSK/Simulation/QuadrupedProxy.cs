@@ -17,22 +17,37 @@ public sealed record ProxyBroadphase(float WorldTolerance, float KeepContactTole
     /// <summary>Observe each cast, including those with no agents.</summary>
     public Action<ProxyLinearCast>? InspectCast { get; init; }
 
-    internal SweepBounds Bounds(QuadrupedBody body, Matrix4x4 frame, bool full)
+    private float Padding(float keepDistance, bool full)
     {
-        if (!(WorldTolerance >= 0 && KeepContactTolerance >= 0 && body.Settings.KeepDistance >= 0))
+        if (!(WorldTolerance >= 0 && KeepContactTolerance >= 0 && keepDistance >= 0))
             throw new InvalidDataException("Invalid phantom tolerances.");
         float tolerance = WorldTolerance * .5f;
-        if (!full) tolerance += KeepContactTolerance + body.Settings.KeepDistance;
-        return SweepBounds.Capsule(frame, body.EndA, body.EndB, body.Geometry.Radius, tolerance);
+        if (!full) tolerance += KeepContactTolerance + keepDistance;
+        return tolerance;
     }
 
-    internal IEnumerable<ProxyCastHit> Cast(FootRayScene scene, QuadrupedBody body, Matrix4x4 frame, ProxySweep query)
+    internal SweepBounds Bounds(QuadrupedBody body, Matrix4x4 frame, bool full) =>
+        SweepBounds.Capsule(frame, body.EndA, body.EndB, body.Geometry.Radius, Padding(body.Settings.KeepDistance, full));
+
+    /// <summary>Supply to ProxyIntegration.Step for a spherical phantom.
+    /// Call StoreSphere with the accepted position after integration.</summary>
+    public IEnumerable<ProxyCastHit> CastSphere(FootRayScene scene, float radius, float keepDistance, ProxySweep query) =>
+        Cast(scene, SweepBounds.Sphere(query.Start, radius, Padding(keepDistance, false)),
+            keepDistance, Matrix4x4.CreateTranslation(query.Start), query);
+
+    public void StoreSphere(FootRayScene scene, float radius, float keepDistance, Vector3 position) =>
+        scene.MovePhantom(SweepBounds.Sphere(position, radius, Padding(keepDistance, false)));
+
+    internal IEnumerable<ProxyCastHit> Cast(FootRayScene scene, QuadrupedBody body, Matrix4x4 frame, ProxySweep query) =>
+        Cast(scene, Bounds(body, frame, false), body.Settings.KeepDistance, frame, query);
+
+    private IEnumerable<ProxyCastHit> Cast(FootRayScene scene, SweepBounds box, float keepDistance,
+        Matrix4x4 frame, ProxySweep query)
     {
-        var box = Bounds(body, frame, false);
         var path = query.End - query.Start;
         scene.MovePhantom(new(box.Min + Vector3.Min(Vector3.Zero, path), box.Max + Vector3.Max(Vector3.Zero, path)));
         var square = path * path;
-        var input = new ProxyLinearCast(frame, query, KeepContactTolerance + body.Settings.KeepDistance,
+        var input = new ProxyLinearCast(frame, query, KeepContactTolerance + keepDistance,
             .01f, path, MathF.Sqrt(square.Z + (square.Y + square.X)));
         InspectCast?.Invoke(input);
         // Unlike 1096BD0, the linear cast does not sort a dirty list.

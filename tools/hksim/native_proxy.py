@@ -3,7 +3,7 @@ import itertools
 import math
 import random
 import struct
-from contextlib import contextmanager
+from contextlib import contextmanager, ExitStack
 from types import SimpleNamespace
 from unicorn import UC_HOOK_CODE
 from unicorn import x86_const as x
@@ -297,7 +297,7 @@ def steps(native):
         put(body+0x20, "Q24xb7xB", box, -32, 1)
         put(point+0x20, "Q8xQi", actor+0x20, body+0x20, -1)
         put(capsule+0x18, "I4xf12x8f", 5, .25, 0, .5, .25, 0, 0, -.5, .25, 0)
-        put(box, "Q16xI", base+0x19e6e00, 3)
+        put(box, "Q16xI", base+0x19e6e00, 4)
         primary = itertools.product(
                 (False, True), (False, True), (0, 1, -1), (.2, .375, .5), (.25, .3, .55, .8),
                 (.1, .3, .4, .55, .65), (False, True))
@@ -547,14 +547,14 @@ def proxy_scene(native, quad):
         u.mem_unmap(arena, 0x6000)
 
 
-def integration(native, multiple=False, rotating=False, quad=False):
-    """1098C90 through phantom position publication. Supply plane scene queries."""
+def integration(native, multiple=False, rotating=False, quad=False, solid=False):
+    """1098C90 through phantom publication, using planes or a live sphere and boxes."""
     from native_machine import STUB
     from native_movement import bits
     u, base, put = native.u, native.base, native.movement.put
-    with proxy_scene(native, quad) as scene:
-        arena, controller, proxy, phantom = scene.arena, scene.controller, scene.proxy, scene.phantom
-        orient, body, stub, hooks, read = scene.orient, scene.body, scene.stub, scene.hooks, scene.read
+    with proxy_scene(native, quad) as ctx, ExitStack() as stack:
+        arena, controller, proxy, phantom = ctx.arena, ctx.controller, ctx.proxy, ctx.phantom
+        orient, body, stub, hooks, read = ctx.orient, ctx.body, ctx.stub, ctx.hooks, ctx.read
         def surface(at):
             i, residue = divmod(read(at+0x30, "Q")[0]-body-0x20, 0x400)
             assert residue == 0 and 0 <= i < len(surfaces)
@@ -644,6 +644,37 @@ def integration(native, multiple=False, rotating=False, quad=False):
                 advances.append((read(bp+0x20, "3f"), remaining, points if multiple else points[0][2] if points else None))
             else:
                 outputs.append(read(u.reg_read(x.UC_X86_REG_RBP)+0x30, "3f4x3f4xf"))
+        if solid:
+            from native_linear import sphere_world
+            assert multiple and not rotating and not quad
+            seed = 0
+            def trace(u, at, size, _):
+                dst = u.reg_read(x.UC_X86_REG_RDX)
+                if at == base+0x1098d94:
+                    # Preallocated bhkCharacterPointCollector history, up
+                    # to four bodies in each of the two separate arrays.
+                    temp = u.reg_read(x.UC_X86_REG_RSP)+0x50
+                    put(temp+0x228, "QI", arena+0x5400, 4)
+                elif at == base+0x10dd504:
+                    ptr = u.reg_read(x.UC_X86_REG_RCX)
+                    assert read(ptr, "Q")[0] == arena+0x5400
+                    put(ptr, "QI", 0, 0)
+                    u.reg_write(x.UC_X86_REG_RIP, at+size)
+                elif at == base+0xb661d0:
+                    collector = u.reg_read(x.UC_X86_REG_R9)
+                    near, = read(u.reg_read(x.UC_X86_REG_RSP)+40, "Q")
+                    casts.append(dict(query=(bool(near), read(dst, "3f"), read(u.reg_read(x.UC_X86_REG_R8), "3f")),
+                                      limit=read(collector+8, "f")[0], agents=[], hits=[]))
+                    collectors[:] = [near, collector]
+                elif at == base+0xb6f9f0:
+                    stores.append(read(dst, "3f4x3f"))
+                elif at == base+0xcc1d30:
+                    casts[-1]["agents"].append((u.reg_read(x.UC_X86_REG_R8)-body-32)//0x400)
+                else:
+                    target = collectors.index(u.reg_read(x.UC_X86_REG_RCX))
+                    casts[-1]["hits"].append((target, (read(dst+56, "Q")[0]-body-32)//0x400, read(dst, "3f4x4f")))
+            for r in (0x1098d94, 0x10dd504, 0xb661d0, 0xb6f9f0, 0xcc1d30, 0x10dd570):
+                hooks.append(u.hook_add(UC_HOOK_CODE, trace, begin=base+r, end=base+r))
         for at in (stub+16, base+0x1067e90, base+0xc2cf30, base+0xb9f004, base+0xb9f488):
             hooks.append(u.hook_add(UC_HOOK_CODE, observe, begin=at, end=at))
         origin = (.25, -.5, 1.25)
@@ -666,7 +697,7 @@ def integration(native, multiple=False, rotating=False, quad=False):
         for frame, rows, velocity, old, dt, quick, sensitivity, moving in (corner_scenes() if multiple else singles()):
             casts, inputs, outputs, advances, probes, refreshed = [], [], [], [], [], []
             surfaces = []
-            put(STUB+32, "Q", native.machine_scratch)
+            put(STUB+32, "Q", heap if solid and frame else native.machine_scratch)
             put(controller+0x80, "8f", 0, dt, dt, 1/dt, *velocity, 0)
             put(controller+0x218, "I", (8 if moving else 0) | (1 << 20 if quick else 0))
             if not frame:
@@ -694,7 +725,7 @@ def integration(native, multiple=False, rotating=False, quad=False):
                         box = arena+0x4800+j*0x100
                         mat = 899511101 if allow else 3741512247
                         put(ptr+0x20, "Q", box)
-                        put(box, "Q8xQI", base+0x19e6e00, box+0x80, 3)
+                        put(box, "Q8xQI", base+0x19e6e00, box+0x80, 4)
                         put(box+0xa0, "I", mat)
                         put(box+0x20, "f12x4f", .025, .475, .475, .475, 0)
                         center = (origin[0]-n[0]*(d+.75), origin[1]-n[1]*(d+.75), rng.choice((1, 1.25, 1.5, 1.75)))
@@ -706,6 +737,14 @@ def integration(native, multiple=False, rotating=False, quad=False):
             position = read(phantom+0x120, "3f")
             if frame:
                 old = read(proxy+0x70, "3f")
+            if solid:
+                stores, collectors = [], []
+                if not frame:
+                    stack.close()
+                    put(controller+0x350+0x228, "QI4xI", arena+0x5000, 4, 0)
+                    spec = sphere_world(native, ctx, stack, seed, origin, surfaces)
+                    heap, = read(STUB+32, "Q")
+                    seed += 1
             if quad:
                 notices, rays, step_rays, lookups = [], [], [], []
                 fractions = [rng.choice((None, .1, .2, .375, .5)) for _ in range(4)]
@@ -725,6 +764,10 @@ def integration(native, multiple=False, rotating=False, quad=False):
             assert len(inputs) == len(outputs) == len(advances)
             if multiple:
                 scene = dict(frame=frame, surfaces=surfaces, sensitivity=sensitivity, probes=probes, refreshed=refreshed)
+                if solid:
+                    scene["stores"] = stores
+                    if not frame:
+                        scene["solid"] = spec
                 if rotating:
                     scene["rotations"] = rotations
                 if quad:

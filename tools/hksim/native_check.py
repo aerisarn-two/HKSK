@@ -132,6 +132,8 @@ class Native:
                                             ("hkpSphereBoxAgent", 0x1a1a708, 4, 0xc86a90),
                                             ("hkpSphereBoxAgent", 0x1a1a708, 5, 0xcc1d30),
                                             ("hkpClosestCdPointCollector", 0x19568f0, 1, 0xb3b650),
+                                            ("bhkCharacterPointCollector", 0x1a96730, 1, 0x10dd570),
+                                            ("hkpSphereShape", 0x19e7178, 7, 0xb3a9c0),
                                             ("hkp3AxisSweep", 0x1a0ff38, 5, 0xc08250),
                                             ("hkp3AxisSweep", 0x1a0ff38, 6, 0xc07e90),
                                             ("hkp3AxisSweep", 0x1a0ff38, 8, 0xc09300),
@@ -737,7 +739,7 @@ class Native:
                        (0x10c9000, 0x10cb000), (0x10a0000, 0x10a1000), (0x1a8a000, 0x1a8b000),
                        (0x1051000, 0x1053000), (0x1895000, 0x1896000), (0x18e2000, 0x18e3000),
                        (0x1054000, 0x1055000), (0x322000, 0x323000), (0x207e000, 0x207f000),
-                       (0xb37000, 0xb38000), (0x19e6000, 0x19e8000),
+                       (0xb36000, 0xb38000), (0x19e6000, 0x19e8000),
                        (0x1103000, 0x1104000), (0x20d1000, 0x20d2000), (0xeb000, 0xec000),
                        (0x3fd000, 0x3fe000), (0x219d000, 0x219f000), (0x3337000, 0x3338000),
                        (0x3c6000, 0x3c7000), (0x3af000, 0x3b0000), (0x20d2000, 0x20d3000),
@@ -1112,6 +1114,7 @@ def collect(native, args, output):
     result["attachedStride"] = list(native_stride.stride(native, jumping=True, attached=True))
     from native_linear import sphere_boxes
     result["sphereBoxes"] = list(sphere_boxes(native))
+    result["solidCorners"] = list(native_proxy.integration(native, multiple=True, solid=True))
     result["jumpStride"] = list(native_stride.stride(native, jumping=True))
     import native_actor
     result["airActions"] = list(native_actor.actions(native))

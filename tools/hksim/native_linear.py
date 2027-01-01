@@ -7,6 +7,46 @@ from unicorn import UC_HOOK_CODE
 from unicorn import x86_const as x
 
 
+def sphere_world(native, scene, stack, seed, origin, surfaces):
+    """Attach the sphere proxy and two to four oriented boxes. Use the
+    native sphere-box linear cast slot for every cached agent."""
+    from native_stride import attach_cache
+    spec, a, world, inputs, agent = attach_cache(native, scene, stack, seed)
+    base, put = native.base, native.movement.put
+    read, phantom = scene.read, scene.phantom
+    spec.update(epsilon=(.001, .01, .05)[seed%3], iterations=(1, 4, 8)[seed//3%3])
+    put(inputs+0x90, "Q", inputs+0x100)
+    put(inputs+0x100, "fi", spec["epsilon"], spec["iterations"])
+    put(agent+8+0x20, "QQ", base+0xc86a90, base+0xcc1d30)
+    for j in range(-1, len(surfaces)):
+        if j == -1:
+            obj, shape, frame = phantom, scene.arena+0x2a00, phantom+0xf0
+            native.call(0xb3a8f0, shape, xmm1=.25)
+        else:
+            obj, shape = scene.body+0x400*j, scene.arena+0x4800+j*0x100
+            frame = obj+0x170
+            normal, distance, _, layer, _ = surfaces[j]
+            nx, ny, nz = normal
+            if ny == 0:
+                x_axis, y_axis = (nz, 0, -nx), (0, 1, 0)
+            else:
+                x_axis, y_axis = (1, 0, 0), (0, nz, -ny)
+            half = (1, 1, .475) if seed%3 == 0 else (.21, .3, .475)
+            center = tuple(p-n*(distance+.75) for p, n in zip(origin, normal))
+            put(frame, "16f", *x_axis, 0, *y_axis, 0, *normal, 0, *center, 0)
+            put(a+0x400, "4f", *half, 0)
+            native.call(0xb36fe0, shape, a+0x400, xmm2=.025)
+            assert read(shape+0x18, "I") == (4,)
+            put(obj+0x49, "b", -36)
+            spec["shapes"].append((layer, read(frame, "3f4x3f4x3f4x3f"), (*half, .025)))
+        put(obj+32, "QI4xQ", shape, 0xffffffff, frame)
+        native.call(0xb3a9c0 if j == -1 else 0xb37190, shape, frame, 0, a+0x200, xmm2=spec["tolerance"]*.5)
+        put(a+0x3000, "Qii", a+0x3010, 0, 64)
+        native.call(0xc08250, a, obj+0x44, a+0x200, a+0x3000)
+    native.call(0xb57710, world, phantom, 1, limit=200000)
+    return spec
+
+
 def sphere_boxes(native):
     """Run CC1D30, C86A90 and B3B650, including each intermediate transform."""
     u, base, put = native.u, native.base, native.movement.put
@@ -43,7 +83,7 @@ def sphere_boxes(native):
         put(agent, "Q", base+0x1a1a708)
         put(a, "Q8xQ", sphere, fa)
         put(b, "Q8xQ", box, fb)
-        put(box, "Q16xI", base+0x19e6e00, 3)
+        put(box, "Q16xI", base+0x19e6e00, 4)
         put(inputs+0x78, "Q", config)
         identity = (1,0,0,0, 0,1,0,0, 0,0,1,0)
         for i in range(4096):

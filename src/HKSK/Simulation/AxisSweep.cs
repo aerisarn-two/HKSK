@@ -5,6 +5,16 @@ namespace HKSK.Simulation;
 /// <summary>Axis-aligned limits in Havok world units.</summary>
 public readonly record struct SweepBounds(Vector3 Min, Vector3 Max)
 {
+    /// <summary>B3A9C0, spherical phantom.</summary>
+    public static SweepBounds Sphere(Vector3 center, float radius, float tolerance)
+    {
+        if (!(radius > 0 && tolerance >= 0)) throw new InvalidDataException("Invalid broadphase sphere.");
+        var extent = new Vector3(radius + tolerance);
+        SweepBounds result = new(center - extent, center + extent);
+        result.Validate();
+        return result;
+    }
+
     /// <summary>B37190. The shape's tolerance is added to the convex
     /// radius in world space, outside the three projected half extents.</summary>
     public static SweepBounds Box(ProxyBox box, float tolerance)

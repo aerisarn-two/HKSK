@@ -219,7 +219,7 @@ def run(native, scene, jumping, step, impulses, worker=None, attached=False):
                 put(ptr+0x2b8, "Q", ptr+0x300)
                 put(ptr+0x310, "QHH", ptr+0x340, 0, 8)
                 put(ptr+0x160, "B", 5)
-                put(box, "Q8xQI", base+0x19e6e00, box+0x80, 3)
+                put(box, "Q8xQI", base+0x19e6e00, box+0x80, 4)
                 put(box+0xa0, "I", 899511101 if stairs and j else 3741512247)
                 put(box+0x20, "f12x4f", .025, .475, .975, .475, 0)
                 put(ptr+0x170, "16f", 1, 0, 0, 0, 0, 1, 0, 0, 0, 0, 1, 0, wall+.75, 0, top-.5, 0)
@@ -309,10 +309,9 @@ def run(native, scene, jumping, step, impulses, worker=None, attached=False):
             u.mem_write(at, value)
 
 
-def attach_world(native, scene, stack, seed, clearance, wall, top):
-    """Run the actual caching phantom, including the linear cast loop.
-    The first two agents supply plane contacts. Remaining boxes only
-    participate in broadphase and orientation queries."""
+def attach_cache(native, scene, stack, seed):
+    """Unlocked world, typed listener, actual sweep and persistent cache.
+    The fixture supplies the agent factory and lifecycle callbacks."""
     from native_sweep import sweep
     u, base, put = native.u, native.base, native.movement.put
     phantom, read = scene.phantom, scene.read
@@ -342,9 +341,20 @@ def attach_world(native, scene, stack, seed, clearance, wall, top):
     put(phantom, "Q8xQ", base+0x19f4688, world)
     put(phantom+0x49, "b2xI", -36, 0xc001e)
     put(phantom+0x1a0, "QiiB", cache, 0, 64, 0)
+    spec = dict(bounds=bounds, grid=grid, tolerance=tolerance, filter=0xc001e, race=0, proxy=True,
+                world=False, shapes=[], boxes=True)
+    return spec, a, world, inputs, agent
+
+
+def attach_world(native, scene, stack, seed, clearance, wall, top):
+    """The first two agents supply plane contacts. Remaining boxes only
+    participate in broadphase and orientation queries."""
+    spec, a, world, _, _ = attach_cache(native, scene, stack, seed)
+    base, put = native.base, native.movement.put
+    phantom, read = scene.phantom, scene.read
     capsule = read(phantom+0x20, "Q")[0]
     put(capsule, "Q", base+0x19e7248)
-    bodies, shapes, geometry = [], [], []
+    bodies, shapes = [], []
     for j in range(-1, 14):
         if j == -1:
             obj, shape, transform = phantom, capsule, phantom+0xf0
@@ -361,17 +371,15 @@ def attach_world(native, scene, stack, seed, clearance, wall, top):
                 half = (.115, .16, .08)
             mask = 1 if j < 2 else 0x90000 | (1, 2, 43, 0x4001)[j%4]
             put(shape, "Q", base+0x19e6e00)
-            put(shape+0x18, "I4xf12x3f", 3, .025, *half)
+            put(shape+0x18, "I4xf12x3f", 4, .025, *half)
             put(obj+32, "Q8xQ", shape, transform)
             put(obj+0x40, "b7xBb2xI", -32, 1, -36, mask)
             put(transform, "16f", 1,0,0,0, 0,1,0,0, 0,0,1,0, *center,0)
             bodies.append(obj)
             shapes.append(shape)
-            geometry.append((mask, read(transform, "3f4x3f4x3f4x3f"), (*half, .025)))
-        native.call(0xb3b840 if j == -1 else 0xb37190, shape, transform, 0, a+0x200, xmm2=tolerance*.5)
+            spec["shapes"].append((mask, read(transform, "3f4x3f4x3f4x3f"), (*half, .025)))
+        native.call(0xb3b840 if j == -1 else 0xb37190, shape, transform, 0, a+0x200, xmm2=spec["tolerance"]*.5)
         put(a+0x3000, "Qii", a+0x3010, 0, 64)
         native.call(0xc08250, a, obj+0x44, a+0x200, a+0x3000)
     native.call(0xb57710, world, phantom, 1, limit=200000)
-    spec = dict(bounds=bounds, grid=grid, tolerance=tolerance, filter=0xc001e, race=0, proxy=True,
-                world=False, shapes=geometry, boxes=True)
     return spec, bodies, shapes
