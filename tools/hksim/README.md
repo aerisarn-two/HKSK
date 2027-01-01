@@ -1262,8 +1262,12 @@ without reversing a triangle. Publish before storing. Even a miss can
 update the next query's cache. Of 2,048 four-query sequences, 210
 returned different contacts at identical first and last transforms
 when both queries hit. All 8,192 queries now run from geometry and the
-preceding cache, including 828 penetration solves. The
-near-tie tetrahedron fallback at `C98FD0` was not exercised here.
+preceding cache, including 828 penetration solves. `tetrahedra` separately
+starts with a supplied point/triangle cache in each cyclic order. When
+two faces have almost equal signed squared distances, `C98FD0` resolves
+the choice geometrically. `CapsuleBoxPass.DroppedCorner` is the index
+in the incoming box vertex list, or −1 on failure. `NearTie` distinguishes
+the fallback even if the same face would have won by rank alone.
 
 For iterative casts create one `CapsuleBoxAgent` per live pair and
 pass `agent.Closest` to `ProxyLinearCast.Iterate`. Its `Cache` advances
@@ -3278,6 +3282,7 @@ when `/tmp` is a RAM filesystem.
 | `B34430`, `C2E590`, `C7B460`, `B66850`, `CC2EF0`, `C95760` | [Agent registration and GSK seeds](native_linear.py): 2,048 capsule-box creations, all 16 initial vertex combinations and 18 box directions with negative zero. Relative frames, directions and IDs exact. Native creation (1,620 calls) and removal (917 calls) reproduced the supplied-factory solid-corner vectors byte for byte. |
 | `CC29A0`, `C95A90`, `C977D0`, `C980D0` | [Capsule-box publication](native_linear.py): 8,192 persistent queries, 828 penetration branches, 1,799 edge pairs, 3,664 contacts, 4,409 cache writes including 1,623 on misses. Exact from geometry and the preceding cache. |
 | `C95B84`, `C981E0`, `C983F0`, `C98D80` | [Capsule-box search](../../src/HKSK/Simulation/CapsuleBoxSearch.cs): 13,896 exact passes including 1,015 edge-triangle and 159 point-tetrahedron reductions, 410 triangle flips and 828 penetration decisions. All 4,409 writeback decisions exact. |
+| `C95CDC`, `C98D80`, `C98FD0` | [Near-tied tetrahedra](native_linear.py): 576 warm starts, 384 near ties (128 per dropped slot), 192 direct rankings, 1,728 exact passes including the subsequent support, publication and cache. |
 | `C97D30`, `CC5310`, `CC8BE0`, `CC8500`, `CC5F90`, `C979E0` | [Capsule-box penetration](../../src/HKSK/Simulation/CapsuleBoxPenetration.cs): 828 seeds, 4,807 supports, 830 tetrahedra, 1,052 projections and 828 selected faces exact, including two restarts and 97 five-vertex reductions. |
 | `CC2EF0`, `CC1D30`, `CC29A0` | [Capsule-box casts](native_linear.py): 4,096 casts with separated cores, including 602 initial surface overlaps. All 7,872 closest queries, 1,302 intermediate cache changes, 917 initial and 2,697 swept contacts exact. |
 | `CC1D30`, `C97D30` | [Penetrating casts](native_linear.py): 4,096 casts starting with the capsule midpoint inside the box. One closest query each, 3,277 initial contacts and 2,688 zero-fraction swept contacts exact. |

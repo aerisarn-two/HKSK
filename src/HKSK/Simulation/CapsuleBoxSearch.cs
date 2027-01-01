@@ -35,7 +35,7 @@ public sealed class CapsuleBoxAgent
 /// vertices, but at most four survive reduction. A failed reduction
 /// requests penetration resolution before any cache write.</summary>
 public readonly record struct CapsuleBoxPass(int[] Capsule, int[] Box, CapsuleBoxFeatures? Reduced,
-    Vector3 Axis, bool SkipCapsule);
+    Vector3 Axis, bool SkipCapsule, int? DroppedCorner = null, bool NearTie = false);
 
 /// <summary>C95A90 support search. Publish in solver order using the
 /// optional penetration axis, then store only on Change.</summary>
@@ -65,14 +65,17 @@ public readonly partial record struct CapsuleBoxSearch(CapsuleBoxFeatures Featur
             var beforeB = trace == null ? null : Ids(b[..nb]);
             int count = na + nb;
             bool skipA = false;
+            int? dropped = null;
+            bool nearTie = false;
             if (count == 5)
             {
                 if (nb == 4)
                 {
-                    int drop = Tetrahedron(a[0].Point, b);
+                    int drop = Tetrahedron(a[0].Point, b, out nearTie);
+                    dropped = drop;
                     if (drop < 0)
                     {
-                        trace?.Invoke(new(beforeA!, beforeB!, null, default, false));
+                        trace?.Invoke(new(beforeA!, beforeB!, null, default, false, drop, nearTie));
                         return Penetrate(capsule, box, relative, a[..na], b[..nb], penetration);
                     }
                     b[drop] = b[--nb];
@@ -118,7 +121,7 @@ public readonly partial record struct CapsuleBoxSearch(CapsuleBoxFeatures Featur
             CapsuleBoxFeatures reduced = na == 1
                 ? new(a[0].Id, b[0].Id, nb >= 2 ? b[1].Id : 0, nb == 3 ? b[2].Id : 0, na, nb)
                 : new(a[0].Id, a[1].Id, b[0].Id, nb == 2 ? b[1].Id : 0, na, nb);
-            trace?.Invoke(new(beforeA!, beforeB!, reduced, axis, skipA));
+            trace?.Invoke(new(beforeA!, beforeB!, reduced, axis, skipA, dropped, nearTie));
 
             float square = Dot(axis, axis), threshold = square * epsilon;
             if (SignedSquare(Dot(a[0].Point-b[0].Point, axis)) <= threshold || square < epsilon)
@@ -264,8 +267,9 @@ public readonly partial record struct CapsuleBoxSearch(CapsuleBoxFeatures Featur
 
     // C98D80. Rank the three faces incident on the newest point by
     // signed squared distance; C98FD0 resolves nearly equal distances.
-    private static int Tetrahedron(Vector3 point, ReadOnlySpan<Vertex> b)
+    private static int Tetrahedron(Vector3 point, ReadOnlySpan<Vertex> b, out bool nearTie)
     {
+        nearTie = false;
         Span<float> dots = stackalloc float[3];
         Span<float> ranks = stackalloc float[3];
         for (int i = 0; i < 3; i++)
@@ -280,6 +284,7 @@ public readonly partial record struct CapsuleBoxSearch(CapsuleBoxFeatures Featur
         if (ranks[2] >= ranks[best]) best = 2;
         if (ranks[best] < 1.0000001111620804e-6f) return -1;
         if (ranks[best] > 1.1f * MathF.Max(ranks[(best+1)%3], ranks[(best+2)%3])) return best;
+        nearTie = true;
         for (int i = 0; i < 3; i++)
         {
             int next = (i+1)%3, prev = (i+2)%3;

@@ -6784,6 +6784,7 @@ internal static class NativeComparison
         LinearCastCases(data.GetProperty("sphereCapsules"), Check);
         CapsuleBoxSeeds(data.GetProperty("capsuleBoxSeeds"), Check);
         CapsuleBoxContacts(data.GetProperty("capsuleBoxContacts"), Check);
+        CapsuleBoxContacts(data.GetProperty("tetrahedra"), Check);
         LinearCastCases(data.GetProperty("capsuleBoxCasts"), Check);
         LinearCastCases(data.GetProperty("coreCasts"), Check);
         StrideCases(data.GetProperty("jumpStride"), Check);
@@ -7961,7 +7962,7 @@ internal static class NativeComparison
         Console.WriteLine($"PE {data.GetProperty("sha256")}");
         foreach (var (key, stat) in stats)
             Console.WriteLine($"{key}: {stat.Count} comparisons, peak error {stat.Peak:G6}");
-        return stats.Count == (stock ? 729 : 707) && stats.All(s => s.Value.Count > 0 &&
+        return stats.Count == (stock ? 731 : 709) && stats.All(s => s.Value.Count > 0 &&
             s.Value.Peak < (s.Key == "composed clocks" ? 1e-5 : 2e-6)) ? 0 : 1;
     }
 
@@ -8320,17 +8321,30 @@ internal static class NativeComparison
             ProxyCapsule capsule = new(SweepVector(row.GetProperty("start")), SweepVector(row.GetProperty("end")), .25f);
             ProxyBox box = new(CollisionFrame(row.GetProperty("b")), SweepVector(row.GetProperty("half")), .025f);
             CapsuleBoxFeatures cache = new(CapsuleBoxCache.Create(capsule, frame, box));
+            if (row.TryGetProperty("warm", out var warm))
+            {
+                var ids = warm.Deserialize<int[]>()!;
+                cache = new(ids[0], ids[1], ids[2], ids[3], ids[4], ids[5]);
+            }
             foreach (var sample in row.GetProperty("samples").EnumerateArray())
             {
                 frame.Translation = SweepVector(sample.GetProperty("position"));
                 var passes = sample.GetProperty("passes");
-                int pass = 0;
+                int pass = 0, reductions = 0;
+                bool hasTetra = sample.TryGetProperty("tetra", out var tetra);
                 bool penetration = sample.TryGetProperty("penetration", out _);
                 CapsuleBoxTrace? trace = penetration ? new() : null;
                 var search = CapsuleBoxSearch.Select(capsule, frame, box, cache, p =>
                 {
                     if (pass >= passes.GetArrayLength()) throw new InvalidDataException($"Extra pass {index}: {sample}");
                     var q = passes[pass++];
+                    if (p.DroppedCorner is { } drop)
+                    {
+                        var reduction = tetra[reductions++];
+                        if (reduction[0].GetInt32() != pass-1 || p.NearTie != reduction[1].GetBoolean())
+                            throw new InvalidDataException($"GSK {index}:{pass} tetrahedron route");
+                        check(p.NearTie ? "C98FD0 tied faces" : "C98D80 face ranking", drop, reduction[2].GetInt32(), 0);
+                    }
                     var ids = q[0].Deserialize<int[][]>()!;
                     if (!p.Capsule.SequenceEqual(ids[0]) || !p.Box.SequenceEqual(ids[1]) ||
                         (q.GetArrayLength() == 1 ? p.Reduced != null :
@@ -8344,7 +8358,8 @@ internal static class NativeComparison
                     if (search.PenetrationAxis != -SweepVector(sample.GetProperty("normal")))
                         throw new InvalidDataException($"GSK {index} penetration axis");
                 }
-                if (pass != passes.GetArrayLength() || penetration != search.PenetrationAxis.HasValue ||
+                if (reductions != (hasTetra ? tetra.GetArrayLength() : 0) ||
+                    pass != passes.GetArrayLength() || penetration != search.PenetrationAxis.HasValue ||
                     search.Change != sample.GetProperty("changed").GetBoolean() ||
                     search.Features != Features(sample.GetProperty("features")))
                     throw new InvalidDataException($"GSK search {index}: {search} vs {sample}");

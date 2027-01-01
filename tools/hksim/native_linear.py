@@ -76,7 +76,7 @@ def sphere_world(native, scene, stack, seed, origin, surfaces, table):
     return spec
 
 
-def capsule_box_seeds(native, contacts=False):
+def capsule_box_seeds(native, contacts=False, *, ties=False):
     """Actual B66850 pair creation, including the first GSK support pair."""
     from native_machine import STUB
     u, base, put = native.u, native.base, native.movement.put
@@ -84,6 +84,8 @@ def capsule_box_seeds(native, contacts=False):
     phantom, body, capsule, box, fa, fb, inputs, world, cache = (
         arena+j*512 for j in range(9))
     rng = random.Random(0xc95760)
+    if ties and not contacts:
+        raise ValueError("Tetrahedron comparison requires contacts")
 
     def read(at, fmt):
         return struct.unpack("<"+fmt, u.mem_read(at, struct.calcsize("<"+fmt)))
@@ -107,6 +109,12 @@ def capsule_box_seeds(native, contacts=False):
             p = u.reg_read(x.UC_X86_REG_RBX)
             if u.reg_read(x.UC_X86_REG_EDX) == 0:
                 sample["passes"][-1].extend([features(p), read(p+0x120, "3f"), read(p+0x174, "i")[0]])
+        elif at == base+0xc98fd0:
+            sample["nearTie"] = True
+        elif at == base+0xc95cdc:
+            tie = sample.pop("nearTie", False)
+            drop = u.reg_read(x.UC_X86_REG_EAX)
+            sample.setdefault("tetra", []).append((len(sample["passes"])-1, tie, -1 if drop == 0xffffffff else drop))
         elif at == base+0xc97d30:
             sample["penetration"] = True
             sample["supports"] = []
@@ -163,7 +171,7 @@ def capsule_box_seeds(native, contacts=False):
             u.reg_write(x.UC_X86_REG_GS_BASE, arena+0x1800)
             put(arena+0x1810, "Q", 0x100000)
             for r in (0xc95b84, 0xc96278, 0xc97d30, 0xcc4c40, 0xcc6280, 0xcc635e, 0xcc6055,
-                      0xcc8d50, 0xcc5fc0, 0xc97f30, 0xc9671b, 0xc9787f, 0xb3b650):
+                      0xcc8d50, 0xcc5fc0, 0xc97f30, 0xc9671b, 0xc9787f, 0xb3b650, 0xc98fd0, 0xc95cdc):
                 stack.callback(u.hook_del, u.hook_add(UC_HOOK_CODE, contact, begin=base+r, end=base+r))
         for r in (() if contacts else (0xc95760, 0xb3b730, 0xb37060)):
             stack.callback(u.hook_del, u.hook_add(UC_HOOK_CODE, observe, begin=base+r, end=base+r))
@@ -176,7 +184,7 @@ def capsule_box_seeds(native, contacts=False):
         put(body+0x88, "f", .25)
         bases = [(1,0,0,0, 0,1,0,0, 0,0,1,0), (0,1,0,0, -1,0,0,0, 0,0,1,0),
                  (.6,.8,0,0, -.64,.48,.6,0, .48,-.36,.8,0), (1,0,0,0, 0,.8,.6,0, 0,-.6,.8,0)]
-        for i in range(2048):
+        for i in range(576 if ties else 2048):
             put(STUB+32, "Q", native.machine_scratch)
             put(phantom+0x1a0, "QiiB", cache, 0, 4, 0)
             start = ((0,.5,.25), (0,0,.625), (.25,.25,.25), (.21,-.37,.65))[i//16%4]
@@ -185,8 +193,19 @@ def capsule_box_seeds(native, contacts=False):
             origin = (0,0,0) if i < 256 else (2.125,-.625,1.25)
             target = ((0,0,0), (-.5,-.5,-.5), (0,1,0), (-.25,0,.25))[i//64] if i < 256 else \
                 tuple(v+rng.uniform(-2,2) for v in origin)
-            put(fa, "16f", *bases[i%4], *origin, 0)
-            put(fb, "16f", *bases[i//4%4], *target, 0)
+            if ties:
+                # Warm point/triangle cache (0,1,6). The new support is
+                # corner 2. Rank the planes x+y=0 and z=1 almost equally.
+                half = (1,1,1)
+                target = (0,0,0)
+                t = (.0625,.125,.25,.5)[i//3%4]
+                dx = (.125,.375,.625,.875)[i//12%4]
+                ratio = (.94,.96,.98,1,1.04,1.06)[i//48%6]
+                origin = (dx,-dx-math.sqrt(2)*t*ratio,1+t)
+                start = (0,0,0)
+                end = (0,-.5,.5) if i < 288 else (.125,-.25,0)
+            put(fa, "16f", *bases[0 if ties else i%4], *origin, 0)
+            put(fb, "16f", *bases[0 if ties else i//4%4], *target, 0)
             put(cache+128, "12f", *start, 0, *end, 0, *half, 0)
             native.call(0xb3b6e0, capsule, cache+128, cache+144, xmm3=.25)
             native.call(0xb36fe0, box, cache+160, xmm2=.025)
@@ -198,8 +217,14 @@ def capsule_box_seeds(native, contacts=False):
             row = dict(a=read(fa, "3f4x3f4x3f4x3f"), b=read(fb, "3f4x3f4x3f4x3f"),
                        start=start, end=end, half=half)
             if contacts:
+                if ties:
+                    cycle = (0,1,6)
+                    row["warm"] = (0, *cycle[i%3:], *cycle[:i%3], 1, 3)
+                    put(agent+0x18, "4H2B", *row["warm"])
                 row["samples"] = []
                 for j, offset in enumerate(((0,0,0), (.025,-.075,.125), (-.25,.25,-.375), (0,0,0))):
+                    if ties and j > 0:
+                        break
                     put(fa+48, "3f", *(a+b for a,b in zip(origin,offset)))
                     put(inputs+16, "f", (2, .075, 0, .5)[j])
                     put(arena+0x1400, "Qf", base+0x19568f0, 1e30)

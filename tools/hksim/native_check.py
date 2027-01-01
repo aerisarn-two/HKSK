@@ -1159,6 +1159,7 @@ def collect(native, args, output):
     result["sphereCapsules"] = list(linear_casts(native, "sphereCapsule"))
     result["capsuleBoxSeeds"] = list(capsule_box_seeds(native))
     result["capsuleBoxContacts"] = list(capsule_box_seeds(native, contacts=True))
+    result["tetrahedra"] = list(capsule_box_seeds(native, contacts=True, ties=True))
     result["capsuleBoxCasts"] = list(linear_casts(native, "capsuleBox"))
     result["coreCasts"] = list(linear_casts(native, "capsuleBox", inside=True))
     result["jumpStride"] = list(native_stride.stride(native, jumping=True))
