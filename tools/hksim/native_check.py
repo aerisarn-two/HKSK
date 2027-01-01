@@ -372,6 +372,12 @@ class Native:
                            (0xc95c6c, 0xc01870), (0xc96716, 0xc97d30), (0xc97f2b, 0xcc4c40),
                            (0xc95c1d, 0xc983f0), (0xc95cd7, 0xc98d80), (0xc95d1d, 0xc981e0),
                            (0xc98f99, 0xc98fd0), (0xc98582, 0xc01870), (0xc985a0, 0xc01870),
+                           (0xcc4d4c, 0xcc5310), (0xcc5376, 0xcc5600), (0xcc541f, 0xcc8d50),
+                           (0xcc551a, 0xcc6280), (0xcc5539, 0xcc6130), (0xcc5565, 0xcc5f90),
+                           (0xcc6016, 0xc93590), (0xcc6042, 0xcc8300), (0xc9804a, 0xc979e0),
+                           (0xc97a1b, 0xc981e0), (0xc97b98, 0xc01870), (0xc98096, 0xc01870),
+                           (0xcaf9b, 0xaa46c0), (0xcc55c0, 0xcc65e0), (0xcc5bc7, 0xcc6370),
+                           (0xcc6210, 0xcc8be0), (0xcc6242, 0xcc8500), (0xcc8cb3, 0xcc8be0),
                            (0xb6fbb4, 0xc042b0), (0xb6fbe1, 0xc04200), (0xb6fc0a, 0xb6fdb0),
                            (0xc03f0b, 0xaa6930), (0xc03fd7, 0xaa6700), (0xc040bb, 0xaa6bf0),
                            (0x68a05a, 0x1a53d0), (0x1a5490, 0x1a3a00), (0x1a3a50, 0x227120),
@@ -795,7 +801,7 @@ class Native:
                        (0xb07000, 0xb0f000), (0xb13000, 0xb14000), (0xb27000, 0xb28000),
                        (0xbf7000, 0xbfa000), (0x19f6000, 0x19f7000), (0xcc000, 0xcd000),
                        (0xae2000, 0xae6000),
-                       (0x19e0000, 0x19e2000), (0xad4000, 0xad6000), (0xcb000, 0xcc000),
+                       (0x19e0000, 0x19e2000), (0xad4000, 0xad6000), (0xca000, 0xcc000),
                        (0x1a04000, 0x1a05000), (0xbb7000, 0xbb9000), (0xbbb000, 0xbbc000),
                        (0xbb9000, 0xbbb000), (0xbbd000, 0xbc0000), (0x1865000, 0x1866000),
                        (0xb16000, 0xb1a000), (0xbb0000, 0xbb3000), (0xb04000, 0xb06000),
@@ -883,10 +889,13 @@ class Native:
             u.mem_protect(base + page, 4096, UC_PROT_READ | UC_PROT_WRITE)
             self.call(ctor)
             u.mem_protect(base + page, 4096, UC_PROT_READ)
-        # CRT initializer for the extracted-motion fallback at B23063.
+        # Identity basis for the CC56DD restart and the B23063 motion fallback.
         u.mem_protect(base + 0x325a000, 4096, UC_PROT_READ | UC_PROT_WRITE)
+        self.call(0xcaf90)
         self.call(0xcb020)
         u.mem_protect(base + 0x325a000, 4096, UC_PROT_READ)
+        if struct.unpack("<4f", u.mem_read(base + 0x325a860, 16)) != (0,1,0,0):
+            raise ValueError("Missing GSK restart direction")
         if struct.unpack("<12f", u.mem_read(base + 0x325a8b0, 48))[:11] != (0,0,0,0,0,0,0,1,1,1,1):
             raise ValueError("Missing identity transform initialization")
         # BF76CE selects the unpivoted lanes using the engine's SIMD masks.
@@ -1151,6 +1160,7 @@ def collect(native, args, output):
     result["capsuleBoxSeeds"] = list(capsule_box_seeds(native))
     result["capsuleBoxContacts"] = list(capsule_box_seeds(native, contacts=True))
     result["capsuleBoxCasts"] = list(linear_casts(native, "capsuleBox"))
+    result["coreCasts"] = list(linear_casts(native, "capsuleBox", inside=True))
     result["jumpStride"] = list(native_stride.stride(native, jumping=True))
     import native_actor
     result["airActions"] = list(native_actor.actions(native))

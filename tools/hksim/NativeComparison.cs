@@ -6785,6 +6785,7 @@ internal static class NativeComparison
         CapsuleBoxSeeds(data.GetProperty("capsuleBoxSeeds"), Check);
         CapsuleBoxContacts(data.GetProperty("capsuleBoxContacts"), Check);
         LinearCastCases(data.GetProperty("capsuleBoxCasts"), Check);
+        LinearCastCases(data.GetProperty("coreCasts"), Check);
         StrideCases(data.GetProperty("jumpStride"), Check);
         AirActions(data.GetProperty("airActions"), Check);
         StrideCases(data.GetProperty("actorStride"), Check);
@@ -7960,7 +7961,7 @@ internal static class NativeComparison
         Console.WriteLine($"PE {data.GetProperty("sha256")}");
         foreach (var (key, stat) in stats)
             Console.WriteLine($"{key}: {stat.Count} comparisons, peak error {stat.Peak:G6}");
-        return stats.Count == (stock ? 723 : 701) && stats.All(s => s.Value.Count > 0 &&
+        return stats.Count == (stock ? 729 : 707) && stats.All(s => s.Value.Count > 0 &&
             s.Value.Peak < (s.Key == "composed clocks" ? 1e-5 : 2e-6)) ? 0 : 1;
     }
 
@@ -8266,6 +8267,43 @@ internal static class NativeComparison
         }
     }
 
+    private static void PenetrationTrace(int index, CapsuleBoxTrace trace, JsonElement sample,
+        Action<string, double, double, double> check)
+    {
+        static CapsuleBoxVertex Vertex(JsonElement v, int start = 0) =>
+            new(v[start].GetInt32(), v[start+1].GetInt32(), SweepVector(v[start+2]));
+        void Compare(string name, CapsuleBoxVertex[] vertices, JsonElement rows)
+        {
+            if (!vertices.SequenceEqual(rows.EnumerateArray().Select(v => Vertex(v))))
+                throw new InvalidDataException($"GSK {index} {name} {string.Join("; ", vertices)} vs {rows}");
+            check(name, vertices.Length, rows.GetArrayLength(), 0);
+        }
+        Compare("C97D30 seed", trace.Seed, sample.GetProperty("seed"));
+        var supports = sample.GetProperty("supports");
+        for (int i = 0; i < trace.Supports.Count; i++)
+        {
+            var s = supports[i];
+            var t = trace.Supports[i];
+            if (t != (SweepVector(s[0]), SweepVector(s[1]), Vertex(s,2)))
+                throw new InvalidDataException($"GSK {index} support {i}: {t} vs {s}");
+            check("CC6280 penetration support", t.Vertex.B, s[3].GetInt32(), 0);
+        }
+        var hulls = sample.GetProperty("hulls");
+        var walk = sample.GetProperty("walk");
+        if (trace.Supports.Count != supports.GetArrayLength() || trace.Hulls.Count != hulls.GetArrayLength() ||
+            trace.Walk.Count != walk.GetArrayLength() || sample.GetProperty("status").GetInt32() != 0)
+            throw new InvalidDataException($"GSK {index} counts {trace.Supports.Count}/{trace.Hulls.Count}/{trace.Walk.Count}");
+        for (int i = 0; i < trace.Hulls.Count; i++) Compare("CC8D50 hull", trace.Hulls[i], hulls[i]);
+        for (int i = 0; i < trace.Walk.Count; i++)
+        {
+            var points = trace.Walk[i].Select(v => v.Delta);
+            if (!points.SequenceEqual(walk[i].EnumerateArray().Select(v => SweepVector(v))))
+                throw new InvalidDataException($"GSK {index} projection {i}");
+            check("CC5FC0 projection", trace.Walk[i].Length, walk[i].GetArrayLength(), 0);
+        }
+        Compare("CC6055 face", trace.Walk[^1], sample.GetProperty("face"));
+    }
+
     private static void CapsuleBoxContacts(JsonElement cases, Action<string, double, double, double> check)
     {
         static CapsuleBoxFeatures Features(JsonElement pair)
@@ -8287,6 +8325,8 @@ internal static class NativeComparison
                 frame.Translation = SweepVector(sample.GetProperty("position"));
                 var passes = sample.GetProperty("passes");
                 int pass = 0;
+                bool penetration = sample.TryGetProperty("penetration", out _);
+                CapsuleBoxTrace? trace = penetration ? new() : null;
                 var search = CapsuleBoxSearch.Select(capsule, frame, box, cache, p =>
                 {
                     if (pass >= passes.GetArrayLength()) throw new InvalidDataException($"Extra pass {index}: {sample}");
@@ -8297,18 +8337,23 @@ internal static class NativeComparison
                          p.Reduced != Features(q[1]) || p.Axis != SweepVector(q[2]) || p.SkipCapsule != (q[3].GetInt32() != 0)))
                         throw new InvalidDataException($"GSK {index}:{pass} {JsonSerializer.Serialize(p)} {p.Axis} vs {sample}");
                     check("C95B84 GSK support", p.Capsule.Length + p.Box.Length, ids[0].Length + ids[1].Length, 0);
-                });
-                bool penetration = sample.TryGetProperty("penetration", out _);
-                if (pass != passes.GetArrayLength() || penetration != (search.Features == null) ||
+                }, trace);
+                if (trace != null)
+                {
+                    PenetrationTrace(index, trace, sample, check);
+                    if (search.PenetrationAxis != -SweepVector(sample.GetProperty("normal")))
+                        throw new InvalidDataException($"GSK {index} penetration axis");
+                }
+                if (pass != passes.GetArrayLength() || penetration != search.PenetrationAxis.HasValue ||
                     search.Change != sample.GetProperty("changed").GetBoolean() ||
-                    (!penetration && search.Features != Features(sample.GetProperty("features"))))
+                    search.Features != Features(sample.GetProperty("features")))
                     throw new InvalidDataException($"GSK search {index}: {search} vs {sample}");
                 check("C95A90 GSK selection", pass, passes.GetArrayLength(), 0);
                 index++;
-                var features = search.Features ?? Features(sample.GetProperty("features"));
+                var features = search.Features;
                 var axis = SweepVector(sample.GetProperty("axis"));
                 var result = features.Publish(capsule, frame, box, sample.GetProperty("tolerance").GetSingle(),
-                    penetration ? axis : null);
+                    search.PenetrationAxis);
                 var plane = sample.GetProperty("plane");
                 Vector3? edge = sample.TryGetProperty("edge", out var e) ? SweepVector(e) : null;
                 ProxyClosestPoint? expected = sample.TryGetProperty("hit", out var h)
@@ -8411,7 +8456,8 @@ internal static class NativeComparison
                 if (h.Hits.Fraction is { } f) Match(1, h.SweptPosition!.Value, h.SweptNormal!.Value, f);
             }
             if (count != samples.GetArrayLength()) throw new InvalidDataException($"Cast {index} sample count: {row}");
-            check("CC1D30 iterative cast", calls, emitted.GetArrayLength(), 0);
+            check(row.TryGetProperty("penetration", out _) ? "CC1D30 core cast" : "CC1D30 iterative cast",
+                calls, emitted.GetArrayLength(), 0);
             index++;
         }
     }

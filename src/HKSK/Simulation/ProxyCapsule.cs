@@ -59,7 +59,7 @@ public readonly record struct ProxyCapsule(Vector3 Start, Vector3 End, float Rad
         return (start, end, axis);
     }
 
-    private static Vector3 Perpendicular(Vector3 axis)
+    internal static Vector3 Perpendicular(Vector3 axis)
     {
         var diagonal = Cross(axis, Vector3.One);
         var x = Cross(axis, Vector3.UnitX);

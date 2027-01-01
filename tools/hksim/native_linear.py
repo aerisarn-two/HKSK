@@ -109,6 +109,34 @@ def capsule_box_seeds(native, contacts=False):
                 sample["passes"][-1].extend([features(p), read(p+0x120, "3f"), read(p+0x174, "i")[0]])
         elif at == base+0xc97d30:
             sample["penetration"] = True
+            sample["supports"] = []
+            sample["hulls"] = []
+            sample["walk"] = []
+        elif at == base+0xcc4c40:
+            a, b, delta, count = read(sp+40, "QQQI")
+            sample["seed"] = [(read(a+16*j+12, "H")[0], read(b+16*j+12, "H")[0],
+                               read(delta+16*j, "3f")) for j in range(count)]
+        elif at == base+0xcc6280:
+            direction = read(u.reg_read(x.UC_X86_REG_RDX), "3f")
+            offset = read(u.reg_read(x.UC_X86_REG_RCX)+0x30, "3f")
+            sample["supports"].append([direction, offset])
+        elif at == base+0xcc635e:
+            p = u.reg_read(x.UC_X86_REG_RBP)
+            sample["supports"][-1].extend([read(p+28, "H")[0], read(p+44, "H")[0], read(p, "3f")])
+        elif at == base+0xcc8d50:
+            p = u.reg_read(x.UC_X86_REG_RCX)+32
+            sample["hulls"].append([(read(p+j*64+28, "H")[0], read(p+j*64+44, "H")[0],
+                                     read(p+j*64, "3f")) for j in range(4)])
+        elif at == base+0xcc5fc0:
+            face = u.reg_read(x.UC_X86_REG_RBX)
+            sample["walk"].append([read(p, "3f") for p in read(face+16, "Q24xQ24xQ")])
+        elif at == base+0xcc6055:
+            face = u.reg_read(x.UC_X86_REG_RBX)
+            sample["face"] = [(read(p+28, "H")[0], read(p+44, "H")[0], read(p, "3f"))
+                              for p in read(face+16, "Q24xQ24xQ")]
+            sample["normal"] = read(face, "3f")
+        elif at == base+0xc97f30:
+            sample["status"] = u.reg_read(x.UC_X86_REG_EAX)
         elif at == base+0xc9671b:
             sample["axis"] = read(u.reg_read(x.UC_X86_REG_RBX)+0x120, "3f")
         elif at == base+0xc9787f:
@@ -134,7 +162,8 @@ def capsule_box_seeds(native, contacts=False):
             stack.callback(u.reg_write, x.UC_X86_REG_GS_BASE, u.reg_read(x.UC_X86_REG_GS_BASE))
             u.reg_write(x.UC_X86_REG_GS_BASE, arena+0x1800)
             put(arena+0x1810, "Q", 0x100000)
-            for r in (0xc95b84, 0xc96278, 0xc97d30, 0xc9671b, 0xc9787f, 0xb3b650):
+            for r in (0xc95b84, 0xc96278, 0xc97d30, 0xcc4c40, 0xcc6280, 0xcc635e, 0xcc6055,
+                      0xcc8d50, 0xcc5fc0, 0xc97f30, 0xc9671b, 0xc9787f, 0xb3b650):
                 stack.callback(u.hook_del, u.hook_add(UC_HOOK_CODE, contact, begin=base+r, end=base+r))
         for r in (() if contacts else (0xc95760, 0xb3b730, 0xb37060)):
             stack.callback(u.hook_del, u.hook_add(UC_HOOK_CODE, observe, begin=base+r, end=base+r))
@@ -185,7 +214,7 @@ def capsule_box_seeds(native, contacts=False):
             yield row
 
 
-def linear_casts(native, pair="sphereBox"):
+def linear_casts(native, pair="sphereBox", *, inside=False):
     """Run the instance cast and capture each intermediate transform."""
     u, base, put = native.u, native.base, native.movement.put
     arena = 0x1e50000
@@ -194,6 +223,8 @@ def linear_casts(native, pair="sphereBox"):
     closest, table = {"sphereBox": (0xc86a90, 0x1a1a708), "capsules": (0xc84390, 0x1a1a570),
                       "sphereCapsule": (0xc81c70, 0x1a1a370), "capsuleBox": (0xcc29a0, 0x1a1ee58)}[pair]
     rng = random.Random(closest)
+    if inside and pair != "capsuleBox":
+        raise ValueError("Core penetration requires a capsule and a box")
 
     def read(at, fmt):
         return struct.unpack("<"+fmt, u.mem_read(at, struct.calcsize("<"+fmt)))
@@ -207,7 +238,8 @@ def linear_casts(native, pair="sphereBox"):
         elif at == base+0xcc2a58:
             samples[-1].append(read(agent+0x18, "4H4B"))
         elif at == base+0xc97d30:
-            raise AssertionError("Unexpected core penetration in separated capsule-box cast")
+            assert inside
+            geometry["penetration"] = True
         elif at == base+0xc9491f:
             p = u.reg_read(x.UC_X86_REG_RSP)+0x50
             samples[-1].append((u.reg_read(x.UC_X86_REG_EAX), read(p, "3f4x3f4xf")))
@@ -228,6 +260,10 @@ def linear_casts(native, pair="sphereBox"):
     with ExitStack() as stack:
         u.mem_map(arena, 4096)
         stack.callback(u.mem_unmap, arena, 4096)
+        if inside:
+            stack.callback(u.reg_write, x.UC_X86_REG_GS_BASE, u.reg_read(x.UC_X86_REG_GS_BASE))
+            u.reg_write(x.UC_X86_REG_GS_BASE, arena+0xe00)
+            put(arena+0xe10, "Q", 0x100000)
         for r in (closest, 0xb3b650, 0xc9491f, 0xc81d6e, 0xcc2a58, 0xc97d30):
             stack.callback(u.hook_del, u.hook_add(UC_HOOK_CODE, watch, begin=base+r, end=base+r))
         put(agent, "Q", base+table)
@@ -269,8 +305,8 @@ def linear_casts(native, pair="sphereBox"):
             geometry = dict(half=half, radius=radius, convex=convex)
             moving = identity
             if pair == "capsuleBox":
-                # Keep the capsule axis outside the core box. Rounded
-                # surfaces may overlap at the start even in these cases.
+                # Either force the midpoint into the core or keep the
+                # shaft outside while still allowing surface overlaps.
                 moving = (identity, tilt, basis)[i//3%3]
                 axis = ((0,.5,0), (.375,0,.25), (0,0,.625), (.21,-.37,.65))[i//9%4]
                 put(arena+0xc00, "8f", *axis, 0, *(-v for v in axis), 0)
@@ -282,7 +318,8 @@ def linear_casts(native, pair="sphereBox"):
                 along = sum(axis[k]*moving[4*k+j]*basis[j] for k in range(3) for j in range(3))
                 gap = (.025, radius+convex, radius+convex+tolerance, .5, 1, 1.5)[i//36%6]
                 sign = 1 if i%2 else -1
-                local = (sign*(half[0]+abs(along)+gap), *local[1:])
+                local = tuple(rng.uniform(-h*.975,h*.975) for h in half) if inside else (
+                    sign*(half[0]+abs(along)+gap), *local[1:])
                 if mode < 4:
                     end = (-local[0], *local[1:])
                 elif mode < 8:
@@ -329,7 +366,9 @@ def linear_casts(native, pair="sphereBox"):
                 put(ptr+48, "Q", 0)
             put(native.stack+40, "QQ", sweep, start if collect else 0)
             samples, emitted = [], []
-            native.call(0xcc1d30, agent, a, b, inputs, limit=50000)
+            native.call(0xcc1d30, agent, a, b, inputs, limit=500000 if inside else 50000)
+            if inside:
+                assert geometry["penetration"] and len(samples) == 1
             yield dict(frame=read(fb, "3f4x3f4x3f4x3f"), **geometry,
                        tolerance=tolerance, path=path, extra=extra, length=read(inputs+0x74, "f")[0],
                        collect=collect, epsilon=epsilon, iterations=iterations, early=early,

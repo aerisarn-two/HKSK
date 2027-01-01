@@ -20,14 +20,12 @@ public sealed class CapsuleBoxAgent
         Cache = new(Create(capsule, initialFrame, box));
     }
 
-    /// <summary>Pass directly to ProxyLinearCast.Iterate. Rounded surfaces
-    /// may overlap; core penetration requires a separate solver.</summary>
+    /// <summary>Pass directly to ProxyLinearCast.Iterate.</summary>
     public ProxyClosestPoint? Closest(Matrix4x4 frame, float tolerance)
     {
         var search = CapsuleBoxSearch.Select(capsule, frame, box, Cache);
-        var features = search.Features ??
-            throw new NotSupportedException("Capsule-box core penetration requires C97D30.");
-        var solution = features.Publish(capsule, frame, box, tolerance);
+        var features = search.Features;
+        var solution = features.Publish(capsule, frame, box, tolerance, search.PenetrationAxis);
         if (search.Change) Cache = features.Store(Cache);
         return solution.Hit;
     }
@@ -39,12 +37,13 @@ public sealed class CapsuleBoxAgent
 public readonly record struct CapsuleBoxPass(int[] Capsule, int[] Box, CapsuleBoxFeatures? Reduced,
     Vector3 Axis, bool SkipCapsule);
 
-/// <summary>C95A90 support search. Null Features means C97D30 is required,
-/// not a miss. Otherwise publish in solver order and store only on Change.</summary>
-public readonly record struct CapsuleBoxSearch(CapsuleBoxFeatures? Features, bool Change)
+/// <summary>C95A90 support search. Publish in solver order using the
+/// optional penetration axis, then store only on Change.</summary>
+public readonly partial record struct CapsuleBoxSearch(CapsuleBoxFeatures Features, bool Change,
+    Vector3? PenetrationAxis = null)
 {
     public static CapsuleBoxSearch Select(ProxyCapsule capsule, Matrix4x4 frame, ProxyBox box,
-        CapsuleBoxFeatures cache, Action<CapsuleBoxPass>? trace = null)
+        CapsuleBoxFeatures cache, Action<CapsuleBoxPass>? trace = null, CapsuleBoxTrace? penetration = null)
     {
         Validate(capsule, box);
         Span<int> ids = [cache.V0, cache.V1, cache.V2, cache.V3];
@@ -74,14 +73,14 @@ public readonly record struct CapsuleBoxSearch(CapsuleBoxFeatures? Features, boo
                     if (drop < 0)
                     {
                         trace?.Invoke(new(beforeA!, beforeB!, null, default, false));
-                        return new(null, true);
+                        return Penetrate(capsule, box, relative, a[..na], b[..nb], penetration);
                     }
                     b[drop] = b[--nb];
                 }
                 else if (!EdgeTriangle(a, b, ref na, ref nb, previousB, axis, weights, out skipA))
                 {
                     trace?.Invoke(new(beforeA!, beforeB!, null, default, false));
-                    return new(null, true);
+                    return Penetrate(capsule, box, relative, a[..na], b[..nb], penetration);
                 }
             }
 
@@ -123,7 +122,7 @@ public readonly record struct CapsuleBoxSearch(CapsuleBoxFeatures? Features, boo
 
             float square = Dot(axis, axis), threshold = square * epsilon;
             if (SignedSquare(Dot(a[0].Point-b[0].Point, axis)) <= threshold || square < epsilon)
-                return new(null, true);
+                return Penetrate(capsule, box, relative, a[..na], b[..nb], penetration);
             // Odd passes try A first. A failed support never erases an
             // active vertex. B's improvement is measured in B's local frame.
             bool odd = (pass & 1) != 0;

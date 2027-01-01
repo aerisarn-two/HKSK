@@ -1239,9 +1239,19 @@ geometry. Each pass reduces the active vertices before asking for a new
 support, alternating which shape gets the first attempt. Box improvement
 is measured in box space. Preserve signed zero when reversing a face
 normal: recomputing the cross after swapping vertices can select a
-different corner. A null `Features` requests `C97D30` penetration
-resolution; it is **not** a miss. `CapsuleBoxPass` traces transient
+different corner. A failed reduction or a small separation requests
+`C97D30` penetration resolution. `CapsuleBoxPass` traces transient
 supports, reduced vertices, search axes and capsule suppression.
+
+The penetration solver builds a difference polytope in capsule space.
+An edge pair contributes just one initial vertex. `CC5600` grows a
+tetrahedron; each expansion replaces the visible faces in reverse
+completion order. Face storage order breaks distance ties. The closest
+plane may project outside its triangle, so `CC8300` can walk to a
+neighbor before the final reduction. `CapsuleBoxTrace` records the seed,
+support calls, tetrahedra and projection attempts. A restart can shift
+the working translation without shifting the original contact geometry.
+Use the returned `PenetrationAxis` when calling `Publish` directly.
 
 `CapsuleBoxFeatures.Publish` takes the selected vertices in solver
 order. It reconstructs the local separation plane, the closest point on
@@ -1251,18 +1261,16 @@ cache, keeps unused IDs and rotates the largest box ID to the front
 without reversing a triangle. Publish before storing. Even a miss can
 update the next query's cache. Of 2,048 four-query sequences, 210
 returned different contacts at identical first and last transforms
-when both queries hit. For 7,364 queries the search, publication and
-cache update run from geometry alone and the preceding cache. In the
-828 penetration cases the native solver supplies the final vertices
-and axis after the independently verified branch decision. The
+when both queries hit. All 8,192 queries now run from geometry and the
+preceding cache, including 828 penetration solves. The
 near-tie tetrahedron fallback at `C98FD0` was not exercised here.
 
 For iterative casts create one `CapsuleBoxAgent` per live pair and
 pass `agent.Closest` to `ProxyLinearCast.Iterate`. Its `Cache` advances
 on each closest-point query, including intermediate transforms and
-misses. Overlap of the rounded surfaces is supported. If the capsule
-axis reaches the box core or the separation test requests penetration
-resolution, `Closest` throws instead of reporting a false miss.
+misses. Both rounded surface overlap and core penetration are supported.
+Degenerate projections, flat hulls and exhausted expansion or restart
+limits are outside the verified path and can throw.
 
 ### Finding overlapping world volumes
 
@@ -3268,9 +3276,11 @@ when `/tmp` is a RAM filesystem.
 | `CC1D30`, `C86A90`, `B3B650` | [Sphere-box casts](native_linear.py): 4,096 calls, 6,589 closest-point evaluations, 1,578 start contacts and 2,272 swept hits. Both collectors fired in 1,002 cases, including 91 with different normals. All sample positions, distances, normals and fractions exact. |
 | `1098C90`, `B661D0`, `CC1D30`, `10DD570` | [Solid corners](native_proxy.py): 512 worlds, 1,536 frames, 5,405 bounds, 3,869 casts, 8,701 agent calls, 2,954 start contacts and 2,002 swept hits. All 1,939 solver advances and final publications exact, including 372 new recast contacts. |
 | `B34430`, `C2E590`, `C7B460`, `B66850`, `CC2EF0`, `C95760` | [Agent registration and GSK seeds](native_linear.py): 2,048 capsule-box creations, all 16 initial vertex combinations and 18 box directions with negative zero. Relative frames, directions and IDs exact. Native creation (1,620 calls) and removal (917 calls) reproduced the supplied-factory solid-corner vectors byte for byte. |
-| `CC29A0`, `C95A90`, `C977D0`, `C980D0` | [Capsule-box publication](native_linear.py): 8,192 persistent queries, 828 penetration branches, 1,799 edge pairs, 3,664 contacts, 4,409 cache writes including 1,623 on misses. Exact from selected features and supplied penetration axes. |
+| `CC29A0`, `C95A90`, `C977D0`, `C980D0` | [Capsule-box publication](native_linear.py): 8,192 persistent queries, 828 penetration branches, 1,799 edge pairs, 3,664 contacts, 4,409 cache writes including 1,623 on misses. Exact from geometry and the preceding cache. |
 | `C95B84`, `C981E0`, `C983F0`, `C98D80` | [Capsule-box search](../../src/HKSK/Simulation/CapsuleBoxSearch.cs): 13,896 exact passes including 1,015 edge-triangle and 159 point-tetrahedron reductions, 410 triangle flips and 828 penetration decisions. All 4,409 writeback decisions exact. |
+| `C97D30`, `CC5310`, `CC8BE0`, `CC8500`, `CC5F90`, `C979E0` | [Capsule-box penetration](../../src/HKSK/Simulation/CapsuleBoxPenetration.cs): 828 seeds, 4,807 supports, 830 tetrahedra, 1,052 projections and 828 selected faces exact, including two restarts and 97 five-vertex reductions. |
 | `CC2EF0`, `CC1D30`, `CC29A0` | [Capsule-box casts](native_linear.py): 4,096 casts with separated cores, including 602 initial surface overlaps. All 7,872 closest queries, 1,302 intermediate cache changes, 917 initial and 2,697 swept contacts exact. |
+| `CC1D30`, `C97D30` | [Penetrating casts](native_linear.py): 4,096 casts starting with the capsule midpoint inside the box. One closest query each, 3,277 initial contacts and 2,688 zero-fraction swept contacts exact. |
 | `C84390`, `C948D0`, `C01870` | [Capsule pairs](native_linear.py): 4,096 casts, 6,773 segment pairs including 395 zero distances and all nine endpoint masks. 1,522 start and 2,010 swept contacts exact. |
 | `C81C70`, `C01AC0` | [Sphere-capsule](native_linear.py): 4,096 casts, 6,996 projections including 2,998 clamped endpoints. 1,280 start and 1,901 swept contacts exact. |
 | `689370`, `6BE2F0`, `11E3A50`, `11E2320`, `1098800` | [NPC controller dispatch](native_distant.py): 1,024 calls, 578 ordinary and 121 alternate controller inputs, 351 triangle lookups, 26 misses, 325 placements including 271 orientation updates and 26 stationary commands. All 16,415 comparisons exact. |
