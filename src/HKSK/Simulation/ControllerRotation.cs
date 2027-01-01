@@ -64,7 +64,7 @@ public static class ControllerRotation
             xz+wy, yz-wx, 1-xx-yy, 0, 0, 0, 0, 1);
     }
 
-    private static Matrix4x4 Compose(Matrix4x4 basis, Matrix4x4 local)
+    internal static Matrix4x4 Compose(Matrix4x4 basis, Matrix4x4 local)
     {
         var x = new Vector3(basis.M11, basis.M12, basis.M13);
         var y = new Vector3(basis.M21, basis.M22, basis.M23);

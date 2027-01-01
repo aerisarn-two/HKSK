@@ -4092,7 +4092,9 @@ internal static class NativeComparison
                     m_name = $"powered{state.m_stateId}", m_generator = state.m_generator,
                     m_modifier = new hkbPoweredRagdollControlsModifier
                     {
-                        m_enable = true, m_controlData = new() { m_tau = .3f, m_damping = 1,
+                        m_enable = true, m_controlData = new() {
+                            m_maxForce = manager!.Value.TryGetProperty("forces", out var forces) ? forces[state.m_stateId].GetSingle() : 0,
+                            m_tau = .3f, m_damping = 1,
                             m_proportionalRecoveryVelocity = 2, m_constantRecoveryVelocity = .4f },
                         m_worldFromModelModeData = new() { m_poseMatchingBone1 = 1, m_poseMatchingBone2 = 2,
                             m_mode = manager!.Value.GetProperty("powered")[state.m_stateId].GetSByte() }
@@ -6257,11 +6259,12 @@ internal static class NativeComparison
         }
     }
 
-    private static Matrix4x4 BodyMatrix(JsonElement row) => new(
+    private static Matrix4x4 BodyBasis(JsonElement row) => new(
         row[0].GetSingle(), row[1].GetSingle(), row[2].GetSingle(), 0,
         row[4].GetSingle(), row[5].GetSingle(), row[6].GetSingle(), 0,
-        row[8].GetSingle(), row[9].GetSingle(), row[10].GetSingle(), 0,
-        row[12].GetSingle(), row[13].GetSingle(), row[14].GetSingle(), 1);
+        row[8].GetSingle(), row[9].GetSingle(), row[10].GetSingle(), 0, 0, 0, 0, 1);
+
+    private static Matrix4x4 BodyMatrix(JsonElement row) => BodyBasis(row) with { Translation = SweepVector(row, 12) };
 
     private static RagdollBodyFrame? ReadBody(JsonElement data)
     {
@@ -6425,6 +6428,7 @@ internal static class NativeComparison
         object physicsWorld = new();
         JsonElement rigs = default;
         RagdollRecovery[] recovery = [];
+        RagdollMotors[]? motors = null;
         RagdollBodies[] bodies = new RagdollBodies[2];
         BoneTransform[][] locals = [];
         LiveFeet[]? live = null;
@@ -6442,6 +6446,11 @@ internal static class NativeComparison
                 if (physics) rigs = row.GetProperty("bodies");
                 if (powered) recovery = rigs.EnumerateArray().Select(b =>
                     new RagdollRecovery(ReadMapper(b.GetProperty("reverse")), ReadMapper(b.GetProperty("forward")))).ToArray();
+                if (row.TryGetProperty("forces", out _))
+                    motors = rigs.EnumerateArray().Select(b => new RagdollMotors(b.GetProperty("mapping").Deserialize<int[]>()!,
+                        b.GetProperty("axes").EnumerateArray().Select(a => new MotorConstraint(true, false, true,
+                            Enumerable.Range(0, 3).Select(_ => new RagdollMotor(1, -10, new(10, .25f, 1, 2, .5f))).ToArray(),
+                            new byte[48]) { Frame = BodyBasis(a) }).ToArray())).ToArray();
                 live = row.TryGetProperty("writers", out _) ? [new(row), new(row)] : null;
                 manager = new(Enumerable.Range(0, 2).Select(i => new GraphBinding(
                     WrapperPlayer(false, .35f, row, i, live?[i].Words), [])
@@ -6608,7 +6617,7 @@ internal static class NativeComparison
                         throw new InvalidDataException($"Live cache {index}:{i}.");
                     check("ACA000 live cache", capture?.World[0].Translation.Z ?? 0, cache[0].Translation.Z, 0);
                 }
-                int tracks = 0, events = 0;
+                int tracks = 0, events = 0, samples = 0;
                 void VerifyPose(RagdollPose pose, int i, string group)
                 {
                     var expected = post.GetProperty("tracks")[tracks++];
@@ -6623,9 +6632,19 @@ internal static class NativeComparison
                     if (powered)
                     {
                         int i = graph.Index;
-                        var drive = graph.Drive(t, dt, new(0, 1, 2, (sbyte)bodies[i].ModelMode), new(0, 1, 2, 1));
+                        var drive = graph.Drive(t, dt, new(0, 1, 2, (sbyte)bodies[i].ModelMode), new(0, 1, 2, 1),
+                            motors?[i], recovery[i]);
                         calls.Add((drive.Plan.Full ? 0xac6fb0 : 0xac8590, i));
                         VerifyPose(drive.Pose, i, "BCA840 powered input");
+                        if (drive.Targets is { } targets)
+                        {
+                            var sample = post.GetProperty("motors").GetProperty("samples")[samples++];
+                            if (!targets.Animation.SequenceEqual(sample.GetProperty("animation").EnumerateArray().Select(Read)) ||
+                                !targets.Physics.SequenceEqual(sample.GetProperty("physics").EnumerateArray().Select(Read)) ||
+                                sample.GetProperty("gains").EnumerateArray().Any(g => g.GetSingle() != 1))
+                                throw new InvalidDataException($"Physical target {index}:{i}.");
+                            check("AC80AD live motors", targets.Update.Active, sample.GetProperty("active").GetInt32(), 0);
+                        }
                         if (graph.State != DriveState(post.GetProperty("pre")[i]) || drive.Step.Mode != Mode(post.GetProperty("modes")[i]))
                             throw new InvalidDataException($"Live drive {index}:{i}: {drive.Step}.");
                         return;
@@ -6633,6 +6652,32 @@ internal static class NativeComparison
                     calls.Add((0xac6fb0, graph.Index));
                     VerifyPose(graph.BeforePhysics(t), graph.Index, "AC6FB0 pre-step pose");
                 });
+                if (motors != null)
+                {
+                    var observed = post.GetProperty("motors");
+                    if (samples != observed.GetProperty("samples").GetArrayLength())
+                        throw new InvalidDataException($"Missing target samples {index}.");
+                    for (int i = 0; i < motors.Length; i++)
+                    for (int j = 0; j < motors[i].Constraints.Length; j++)
+                    {
+                        var joint = motors[i].Constraints[j]!;
+                        var expected = observed.GetProperty("joints")[i][j];
+                        var basis = BodyBasis(expected.GetProperty("target"));
+                        if (joint.Enabled != (expected.GetProperty("enabled").GetInt32() != 0) ||
+                            joint.Friction != (expected.GetProperty("friction").GetInt32() != 0) ||
+                            (joint.Target ?? new Matrix4x4 { M44 = 1 }) != basis)
+                            throw new InvalidDataException($"Joint target {index}:{i}:{j}: {joint.Target} vs {basis}.");
+                        check("BF07E0 motor basis", joint.Target?.M11 ?? 0, basis.M11, 0);
+                        for (int k = 0; k < 3; k++)
+                        {
+                            var m = joint.Motors[k]!;
+                            var fields = expected.GetProperty("settings")[k];
+                            if (m.MinForce != fields[0].GetSingle() || m.Settings != new PoweredDrive(fields[1].GetSingle(),
+                                fields[2].GetSingle(), fields[3].GetSingle(), fields[4].GetSingle(), fields[5].GetSingle()))
+                                throw new InvalidDataException($"Live motor {index}:{i}:{j}:{k}.");
+                        }
+                    }
+                }
                 listener.After(physicsWorld, graph =>
                 {
                     int i = graph.Index;
@@ -8596,6 +8641,7 @@ internal static class NativeComparison
         RagdollRegistrationCases(data.GetProperty("ragdollRegistration"), Check);
         RagdollManagerCases(data.GetProperty("ragdollLive"), Check);
         RagdollManagerCases(data.GetProperty("poweredLive"), Check);
+        RagdollManagerCases(data.GetProperty("motorLive"), Check);
         DriveRouteCases(data.GetProperty("driveRoutes"), Check);
         MotorCases(data.GetProperty("motors"), Check);
         FeedbackCases(data.GetProperty("feedback"), Check);
@@ -9029,7 +9075,7 @@ internal static class NativeComparison
         Console.WriteLine($"PE {data.GetProperty("sha256")}");
         foreach (var (key, stat) in stats)
             Console.WriteLine($"{key}: {stat.Count} comparisons, peak error {stat.Peak:G6}");
-        return stats.Count == (stock ? 810 : 788) && stats.All(s => s.Value.Count > 0 &&
+        return stats.Count == (stock ? 812 : 790) && stats.All(s => s.Value.Count > 0 &&
             s.Value.Peak < (s.Key == "composed clocks" ? 1e-5 : 2e-6)) ? 0 : 1;
     }
 

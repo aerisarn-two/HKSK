@@ -162,6 +162,9 @@ def run(native, arena, frame, dt, config, passes, steps, events, updates, child_
         if "registration" in config:
             from native_registration import LiveRegistration, PassiveRegistration
             cls = PassiveRegistration if config.get("powered") else LiveRegistration
+            if "forces" in config:
+                from native_registration import MotorRegistration
+                cls = MotorRegistration
             physics = cls(native, wrappers, get, stack, config["registration"])
             stack.callback(physics.close)
         if "writers" in config:

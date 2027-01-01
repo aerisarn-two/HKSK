@@ -13,7 +13,10 @@ public sealed record RagdollPose(BoneTransform World, BoneTransform[] Locals, bo
     public RagdollControls? Controls { get; init; }
 }
 
-public sealed record RagdollDriveFrame(RagdollDrivePlan Plan, RagdollPreStep Step, RagdollPose Pose);
+public sealed record RagdollDriveFrame(RagdollDrivePlan Plan, RagdollPreStep Step, RagdollPose Pose)
+{
+    public MotorTargets? Targets { get; init; }
+}
 
 /// <summary>BCAB40 publishes after the physics step, independently of the
 /// suppressed animation pass. Pose.Locals is the actual scene prefix.</summary>
@@ -45,16 +48,32 @@ public sealed class RagdollGraph
     /// interpolates the last two publication weights, not the clip times.</summary>
     public RagdollPose BeforePhysics(float fraction) => cadence.RagdollPose(fraction);
 
-    /// <summary>BCA840 with initialized dynamic bodies and no constraints.
+    /// <summary>BCA840 with initialized dynamic bodies. Supply motors and
+    /// paired mappers for positive full steps with powered ragdoll joints.
     /// Supply the driver mode before the first substep. Subsequent substeps
     /// use the mode selected by the preceding one.</summary>
-    public RagdollDriveFrame Drive(float fraction, float delta, ModelMode mode, ModelMode fallback)
+    public RagdollDriveFrame Drive(float fraction, float delta, ModelMode mode, ModelMode fallback,
+        RagdollMotors? motors = null, RagdollRecovery? recovery = null)
     {
         var plan = cadence.DrivePlan(fraction);
-        var step = plan.Advance(State, activeMode ?? mode, fallback, 0, delta, true, cadence.Character, []);
+        var pose = cadence.RagdollPose(fraction, plan);
+        MotorTargets? targets = null;
+        RagdollPreStep step;
+        if (plan.Full && delta > 0 && motors != null && recovery != null)
+        {
+            var f = plan.Controls.Fractions;
+            if (f.Powered != 1 || f.Rigid != 0 || f.Keyframed != 0 || f.Targets != 0 ||
+                plan.Controls.Powered!.Any(p => p == null) ||
+                motors.Constraints.Any(c => c is not { Attached: true, Motors.Length: 3 }))
+                throw new NotSupportedException("Expected fully assigned powered controls and attached ragdoll joints.");
+            targets = recovery.Drive(pose, cadence.Character.Scale.X, motors);
+            step = new(State with { Powered = true, Rigid = false, PreviousRigid = 0 },
+                plan.Controls.WorldFromModel ?? fallback, 0, true, false, true, null);
+        }
+        else step = plan.Advance(State, activeMode ?? mode, fallback, 0, delta, true, cadence.Character, []);
         State = step.State;
         activeMode = step.Mode;
-        return new(plan, step, cadence.RagdollPose(fraction, plan));
+        return new(plan, step, pose) { Targets = targets };
     }
 
     /// <summary>AC8B80 with enabled drive. Supply fresh body snapshots and

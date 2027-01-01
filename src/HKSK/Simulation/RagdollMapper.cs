@@ -242,10 +242,26 @@ public sealed class RagdollMapper
                 throw new NotSupportedException("Release requires complete destination coverage.");
         }
         var result = MapModel(input, Complete(prefix));
-        var local = new BoneTransform[prefix.Length];
+        return (result, ToLocal(result, prefix.Length));
+    }
+
+    internal BoneTransform[] DriveLocals(BoneTransform[] animation, float scale)
+    {
+        var local = ToLocal(Map(animation), TargetCount);
+        // AC8FE0 stores the reciprocal of the rounded game-unit scale
+        // at +325BB84, one ULP above the controller conversion constant.
+        float factor = (1f / CharacterJump.ToGame) * scale;
+        for (int i = 0; i < local.Length; i++)
+            local[i] = local[i] with { Translation = local[i].Translation * factor };
+        return local;
+    }
+
+    private BoneTransform[] ToLocal(BoneTransform[] result, int count)
+    {
+        var local = new BoneTransform[count];
         for (int i = 0; i < local.Length; i++)
             local[i] = Relative(target[i] < 0 ? BoneTransform.Identity : result[target[i]], result[i]);
-        return (result, local);
+        return local;
     }
 
     private BoneTransform[] MapModel(BoneTransform[] input, BoneTransform[] current)

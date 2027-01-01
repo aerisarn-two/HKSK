@@ -135,6 +135,7 @@ def registrations(native):
 class LiveRegistration:
     """One shared world. C6 is clear: no constraint drive or pose insertion."""
     powered = False
+    motors = False
     def __init__(self, native, wrappers, get, stack, seed):
         from native_capture import game_units
         from native_tracks import transform
@@ -236,11 +237,13 @@ class LiveRegistration:
         if self.powered:
             # A cleared older buffer selects AC6FB0; cover its zero-step
             # branch without substituting a fake motor solve.
-            if any(get(get(get(self.wrappers[i]+0x228)[0])[0]+0x78, "f")[0] <= 0 for i in pending):
+            if not self.motors and any(get(get(get(self.wrappers[i]+0x228)[0])[0]+0x78, "f")[0] <= 0 for i in pending):
                 dt = 0
             extra.update(delta=dt, initialCache=[[get(s+0x500+48*j, "12f") for j in range(4)] for s in self.states],
                          controls=[[self.controls(get(out)[0]) for out in get(w+0x220, "QQ")] for w in self.wrappers])
         dispatch(self.native, world, 0x104b11e, 0x104b173, dt)
+        if self.motors:
+            extra["motors"] = self.snapshot()
         if self.powered:
             extra.update(pre=[get(w+0x86c7, "5B") for w in self.wrappers],
                          modes=[get(w+0x8650, "3hb") for w in self.wrappers])
@@ -314,3 +317,64 @@ class PassiveRegistration(LiveRegistration):
             for row, specs in zip(rows, self.specs):
                 row.update(specs)
         return rows
+
+
+class MotorRegistration(PassiveRegistration):
+    """Positive full drive with dynamic bodies and two live ragdoll joints."""
+    motors = True
+
+    def __init__(self, native, wrappers, get, stack, seed):
+        super().__init__(native, wrappers, get, stack, seed)
+        from native_tracks import transform
+        u, base, put = native.u, native.base, native.movement.put
+        self.samples = []
+        for w, s, spec in zip(wrappers, self.states, self.specs):
+            put(s+0x200, "4i", 0, -1, 1, 2)
+            put(w+0x8720, "QI", s+0x2800, 2)
+            spec["axes"] = []
+            for j in range(2):
+                c = s+0x3000+j*0x500
+                data = c+0x100
+                put(s+0x2800+8*j, "Q", c)
+                put(c+0x10, "QQ", self.physics, data)
+                put(c+0x28, "QQ", s+0x1300+j*0x300, s+0x1000+j*0x300)
+                put(data, "Q", base+0x19f33d8)
+                put(data+0x122, "B", 1)
+                put(c+0x60, "Q", c+0x80)
+                put(c+0xb0, "Q", c+0x400)
+                put(c+0x480, "12f", *transform(.3, .04*(seed+1), j))
+                native.call(0xaa8260, c+0x480, data+0x30)
+                spec["axes"].append(get(data+0x30, "12f"))
+                for k in range(3):
+                    motor = c+0x300+64*k
+                    put(data+0x100+8*k, "Q", motor)
+                    put(motor+0x10, "B", 1)
+                    put(motor+0x18, "6f", -10, 10, .25, 1, 2, .5)
+
+        def watch(u, at, size, _):
+            if at == base+0xac7cd9:
+                p = u.reg_read(x.UC_X86_REG_RDX)
+                self.samples.append(dict(animation=[get(p+48*j, "12f") for j in range(4)]))
+            elif at == base+0xac7d45:
+                p = u.reg_read(x.UC_X86_REG_R14)
+                self.samples[-1]["physics"] = [get(p+48*j, "12f") for j in range(4)]
+            elif at == base+0xac90e0:
+                self.samples[-1]["gains"] = get(u.reg_read(x.UC_X86_REG_R9), "4f")
+            elif at == base+0xac80b2:
+                self.samples[-1]["active"] = u.reg_read(x.UC_X86_REG_EAX)
+            else:
+                raise AssertionError("Unexpected body motion change or keyframe")
+        for r in (0xac7cd9, 0xac7d45, 0xac90e0, 0xac80b2, 0xb4d3f0, 0xb9a9c0):
+            stack.callback(u.hook_del, u.hook_add(UC_HOOK_CODE, watch, begin=base+r, end=base+r))
+
+    def prepare(self, step, links):
+        self.samples.clear()
+        return super().prepare(step, links)
+
+    def snapshot(self):
+        get = self.get
+        def joint(c):
+            return dict(enabled=get(c+0x1c2, "B")[0], friction=get(c+0x222, "B")[0],
+                        settings=[get(c+0x318+64*k, "6f") for k in range(3)], target=get(c+0x1d0, "12f"))
+        return dict(samples=self.samples.copy(),
+                    joints=[[joint(s+0x3000+j*0x500) for j in range(2)] for s in self.states])

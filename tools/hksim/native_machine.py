@@ -399,7 +399,7 @@ def graph_steps(native, cues, frames, starts=None, loop=True, rate=1, markers=()
         states = wrap_feet(native, states, *foot_writers)
     if powered:
         from native_drive import wrap_powered
-        states = wrap_powered(native, states, powered)
+        states = wrap_powered(native, states, *powered)
     for i, node in enumerate(states):
         put(0x138558 + 128*i, "Q", node)
     graph_nodes(native, graph, [states[0], SM], clips, starts, loop, sync or

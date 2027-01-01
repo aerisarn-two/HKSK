@@ -8,8 +8,8 @@ from native_ragdoll import commands, sample
 from native_tracks import transform
 
 
-def wrap_powered(native, clips, modes):
-    """Direct state writers: zero force, all four ragdoll bones."""
+def wrap_powered(native, clips, modes, forces):
+    """Direct state writers, all four ragdoll bones."""
     put = native.movement.put
     states = []
     for i, (clip, mode) in enumerate(zip(clips, modes, strict=True)):
@@ -24,7 +24,7 @@ def wrap_powered(native, clips, modes):
         put(control, "Q", native.base+0x19e17e8)
         put(control+0x28, "B", 1)
         put(control+0x42, "B5xB", 2, 1)
-        put(control+80, "5f", 0, .3, 1, 2, .4)
+        put(control+80, "5f", forces[i] if forces else 0, .3, 1, 2, .4)
         put(control+120, "3hb", 0, 1, 2, mode)
         states.append(node)
     return states

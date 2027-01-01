@@ -471,6 +471,8 @@ def ragdoll_manager(native, actor, process, middle, high, stubs, gates, feet, re
                 config.update(registration=k, loop=False)
             if powered:
                 config.update(powered=[(k+i)%5 for i in range(4)])
+                if powered == "motors":
+                    config.update(forces=[(0, 7.3, 21, 40)[(k+i)%4] for i in range(4)])
             elif feet or registration and k%4 >= 2:
                 from native_scene_foot import live_config
                 config.update(live_config(k, True), feet=k, boxes=True)
@@ -509,6 +511,8 @@ def ragdoll_manager(native, actor, process, middle, high, stubs, gates, feet, re
                     if registration:
                         if powered and not step:
                             extra.update(powered=config["powered"])
+                            if "forces" in config:
+                                extra.update(forces=config["forces"])
                         extra.update(bodies=row["bodies"], post=row["post"])
                         slots.extend(i for addr, i in row["post"]["calls"] if addr == 0xac8b80 and sources & (1 << i))
                     assert [d["slot"] for d in deliveries] == slots

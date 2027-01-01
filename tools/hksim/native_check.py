@@ -610,6 +610,11 @@ class Native:
                            (0xac923d, 0xac9310), (0xac9245, 0xb65800), (0xac9256, 0xac9310),
                            (0xac925e, 0xb657e0), (0xac927f, 0xb64c60), (0xac9298, 0xb64c60),
                            (0xac92ad, 0xac9310),
+                           (0xac7884, 0xaca320), (0xac7c6c, 0xad87b0), (0xad8810, 0xad8720),
+                           (0xac7cd9, 0xac9350), (0xac9428, 0xbf1250), (0xac943b, 0xbf1250),
+                           (0xac9455, 0xbecaa0), (0xac946c, 0xbf1410), (0xac7d40, 0xac9010),
+                           (0xac80d0, 0xbf07e0), (0xbf086a, 0xb65860), (0xbf0880, 0xaa3f40),
+                           (0xbf088d, 0xb657a0),
                            (0xbcae1f, 0xac6cb0), (0xbcae39, 0xac6cb0), (0xac6f73, 0xac6b60),
                            (0xac6f89, 0xaca000), (0xaca0d4, 0xbf3ed0), (0xaca0e5, 0xbf3c40),
                            (0x5499fe, 0xac8fe0), (0xac9055, 0xaa5f70), (0xac9069, 0xbf06e0),
@@ -1216,6 +1221,7 @@ def collect(native, args, output):
     result["ragdollRegistration"] = list(registrations(native))
     result["ragdollLive"] = list(synced(native, ragdoll=True, managed=True, registration=True))
     result["poweredLive"] = list(synced(native, ragdoll=True, managed=True, powered=True))
+    result["motorLive"] = list(synced(native, ragdoll=True, managed=True, powered="motors"))
     from native_drive import routes
     result["driveRoutes"] = list(routes(native))
     from native_motors import motors

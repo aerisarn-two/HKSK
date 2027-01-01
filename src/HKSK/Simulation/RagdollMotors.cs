@@ -1,3 +1,6 @@
+using System.Numerics;
+using HKFBX.Model;
+
 namespace HKSK.Simulation;
 
 /// <summary>One non-null hkpConstraintMotor. AC9310 writes only type 1
@@ -13,6 +16,9 @@ public sealed class MotorConstraint
     public bool Friction { get; internal set; }
     public RagdollMotor?[] Motors { get; }
     public byte[]? Runtime { get; }
+    /// <summary>Ragdoll joint frame at +30 and last commanded basis at +D0.</summary>
+    public Matrix4x4 Frame { get; init; } = Matrix4x4.Identity;
+    public Matrix4x4? Target { get; internal set; }
 
     public MotorConstraint(bool attached, bool enabled, bool friction, RagdollMotor?[] motors, byte[]? runtime)
     {
@@ -33,10 +39,23 @@ public sealed class MotorConstraint
 public sealed record MotorUpdate(int Active, (int Constraint, bool Enable)[] Changes,
     (int Constraint, int Axis)[] Visits);
 
+public sealed record MotorTargets(BoneTransform[] Animation, BoneTransform[] Physics, MotorUpdate Update);
+
 /// <summary>AC90E0 consumes expanded powered controls and separate per-bone
 /// gains. Body zero has no parent joint. Keep the constraints across steps.</summary>
 public sealed record RagdollMotors(int[] BoneToBody, MotorConstraint?[] Constraints)
 {
+    // BF07E0 scans again after all motor writes. An inactive joint
+    // retains its previous target, even on a transition to zero force.
+    internal void Target(BoneTransform[] locals)
+    {
+        for (int i = 0; i < BoneToBody.Length; i++)
+        {
+            if (BoneToBody[i] <= 0 || Constraints[BoneToBody[i]-1] is not { Enabled: true } c) continue;
+            c.Target = ControllerRotation.Compose(ControllerRotation.Basis(locals[i].Rotation), c.Frame);
+        }
+    }
+
     public MotorUpdate Apply(ReadOnlySpan<PoweredDrive?> powered, ReadOnlySpan<float> gains)
     {
         if (powered.Length != BoneToBody.Length || gains.Length != BoneToBody.Length)
