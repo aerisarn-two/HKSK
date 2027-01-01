@@ -342,7 +342,7 @@ class ParallelJob(MachineWords):
             inputs = [0x13b800]
         if self.directional:
             inputs = [blend, 0x13ac20]
-        if "hands" in config:
+        if "hands" in config or config.get("syncSelectors"):
             inputs += [0x13ac20, 0x13ae00]
         if config.get("alias"):
             desc = blend+384+128
@@ -876,7 +876,14 @@ def install(native, graph, states, spec, tracks):
                     second = 0x134e00
                     native.u.mem_write(second, bytes(native.u.mem_read(wrapped[0], 128)))
                     put(destination+384+48, "Q", second)
-            if config.get("directDefault"):
+            if config.get("syncSelectors"):
+                from native_tree import selector_node
+                for machine_node, selector, first, second in (
+                        (CHILD, 0x13ac20, clip, states[2]), (GRAND, 0x13ae00, states[3], states[4])):
+                    native.u.mem_write(selector, bytes(384))
+                    selector_node(native, selector, [first, second])
+                    put(machine_node+0x258, "Q", selector)
+            elif config.get("directDefault"):
                 put(CHILD+0x258, "Q", GRAND)
             elif config.get("borrowGroup"):
                 if config.get("timedGroup"):
@@ -1875,6 +1882,29 @@ def selector_choices(native):
             yield from selected_machines(native, choices=layout)
     finally:
         native.u.mem_unmap(COMMON-16, 4096)
+
+
+def synced_pairs(native):
+    """Fixed machine arms synchronized by weighted phase or an explicit master."""
+    for master, selectors, dt, markers, seconds, mode, switch in itertools.product(
+            (-1, 0, 1), (False, True), (.0625, 1/30), (0, 2), (0, .1875), (1, 2, 3), (False, True)):
+        if not seconds and mode != 1:
+            continue
+        tree = dict(groups=[[1, 3]], states=[0, -1, 2, 3, 4, 5], blendFlags=1, initial=[0])
+        config = dict(master=master, syncSelectors=selectors, event=2 if switch and not selectors else 16, fade=bool(seconds),
+                      masks=[.25, .75] if markers else [0, 1])
+        spec = dict(target=32 if markers and not selectors else -1, guard=-1, event=4,
+                    seconds=seconds, childFade=bool(seconds), wrapper=None, timers=None, arm=True,
+                    parallel=config, machineWords=dict(fields=["isActive", "currentStateId"], mode=0))
+        shapes = [(d, r, [(0, .125), (1, d*.675)][:markers]) for d, r in (
+            (1, 1), (1.2, .75), (1.375, 1.3), (2, 1), (.875, 1.1), (1.5, .9))]
+        events = {1: [1], 19: [4]}
+        if not selectors or not switch:
+            events.update({7: [16], 9: [2]})
+        frames = [(events.get(i, []), dt, [(i//4) % 2, (i//6+1) % 2] if selectors and switch else [0, 0]
+                   if selectors else []) for i in range(28)]
+        yield graph_steps(native, [(0, 5), (.175, 10)], frames, [0, .125, .2, .25, .3, 0],
+                          seconds=seconds, mode=mode, flags=[0]*4, sync=shapes, nested=spec, tree=tree)
 
 
 def shared_selectors(native):

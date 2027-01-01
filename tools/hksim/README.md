@@ -206,6 +206,11 @@ long masks. `Mouth OpenClose`, `Snarl Combat Idle` and `CombatIdle_H2H`
 are all active on frame 28. The stance plan now completes 33 runs, 30
 with both immediate transitions, with 5,127 validated frames, 7,590
 clock samples and 315 queued deliveries overall.
+Both DraugrProject and DraugrSkeletonProject complete the default and
+one-handed runs. On frame 78 the upper and lower unequip selectors start
+under a synchronized blender without a master. Both return to `MT_Idle`
+by frame 128. Of 47 runs, 37 complete and 34 select both immediate
+transitions (5,719 validated frames, 8,450 clocks and 367 queued deliveries).
 
 | Scope | Evidence | What a pass does not establish |
 |---|---|---|
@@ -847,6 +852,14 @@ masks and three event modes: 1,792 frames, 2,436 clocks and visitor
 entries, 2,556 clip updates, 2,336 deliveries and 6,320 output writes.
 The native probe checks the selector's reference count, delta parent
 and suppression byte on each active frame.
+
+Two fixed machine descriptors can synchronize by weighted phase or use
+either descriptor as master. Only non-master arms seek on entry. A seek
+propagated through a machine and its selector is one leaf operation, not
+another activation seek. `syncedPairs` checks 192 schedules, 5,376 poses,
+11,100 clocks, 256 seeks, 14,010 deliveries and 28,704 output writes,
+including marker synchronization, changing selections and simultaneous
+child transitions.
 
 Both kinds of parallel parents may also point directly to the **same
 child machine**. The first path owns the child and its visitor entry.

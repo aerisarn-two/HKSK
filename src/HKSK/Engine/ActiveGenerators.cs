@@ -77,11 +77,12 @@ public static class ActiveGenerators
     private static bool FixedPair(hkbBlenderGenerator pair) =>
         pair.GetType() == typeof(hkbBlenderGenerator) && pair.m_children.Count == 2 &&
         !pair.m_subtractLastChild && pair.m_variableBindingSet == null &&
-        (pair.m_flags, pair.m_indexOfSyncMasterChild) is (0, -1) or (1, 0) &&
+        ((BlenderFlags)pair.m_flags, pair.m_indexOfSyncMasterChild) is
+            (BlenderFlags.None, -1) or (BlenderFlags.Synchronize, -1 or 0 or 1) &&
         pair.m_children.All(c => c.m_weight == 1);
 
     internal static bool IndependentPair(hkbGenerator? node) =>
-        node is hkbBlenderGenerator { m_flags: 0 } pair && FixedPair(pair) &&
+        node is hkbBlenderGenerator { m_flags: (short)BlenderFlags.None } pair && FixedPair(pair) &&
         pair.m_children.All(c => c.m_variableBindingSet is null or { m_bindings: [{ m_memberPath: "boneWeights" }] });
 
     // Independent descriptor edges preserve their own step, mask and
@@ -294,6 +295,7 @@ public static class ActiveGenerators
         // A clip has no descriptor to overwrite the first arm's entry.
         // BlenderBindings resolves a fixed mask before the first pose.
         if (node is hkbBlenderGenerator blend && FixedPair(blend) &&
+            ((BlenderFlags)blend.m_flags == BlenderFlags.None || blend.m_indexOfSyncMasterChild == 0) &&
             blend.m_children is [{ m_generator: var armRoot }, { m_generator: hkbClipGenerator }] &&
             armRoot is hkbStateMachine or hkbModifierGenerator { m_generator: hkbStateMachine,
                 m_modifier: BSIsActiveModifier { m_enable: true } } &&

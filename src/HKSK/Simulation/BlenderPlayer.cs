@@ -1490,12 +1490,12 @@ public sealed partial class BlenderPlayer
 
     internal void SeekFromEffect(float seconds, Action<MotionClip, float>? seeked)
     {
-        List<BlenderOperation> order = [.. Current.Order];
-        int first = order.Count;
+        // The parent records these seeks through its callback. Keep only
+        // the subtree's own activation seeks for NotifyInitial to replay.
+        List<BlenderOperation> order = [];
         Seek(root, seconds, order);
-        for (int i = first; i < order.Count; i++)
-            seeked?.Invoke(ClipAt(order[i].Index), order[i].Seconds);
-        Current = Publish(0, order, []);
+        foreach (var seek in order) seeked?.Invoke(ClipAt(seek.Index), seek.Seconds);
+        Current = Publish(0, [.. Current.Order], []);
     }
 
     internal void Deactivate(SharedLeaves? shared, Action<MotionClip, bool>? activation, MotionClip? retained)
