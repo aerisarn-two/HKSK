@@ -17,10 +17,18 @@ public readonly record struct LinearJacobian(byte Opcode, Vector3 Linear, float 
     internal float Residual(SolverVelocities a, SolverVelocities b) =>
         Rhs - Project(a.Linear - b.Linear, a.Angular, b.Angular);
 
-    // 1107297/1107317: only the closing part of the projected
-    // velocity, without subtracting it from the constraint RHS.
-    internal float ClosingSpeed(SolverVelocities a, SolverVelocities b) =>
-        Math.Min(0,Project(a.Linear - b.Linear,a.Angular,b.Angular));
+    // 1106E90 ignores the RHS. Contact normals keep only closing
+    // velocities; socket rows retain either sign.
+    internal float ToiSpeed(SolverVelocities a, SolverVelocities b)
+    {
+        float speed = Project(a.Linear - b.Linear,a.Angular,b.Angular);
+        return Opcode switch
+        {
+            5 or 6 => speed,
+            17 or 19 or 21 => Math.Min(0,speed),
+            _ => throw new NotSupportedException($"Unsupported TOI velocity schema {Opcode}.")
+        };
+    }
 
     public float Apply(ref SolverVelocities a, ref SolverVelocities b,
         Vector4 inverseA, Vector4 inverseB, float prior)

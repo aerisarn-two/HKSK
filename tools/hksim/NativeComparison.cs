@@ -8789,6 +8789,101 @@ internal static class NativeComparison
         }
     }
 
+    private static void ToiFrontierCases(JsonElement cases, Action<string, double, double, double> check)
+    {
+        int seed = -1;
+        foreach (var row in cases.EnumerateArray())
+        {
+            seed++;
+            var members = row.GetProperty("members");
+            var motions = new FreeMotion[members.GetArrayLength()];
+            var axes = new Matrix4x4[motions.Length];
+            var states = new SolverVelocities[motions.Length];
+            for (int i = 0; i < motions.Length; i++)
+            {
+                var s = members[i].GetProperty("sweep");
+                var v = members[i].GetProperty("velocity");
+                var a = members[i].GetProperty("axes").Deserialize<float[]>()!;
+                axes[i] = new(a[0],a[1],a[2],0,a[3],a[4],a[5],0,a[6],a[7],a[8],0,0,0,0,1);
+                var sweep = new SweptBody(SweepVector(s),1,SweepVector(s,3),s[6].GetSingle(),
+                    Quaternion.Identity,Quaternion.Identity,default);
+                motions[i] = new(new(default,sweep),SweepVector(v),SweepVector(v,3),new(SweepVector(s,7),0),0,default,default);
+                var initial = row.GetProperty("initial")[i];
+                states[i] = new(SweepVector(initial),SweepVector(initial,3),default,default);
+            }
+            var links = row.GetProperty("agents").EnumerateArray().Select(e =>
+                new ToiLink(e[0].GetInt32(),e[1].GetInt32(),e[2].GetInt32())).ToArray();
+            var edges = row.GetProperty("edges").EnumerateArray().Select(e =>
+            {
+                int p = e.GetProperty("priority").GetInt32();
+                return new ToiConstraint(e.GetProperty("a").GetInt32(),e.GetProperty("b").GetInt32(),
+                    e.GetProperty("master").GetInt32(),p,e.GetProperty("allowed").GetSingle(),
+                    row.GetProperty("factors")[p-3].GetSingle());
+            }).ToArray();
+            var rows = row.GetProperty("edges").EnumerateArray().Select(e =>
+                e.GetProperty("rows").EnumerateArray().Select(r => new LinearJacobian(e.GetProperty("op").GetByte(),
+                    SweepVector(r),0,SweepVector(r,3),1,SweepVector(r,6),1)).ToArray()).ToArray();
+            int wave = 0, tests = 0;
+            JsonElement stage = default;
+            void Match(string name, string key, IEnumerable<int> values)
+            {
+                var actual = values.ToArray();
+                var expected = stage.GetProperty(key);
+                if (!actual.SequenceEqual(expected.Deserialize<int[]>()!))
+                    throw new InvalidDataException($"TOI frontier {seed}:{wave} {key} {string.Join(',',actual)} vs {expected}.");
+                check(name,actual.Length,expected.GetArrayLength(),0);
+                for (int i = 0; i < actual.Length; i++) check(name,actual[i],expected[i].GetInt32(),0);
+            }
+            var frontier = new ToiFrontier(row.GetProperty("kinds").EnumerateArray().Select(x => x.GetByte()).ToArray(),
+                row.GetProperty("uids").Deserialize<uint[]>()!,[0,1],row.GetProperty("minimum").GetInt32())
+            {
+                AfterCheck = (edge,speeds,slot) =>
+                {
+                    var test = stage.GetProperty("tests")[tests++];
+                    if (edge != test[0].GetInt32() || speeds.Length != test[1].GetArrayLength() || slot != test[2].GetInt32())
+                        throw new InvalidDataException($"TOI frontier test {seed}:{wave}:{tests}.");
+                    for (int j = 0; j < speeds.Length; j++) check("10D88B0 projected speed",speeds[j],test[1][j].GetSingle(),0);
+                }
+            };
+            int[] Flags() => frontier.Flags.ToArray().Select(x => (int)x).ToArray();
+            var selected = row.GetProperty("start").Deserialize<int[]>()!;
+            foreach (var expected in row.GetProperty("stages").EnumerateArray())
+            {
+                stage = expected;
+                tests = 0;
+                List<int> sampled = [];
+                var gathered = frontier.Gather(selected,links,edges,sampled.Add,agents =>
+                {
+                    Match("10D95F0 agent walk","agents",agents);
+                    Match("10D95F0 agent walk","atQuery",Flags());
+                });
+                Match("10D8B10 constraint walk","sampled",sampled);
+                Match("10D8B10 constraint walk","flags",Flags());
+                Match("10D8B10 constraint walk","added",gathered.Added);
+                Match("10D8B10 constraint walk","constraints",gathered.Constraints);
+                Match("10D9100 partitions","order",frontier.Order);
+                check("10D9100 partitions",frontier.Boundary,stage.GetProperty("boundary").GetInt32(),0);
+                selected = frontier.Expand(row.GetProperty("duration").GetSingle(),edges,i => rows[i],states,motions);
+                Match("10D8690 expansion","next",selected);
+                Match("10D8690 expansion","after",frontier.Order);
+                Match("10D8690 expansion","marked",Flags());
+                check("10D8690 expansion",frontier.Boundary,stage.GetProperty("front").GetInt32(),0);
+                check("10D8690 expansion",tests,stage.GetProperty("tests").GetArrayLength(),0);
+                wave++;
+            }
+            frontier.Reload(states,motions,axes);
+            for (int i = 0; i < states.Length; i++)
+            {
+                var v = row.GetProperty("restored")[i];
+                for (int j = 0; j < 3; j++)
+                {
+                    check("10D9270 pending velocities",states[i].Linear[j],v[j].GetSingle(),0);
+                    check("10D9270 pending velocities",states[i].Angular[j],v[j+3].GetSingle(),0);
+                }
+            }
+        }
+    }
+
     private static void FullToiCases(JsonElement cases, Action<string, double, double, double> check)
     {
         int index = -1;
@@ -13209,6 +13304,7 @@ internal static class NativeComparison
         ClockedCastCases(data.GetProperty("constrainedCasts"), Check);
         ClockedCastCases(data.GetProperty("criticalCasts"), Check);
         ClockedCastCases(data.GetProperty("budgetCasts"), Check);
+        ToiFrontierCases(data.GetProperty("toiFrontier"), Check);
         ToiCastCases(data.GetProperty("toiDiscovery"), Check);
         GskManifoldCases(data.GetProperty("gskManifolds"), Check);
         GskReductionCases(data.GetProperty("gskReduction"), Check);
@@ -13734,7 +13830,7 @@ internal static class NativeComparison
         Console.WriteLine($"PE {data.GetProperty("sha256")}");
         foreach (var (key, stat) in stats)
             Console.WriteLine($"{key}: {stat.Count} comparisons, peak error {stat.Peak:G6}");
-        return stats.Count == (stock ? 1131 : 1109) && stats.All(s => s.Value.Count > 0 &&
+        return stats.Count == (stock ? 1137 : 1115) && stats.All(s => s.Value.Count > 0 &&
             s.Value.Peak < (s.Key == "composed clocks" ? 1e-5 : 2e-6)) ? 0 : 1;
     }
 

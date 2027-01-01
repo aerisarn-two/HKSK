@@ -736,6 +736,10 @@ class Native:
                            (0x10d9390, 0x1106e90), (0x10d93b5, 0x10d8a10),
                            (0x10d7e96, 0xb8a6b0), (0x10d8236, 0x10d94d0), (0x10d82fb, 0x10d94d0),
                            (0x10d9535, 0xc02bd0), (0x10d9595, 0xb5b3c0),
+                           (0x10d7e30, 0x10d8690), (0x10d8059, 0x10d9100), (0x10d806d, 0x10d91b0),
+                           (0x10d888a, 0x1106e90), (0x10d88b0, 0x10d8a10), (0x10d96c9, 0xc023c0),
+                           (0x10d8ea8, 0xc023c0), (0x10d901b, 0xc023c0), (0x10d9071, 0x10d9990),
+                           (0x10d9099, 0x10d9b50),
                            (0x10d431d, 0x10d59b0), (0x10d6e6a, 0xc02dc0), (0x10d6e79, 0xb7f200),
                            (0x10d5c0f, 0xaa6e90), (0x10d5c20, 0xaaf000), (0x10d5c5b, 0xaaeed0),
                            (0x10d5a45, 0xb6dcb0), (0xb6dcc3, 0xb57a30), (0x10d574c, 0x10d4790),
@@ -1455,6 +1459,8 @@ def collect(native, args, output):
     result["constrainedCasts"] = list(toi_casts(native,512,integrated=True,clocked=True,full=True,managed=True))
     result["criticalCasts"] = list(toi_casts(native,592,integrated=True,clocked=True,full=True,managed=True,critical=True))
     result["budgetCasts"] = list(toi_casts(native,416,integrated=True,clocked=True,full=True,managed=True,critical=True,budgets=True))
+    from native_toi_frontier import frontier
+    result["toiFrontier"] = list(frontier(native))
     result["toiDiscovery"] = list(toi_casts(native,512,listeners=True))
     from native_toi import manifolds as gsk_manifolds, reductions as gsk_reductions
     result["gskManifolds"] = list(gsk_manifolds(native))

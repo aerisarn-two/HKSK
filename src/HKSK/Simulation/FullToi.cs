@@ -330,14 +330,9 @@ public sealed class FullToi<T>(ToiQueue queue, Func<T,ToiEndpoint> read, Action<
         int Check(ToiCritical limits, bool report)
         {
             Span<float> speeds = stackalloc float[patch.Points.Length];
-            float worst = limits.Factor*limits.AllowedPenetration;
-            int slot = -1;
             for (int i = 0; i < speeds.Length; i++)
-            {
-                speeds[i] = rows[i].Linear.ClosingSpeed(solver.States[1],solver.States[0]);
-                float distance = Math.Abs(speeds[i])*timing.Remaining.Duration;
-                if (distance > worst) (worst,slot) = (distance,i);
-            }
+                speeds[i] = rows[i].Linear.ToiSpeed(solver.States[1],solver.States[0]);
+            int slot = ToiFrontier.Violation(speeds,timing.Remaining.Duration,limits.Factor*limits.AllowedPenetration);
             AfterCheck?.Invoke(timing.Remaining.Duration,limits,speeds,slot,report);
             return slot;
         }
