@@ -640,6 +640,8 @@ internal static class NativeComparison
                         m_wordMinVariableValues = Bounds(-3), m_wordMaxVariableValues = Bounds(5)
                     }
                 });
+                if (spec.TryGetProperty("expressionSeed", out var expressionSeed))
+                    variables.Space.RandomState = expressionSeed.GetUInt32();
                 hkbEvaluateExpressionModifier Writer(int j) => new()
                 {
                     m_enable = true, m_name = j.ToString(),
@@ -2181,7 +2183,9 @@ internal static class NativeComparison
                             .SequenceEqual(observed[2].Deserialize<uint[]>()!))
                         throw new InvalidDataException($"Graph step {i}, statements {spec}: native {observed}, managed " +
                             JsonSerializer.Serialize(result.Expressions));
-                    if (spec.TryGetProperty("lists", out _))
+                    if (spec.TryGetProperty("expressionSeed", out _))
+                        check("59686 unresolved target RNG", variables.Space.RandomState!.Value, observed[5].GetUInt32(), 0);
+                    else if (spec.TryGetProperty("lists", out _))
                     {
                         if (!result.Expressions.Select(e => e.Suppressed).SequenceEqual(
                             observed[6].EnumerateArray().Select(v => v.GetInt32() != 0)))
@@ -14960,6 +14964,7 @@ internal static class NativeComparison
         Graphs(data.GetProperty("machineProperties"), rig, Check);
         LinkedVectors(data.GetProperty("linkedVectors"), Check);
         Graphs(data.GetProperty("machineExpressions"), rig, Check);
+        Graphs(data.GetProperty("unresolvedTargets"), rig, Check);
         Graphs(data.GetProperty("machineOnce"), rig, Check);
         Graphs(data.GetProperty("nestedMachines"), rig, Check);
         Graphs(data.GetProperty("linkedArms"), rig, Check);
@@ -16119,7 +16124,7 @@ internal static class NativeComparison
         Console.WriteLine($"PE {data.GetProperty("sha256")}");
         foreach (var (key, stat) in stats)
             Console.WriteLine($"{key}: {stat.Count} comparisons, peak error {stat.Peak:G6}");
-        return stats.Count == (stock ? 1277 : 1255) && stats.All(s => s.Value.Count > 0 &&
+        return stats.Count == (stock ? 1278 : 1256) && stats.All(s => s.Value.Count > 0 &&
             s.Value.Peak < (s.Key == "composed clocks" ? 1e-5 : 2e-6)) ? 0 : 1;
     }
 

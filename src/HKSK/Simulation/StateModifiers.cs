@@ -716,13 +716,20 @@ internal sealed class StateModifiers
                         int ordinal = i;
                         var data = statements[i];
                         var expression = Expression.Parse(data.m_expression);
-                        int mode = data.m_eventMode;
-                        if (expression == null || expression.Effect == default || (uint)mode > 3)
+                        var mode = (ExpressionEventMode)data.m_eventMode;
+                        if (expression == null || expression.Effect == default || !Enum.IsDefined(mode))
                             throw new NotSupportedException($"Unsupported statement: {data.m_expression}.");
                         var target = expression.Effect.Target;
                         int index = target != null ? words.IndexOf(target) : words.EventIndex(expression.Effect.Event!);
                         if (index < 0)
-                            throw new NotSupportedException($"Unresolved expression target: {data.m_expression}.");
+                        {
+                            // B081FA evaluates first, including RNG draws. The
+                            // two -1 tests at B08213/B0823B skip only the sinks.
+                            if (data.m_assignmentVariableIndex != -1 || data.m_assignmentEventIndex != -1)
+                                throw new NotSupportedException($"Unresolved preassigned statement: {data.m_expression}.");
+                            expression = expression.WithoutEffect();
+                            target = null;
+                        }
                         bool raised = false, previous = false;
                         actions += (pass, _, suppressed, _) =>
                         {
@@ -734,12 +741,13 @@ internal sealed class StateModifiers
                             // discards the queued event, not the modifier's history.
                             bool positive = value > 0;
                             int? signal = null;
-                            if (target == null && (mode switch
+                            if (target == null && index >= 0 && (mode switch
                             {
-                                0 => positive && !raised,
-                                1 => positive,
-                                2 => positive && !previous,
-                                _ => positive || raised
+                                ExpressionEventMode.EVENT_MODE_SEND_ONCE => positive && !raised,
+                                ExpressionEventMode.EVENT_MODE_SEND_ON_TRUE => positive,
+                                ExpressionEventMode.EVENT_MODE_SEND_ON_FALSE_TO_TRUE => positive && !previous,
+                                ExpressionEventMode.EVENT_MODE_SEND_EVERY_FRAME_ONCE_TRUE => positive || raised,
+                                _ => throw new InvalidOperationException()
                             }))
                             {
                                 raised = true;

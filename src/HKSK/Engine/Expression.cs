@@ -80,6 +80,10 @@ public sealed class Expression
 
     internal static Expression StringGuard(string text) => new(new Literal(1), default, text);
 
+    // B0869D ignores the result of resolving the modifier's destination.
+    // The compiler still receives the right-hand side at B086BE.
+    internal Expression WithoutEffect() => new(_root, default, Text);
+
     private sealed class MisplacedComma : FormatException;
 
     /// <summary>

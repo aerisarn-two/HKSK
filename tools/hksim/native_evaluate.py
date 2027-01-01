@@ -21,6 +21,10 @@ class Probe:
         put(SM + 0x7c, "i", -1)
         self.wrappers = []
         self.once = spec.get("once")
+        self.seed = spec.get("expressionSeed")
+        if self.seed is not None:
+            put(0x131078, "Q", 0x131560)
+            put(0x131560, "II", self.seed, self.seed)
         stride = 2048 if self.once else 4096
         for i, state in enumerate(states*2 if self.once else states):
             root = ROOT + i*stride
@@ -85,7 +89,10 @@ class Probe:
             assert u.mem_read(compiled + 0x30, 1)[0] == len(spec["expressions"][i])
             for j, (text, _) in enumerate(spec["expressions"][i]):
                 var, event = struct.unpack("<ii", u.mem_read(node + 192 + j*24 + 8, 8))
-                assert (var == -1) != (event == -1), text
+                if j in spec.get("unresolved", []):
+                    assert var == event == -1, text
+                else:
+                    assert (var == -1) != (event == -1), text
         put(CONTEXT + 8, "Q", 0)
         self.branches = None
         if self.once:
@@ -211,6 +218,8 @@ class Probe:
     def snapshot(self):
         words = struct.unpack(f"<{self.count}I", self.native.u.mem_read(VALUES+64, self.count*4))
         result = [self.runtime.copy(), self.writes.copy(), words, self.results.copy(), self.raised.copy()]
+        if self.seed is not None:
+            result.append(struct.unpack("<I", self.native.u.mem_read(0x131564, 4))[0])
         if self.once and self.initial:
             result.append(self.initial)
             self.initial = []
@@ -258,6 +267,25 @@ def once_vectors(native):
         steps = (1, 3, 5, 11, 13) if interrupt else (1, 6, 11, 16, 21)
         frames = [([1] if i in steps else [], .0625, i/16) for i in range(26)]
         yield graph_steps(native, [], frames, [0, .125, 0, .25], seconds=duration, mode=mode, modifiers=spec)
+
+
+def unresolved_targets(native):
+    """Falmer's saved State assignment lacks a target; its inputs all exist."""
+    for mode, duration, suppression, seed in itertools.product(range(4), (0, .25), (1, 2, 3), (0, 0xfffffff1)):
+        if not duration and suppression != 1:
+            continue
+        statements = [("runStart if ( SpeedSampled > 100 )", 2),
+                      ("walkStart if ( SpeedSampled < 130 )", 2),
+                      ("State = cond (( iStateCurrent == 0), iState_Falmer1HMWalk, iState_Falmer1HMRun)", 0),
+                      ("missing if rand01()", mode), ("unknown = rand01()", 0),
+                      ("iState = iState + 1", 0), ("sample = rand01()", 0)]
+        spec = dict(variables=["SpeedSampled", "iStateCurrent", "iState_Falmer1HMWalk",
+                               "iState_Falmer1HMRun", "iState", "sample"], types=[4, 3, 3, 3, 3, 4],
+                    events=["unused", "go", "runStart", "walkStart"], limits=False,
+                    expressionSeed=seed, unresolved=[2, 3, 4], expressions=[statements]*4)
+        frames = [([1] if i in (3, 5, 10, 14) else [], .0625, [speed, i % 2, 31, 42, -7, 0])
+                  for i, speed in enumerate([0, 100, 120, 130, 170, 125, 90, 150, 100]*2)]
+        yield graph_steps(native, [], frames, [0, .125, .25, 0], seconds=duration, mode=suppression, modifiers=spec)
 
 
 def vectors(native):

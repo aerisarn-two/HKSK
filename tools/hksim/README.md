@@ -146,6 +146,9 @@ Allowing a clip-only blend tree opposite a selected machine adds
 DefaultFemale, DefaultMale and FirstPerson locomotion. This brings
 the total to 179 completions (122 with an immediate transition),
 six missing event names and 11 unsupported executions.
+Resolving expression destinations against the owning file adds
+FalmerProject locomotion (180 completions, 123 with an immediate
+transition). Its `State` assignment has no corresponding variable.
 
 | Scope | Evidence | What a pass does not establish |
 |---|---|---|
@@ -6040,6 +6043,18 @@ arrays that turn themselves off. The hook at `B082C0` observes requests
 before suppression: 194 of 1,035 were not delivered. The fixture compares
 both FIFO passes as well as the raw results, ordered writes and final words.
 These are isolated graph tests, not playback of the original owning graphs.
+
+An unresolved modifier destination does not discard the expression.
+`B0869D` calls `B08C90` but `B086BE` compiles the right-hand side even
+on lookup failure. `B081FA` evaluates it before the `−1` tests at
+`B08213` and `B0823B`. In `falmerbehavior.hkx`, array 23632, the last
+statement names `State`, not the declared `iState`. Both destination
+indices stay at −1. The preceding `runStart` and `walkStart` requests
+still run. `unresolvedTargets` also exercises absent events and random
+operands followed by a resolved assignment. All 32 schedules compare
+the RNG word after each update, 6,720 raw results, 1,920 ordered writes
+and 624 requests. Missing operands and unresolved preassigned indices
+are outside this case.
 
 `MachinePlayer.Step` follows the single-character path in 58510. Each pass takes
 the queue length once. Events generated during the first pass wait until the

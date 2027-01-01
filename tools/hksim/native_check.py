@@ -1884,8 +1884,9 @@ def collect(native, args, output):
     from native_properties import vectors as properties, linked_vectors
     result["machineProperties"] = list(properties(native, args.stock))
     result["linkedVectors"] = list(linked_vectors(native))
-    from native_evaluate import once_vectors, vectors as evaluations
+    from native_evaluate import once_vectors, unresolved_targets, vectors as evaluations
     result["machineExpressions"] = list(evaluations(native))
+    result["unresolvedTargets"] = list(unresolved_targets(native))
     result["machineOnce"] = list(once_vectors(native))
     from native_nested import (vectors as nested, parallel_arms, selected_machines, common_child, common_pairs, clip_handoffs, linked_arms,
                                deep_globals, shared_overlays, split_machines, directional_machines)
