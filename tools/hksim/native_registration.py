@@ -775,3 +775,71 @@ class JointRegistration(FreeRegistration):
             put(u.reg_read(x.UC_X86_REG_RSP)+0x28, "QI", island+0x1000, 0x2000)
         at = native.base+0xb889c0
         stack.callback(native.u.hook_del, native.u.hook_add(UC_HOOK_CODE, storage, begin=at, end=at))
+
+
+class ReportRegistration(JointRegistration):
+    """Observe impulse-limit callbacks per island and pivot violations
+    drained by the world after both solves. Include partially full queues."""
+    def __init__(self, native, wrappers, get, stack, seed, hinges):
+        super().__init__(native, wrappers, get, stack, seed, hinges)
+        u, put, world = native.u, native.movement.put, self.physics
+        threshold = (0, .0001, .01, .1, 1, 100)[seed%6]
+        put(world+0x3e8, "f", threshold)
+        ids = {}
+        for i, (s, spec) in enumerate(zip(self.states, self.specs)):
+            for j, entry in enumerate(spec["constraints"]):
+                c = s+0x3000+j*0x500
+                ids[c] = i*3+j
+                bound = (None, .015625, 2, 0, 300, .5)[(i+j+seed)%6]
+                if bound is not None:
+                    put(c+(0x200 if j == self.hinge else 0x270), "f", bound)
+                entry["bound"] = bound
+        queue = world+0x3100
+        put(world+0x288, "Q", queue)
+        initial = (0, 125, 126, 127, 128, 129)[seed%6]
+        self.specs[0]["reports"] = dict(initial=initial, threshold=get(world+0x3e8, "f")[0])
+        vtable = world+0x3800
+        put(vtable+8, "Q", world+0x3900)
+        put(vtable+32, "Q", world+0x3910)
+        for i in range(3):
+            put(world+0x3600+i*16, "Q", vtable)
+        for start, offset in ((0x1d8, 0x3700), (0x268, 0x3740)):
+            put(world+start, "QI", world+offset, 5)
+            put(world+offset, "5Q", world+0x3600, 0, world+0x3610, world+0x3600, world+0x3620)
+
+        def watch(u, at, size, _):
+            nonlocal initial
+            if at == native.base+0x104b051:
+                # 104B047 clears the count. Model earlier constraints on
+                # the first positive step by seeding the slots after it.
+                assert get(queue, "I") == (0,)
+                put(queue, "I", initial)
+                for j in range(min(128, initial)):
+                    put(queue+8+j*8, "Q", list(ids)[j%6])
+                initial = 0
+                return
+            if at == native.base+0xb5c350:
+                if get(u.reg_read(x.UC_X86_REG_RSP))[0] == native.base+0x10d437a:
+                    assert get(queue, "I") == (0,)
+                else:
+                    self.passes[-1]["queued"] = get(queue, "I")[0]
+                return
+            if at == native.base+0x104b056:
+                assert get(queue, "I") == (0,)
+                return
+            row = self.passes[-1]
+            index = (u.reg_read(x.UC_X86_REG_RCX)-world-0x3600)//16
+            p = u.reg_read(x.UC_X86_REG_RDX)
+            if at == world+0x3900:
+                batch = []
+                for j in range(u.reg_read(x.UC_X86_REG_R8D)):
+                    flag, constraint, contact = get(p+32*j, "I4xQQ")
+                    assert not flag and not contact
+                    batch.append(ids[constraint])
+                row.setdefault("reports", []).append([index, batch])
+            else:
+                row.setdefault("reports", []).append([index, ids[p]])
+        for at in (world+0x3900, world+0x3910):
+            u.mem_write(at, b"\xc3")
+        for at in (world+0x3900, world+0x3910, native.base+0xb5c350, native.base+0x104b051, native.base+0x104b056):
+            stack.callback(u.hook_del, u.hook_add(UC_HOOK_CODE, watch, begin=at, end=at))

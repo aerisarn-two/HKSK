@@ -7282,7 +7282,7 @@ internal static class NativeComparison
         }
     }
 
-    private static RagdollIsland ReadIsland(JsonElement rig, RagdollMotors motors)
+    private static RagdollIsland ReadIsland(JsonElement rig, RagdollMotors motors, JointReports? reports)
     {
         bool constrained = rig.TryGetProperty("inertia", out var inertia);
         var settings = rig.GetProperty("free").EnumerateArray().Select((a,j) =>
@@ -7308,10 +7308,49 @@ internal static class NativeComparison
             HingeLimit Limit(int i) => new(limits[i][0].GetSingle(), limits[i][1].GetSingle(), limits[i][2].GetSingle());
             return new JointSettings(rig.GetProperty("parents")[j+1].GetInt32(), c.GetProperty("priority").GetInt32(),
                 SweepVector(p[0]), SweepVector(p[1]), c.GetProperty("torque").GetSingle(), c.GetProperty("factor").GetSingle(),
-                Limit(0), limits.GetArrayLength() > 1 ? Limit(1) : null, limits.GetArrayLength() > 2 ? Limit(2) : null);
+                Limit(0), limits.GetArrayLength() > 1 ? Limit(1) : null, limits.GetArrayLength() > 2 ? Limit(2) : null,
+                ImpulseLimit: c.TryGetProperty("bound", out var bound) ? bound.Deserialize<float?>() : null);
         }).ToArray();
         return new JointRagdoll(settings, initial, inertia.EnumerateArray().Select(a => a[3].GetSingle()).ToArray(),
-            solver, joints, motors);
+            solver, joints, motors) { Reports = reports };
+    }
+
+    private sealed class LiveJointReports
+    {
+        private readonly List<(int Listener, int[] Ids, bool Batch)> calls = [];
+        public JointReports World { get; }
+
+        public LiveJointReports(JsonElement spec, RagdollMotors[] rigs)
+        {
+            World = new(spec.GetProperty("threshold").GetSingle());
+            var joints = rigs.SelectMany(r => r.Constraints).ToArray();
+            int Id(MotorConstraint c) => Array.IndexOf(joints, c);
+            foreach (int i in new[] { 0, -1, 1, 0, 2 })
+            {
+                World.Breaches.Add(i < 0 ? null : batch => calls.Add((i, batch.Select(Id).ToArray(), true)));
+                World.Violations.Add(i < 0 ? null : c => calls.Add((i, [Id(c)], false)));
+            }
+            for (int j = 0; j < spec.GetProperty("initial").GetInt32(); j++) World.Queue(joints[j%joints.Length]!);
+        }
+
+        public void Drain(JsonElement pass, Action<string, double, double, double> check)
+        {
+            check("B5C350 violation count", World.Queued, pass.GetProperty("queued").GetInt32(), 0);
+            World.Drain();
+            var expected = pass.TryGetProperty("reports", out var reports) ? reports.EnumerateArray().ToArray() : [];
+            if (calls.Count != expected.Length || World.Queued != 0)
+                throw new InvalidDataException($"Joint callback count {calls.Count} vs {expected.Length}.");
+            for (int i = 0; i < calls.Count; i++)
+            {
+                var (listener, ids, batch) = calls[i];
+                var row = expected[i];
+                if (batch != (row[1].ValueKind == JsonValueKind.Array) ||
+                    !ids.SequenceEqual(batch ? row[1].Deserialize<int[]>()! : new[] { row[1].GetInt32() }))
+                    throw new InvalidDataException($"Joint callback {i}: {string.Join(',', ids)} vs {row}.");
+                check(batch ? "B6C6B0 impulse batch" : "B6AC60 pivot violation", listener, row[0].GetInt32(), 0);
+            }
+            calls.Clear();
+        }
     }
 
     private static void RagdollManagerCases(JsonElement cases, Action<string, double, double, double> check)
@@ -7321,6 +7360,7 @@ internal static class NativeComparison
         object physicsWorld = new();
         PhysicsClock? clock = null;
         RagdollIsland[]? islands = null;
+        LiveJointReports? reports = null;
         JsonElement rigs = default;
         RagdollRecovery[] recovery = [];
         RagdollMotors[]? motors = null;
@@ -7357,8 +7397,10 @@ internal static class NativeComparison
                                 Frame = BodyBasis(a), SecondFrame = hinge ? BodyBasis(b.GetProperty("second")) : Matrix4x4.Identity
                             };
                         }).ToArray())).ToArray();
+                reports = clock != null && rigs[0].TryGetProperty("reports", out var spec)
+                    ? new(spec, motors!) : null;
                 islands = clock != null && rigs[0].TryGetProperty("free", out _)
-                    ? rigs.EnumerateArray().Select((rig,i) => ReadIsland(rig, motors![i])).ToArray() : null;
+                    ? rigs.EnumerateArray().Select((rig,i) => ReadIsland(rig, motors![i], reports?.World)).ToArray() : null;
                 live = row.TryGetProperty("writers", out _) ? [new(row), new(row)] : null;
                 manager = new(Enumerable.Range(0, 2).Select(i => new GraphBinding(
                     WrapperPlayer(false, .35f, row, i, live?[i].Words), [])
@@ -7710,6 +7752,7 @@ internal static class NativeComparison
                                 CheckIsland(i, expected);
                                 bodies[i] = islands[i].Snapshot(bodies[i], bodies[i].WorldTime);
                             }
+                            reports?.Drain(pass, check);
                         }
                     }
                     for (int i = 0; i < bodies.Length; i++)
@@ -9762,6 +9805,7 @@ internal static class NativeComparison
         RagdollManagerCases(data.GetProperty("timedLive"), Check);
         RagdollManagerCases(data.GetProperty("freeLive"), Check);
         RagdollManagerCases(data.GetProperty("jointLive"), Check);
+        RagdollManagerCases(data.GetProperty("jointReports"), Check);
         FeedbackCases(data.GetProperty("feedback"), Check);
         FeedbackCases(data.GetProperty("actionFeedback"), Check);
         FeedbackCases(data.GetProperty("preparedFeedback"), Check);
@@ -10193,7 +10237,7 @@ internal static class NativeComparison
         Console.WriteLine($"PE {data.GetProperty("sha256")}");
         foreach (var (key, stat) in stats)
             Console.WriteLine($"{key}: {stat.Count} comparisons, peak error {stat.Peak:G6}");
-        return stats.Count == (stock ? 876 : 854) && stats.All(s => s.Value.Count > 0 &&
+        return stats.Count == (stock ? 879 : 857) && stats.All(s => s.Value.Count > 0 &&
             s.Value.Peak < (s.Key == "composed clocks" ? 1e-5 : 2e-6)) ? 0 : 1;
     }
 

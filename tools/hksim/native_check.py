@@ -613,6 +613,8 @@ class Native:
                            (0xb6ce7c, 0xb6e1b0), (0xb6e281, 0xb58080), (0xb6e326, 0xb6e800),
                            (0xb6e5bf, 0xb67210), (0x104b238, 0xb4aff0), (0x104b27a, 0xb4aff0),
                            (0xb6e639, 0xb889c0), (0xb88cf1, 0xb85200), (0xb89270, 0xb860f0),
+                           (0xb892a1, 0xb6c6b0), (0xb6cfba, 0xb5c350), (0xb5c38f, 0xb6ac60),
+                           (0x104b08f, 0xb6ac60), (0x10d4375, 0xb5c350),
                            (0xb86554, 0xaa3f40), (0xb86611, 0xaa7180), (0xb868ed, 0xc01f50),
                            (0xb891ad, 0xc12e20),
                            (0xb88f96, 0xc1f070), (0xb89132, 0xc1f070), (0xb89242, 0xc263a0),
@@ -1305,6 +1307,7 @@ def collect(native, args, output):
     result["timedLive"] = list(synced(native, ragdoll=True, managed=True, powered="timed"))
     result["freeLive"] = list(synced(native, ragdoll=True, managed=True, powered="free"))
     result["jointLive"] = list(synced(native, ragdoll=True, managed=True, powered="joint"))
+    result["jointReports"] = list(synced(native, ragdoll=True, managed=True, powered="reports"))
     from native_channels import channels
     result["channels"] = list(channels(native))
     from native_channels import bindings

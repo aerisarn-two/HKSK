@@ -43,7 +43,11 @@ public readonly partial record struct AngularConstraint
 {
     /// <summary>Atom 5, solving method 1. Factor is the decoded byte at
     /// +4. The default unbounded limit is represented by null.</summary>
-    public LinearJacobian[] BallSocket(float factor, float? limit)
+    public LinearJacobian[] BallSocket(float factor, float? limit) => BallSocket(factor, limit, out _);
+
+    /// <summary>C231D7 tests the squared pivot error including the
+    /// angular correction, before multiplying the RHS by Correction.</summary>
+    public LinearJacobian[] BallSocket(float factor, float? limit, out float errorSquared)
     {
         if (limit < 0 || !(Correction > 0)) throw new ArgumentOutOfRangeException();
         const float epsilon = 1.1920928955078125e-7f;
@@ -54,6 +58,7 @@ public readonly partial record struct AngularConstraint
         float weight = factor / Correction;
         var error = FrameB.Translation - FrameA.Translation +
             Cross(b, Spin(Second)) * weight - Cross(a, Spin(First)) * weight;
+        errorSquared = Dot(error, error);
         var rows = new LinearJacobian[3];
         for (int i = 0; i < rows.Length; i++)
         {

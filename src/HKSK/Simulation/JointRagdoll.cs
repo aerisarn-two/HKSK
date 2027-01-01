@@ -12,10 +12,10 @@ public readonly record struct JointSolver(int Steps, int Microsteps, float Thres
 /// three limits. MotorConstraint holds the two local rotation bases.</summary>
 public readonly record struct JointSettings(int Parent, int Priority, Vector3 ChildPivot, Vector3 ParentPivot,
     float Friction, float SocketFactor, HingeLimit Twist, HingeLimit? Cone = null, HingeLimit? Plane = null,
-    bool Stabilize = true);
+    bool Stabilize = true, float? ImpulseLimit = null);
 
 /// <summary>B889C0 for type 3 bodies, one parent joint per non-root
-/// body, position motors, uncapped sockets, no contacts or sleeping.
+/// body, position motors, method-1 sockets, no contacts or sleeping.
 /// Share the same motors with RagdollGraph.Drive: toggles clear the
 /// first runtime slots but keep the saved targets and cone offset.</summary>
 public sealed class JointRagdoll : RagdollIsland
@@ -31,6 +31,7 @@ public sealed class JointRagdoll : RagdollIsland
     private readonly JointRow[] rows;
     private readonly AngularImpulse[] scratch;
     private readonly (int Joint, int Slot)[] slots;
+    public JointReports? Reports { get; init; }
 
     public JointRagdoll(ReadOnlySpan<FreeMotionSettings> settings, ReadOnlySpan<FreeMotion> initial,
         ReadOnlySpan<float> inverseMass, JointSolver solver, ReadOnlySpan<JointSettings> joints,
@@ -113,7 +114,8 @@ public sealed class JointRagdoll : RagdollIsland
                 rows[start] = new(a,b,row);
                 slots[start++] = (j,k);
             }
-        var linear = joint.BallSocket(config.SocketFactor, null);
+        var linear = joint.BallSocket(config.SocketFactor, config.ImpulseLimit, out float square);
+        if (Reports != null && square > Reports.MaximumErrorSquared) Reports.Queue(c);
         for (int k = 0; k < linear.Length; k++)
         {
             rows[start] = new(a,b,linear[k]);
@@ -142,15 +144,22 @@ public sealed class JointRagdoll : RagdollIsland
                 island.Microstep(rows.AsSpan(0,count), impulses, solver.Damping);
             island.EndIteration();
         }
+        List<MotorConstraint>? breaches = null;
         for (int k = 0; k < count; k++)
         {
             var (j, slot) = slots[k];
             Results(j)[slot] = rows[k].Export(impulses[k], island.States, step.Duration, solver.Steps, solver.ExportScale);
+            if (Reports != null && rows[k].Linear.Breached(impulses[k].Total))
+            {
+                breaches ??= [];
+                if (breaches.Count == 0 || breaches[^1] != constraints[j]) breaches.Add(constraints[j]);
+            }
         }
         for (int i = 0; i < motions.Length; i++)
         {
             motions[i] = prepared[i].WriteBack(settings[i], step, default, island.States[i+1]).Next;
             bodies[i] = motions[i].Body;
         }
+        if (breaches != null) Reports!.Breach(breaches);
     }
 }
