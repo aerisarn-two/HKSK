@@ -619,6 +619,7 @@ class Native:
                            (0xc1fbbf, 0xc23a40), (0xc1fcaa, 0xc23a40), (0xc2043e, 0xc23d10),
                            (0xb64438, 0xb64db0), (0xc2055d, 0xaabb90), (0xc1fe91, 0xaabb90),
                            (0xc206eb, 0xc25bc0),
+                           (0xc1f5e5, 0xc22d10),
                            (0xbca9bf, 0xbda2c0), (0xbca9d2, 0xbda2c0), (0xbca9ee, 0xac8590),
                            (0xbcaa79, 0xbccd60), (0xbcaa96, 0xac6fb0), (0xbcac1f, 0xbccd60),
                            (0xbcac3a, 0xaeca70), (0xbcaccb, 0xac8b80), (0xbcad2e, 0xbcb640),
@@ -1287,6 +1288,7 @@ def collect(native, args, output):
     result["angularRows"] = list(accumulators(native, solve=True, angular=True))
     result["angularAtoms"] = list(accumulators(native, solve=True, angular="atoms"))
     result["hingeAtoms"] = list(accumulators(native, solve=True, angular="hinge"))
+    result["socketAtoms"] = list(accumulators(native, solve=True, angular="socket"))
     result["freeMotion"] = list(free_motion(native))
     result["thinMotion"] = list(free_motion(native, thin=True))
     result["freeWorld"] = list(free_motion(native, timed=True))

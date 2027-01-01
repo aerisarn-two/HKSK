@@ -1,0 +1,79 @@
+namespace HKSK.Simulation;
+
+/// <summary>One active Jacobian with its two accumulator indices.
+/// Slot zero is the fixed accumulator. Runtime skips have no row.</summary>
+public readonly record struct JointRow
+{
+    public int First { get; }
+    public int Second { get; }
+    public AngularJacobian Angular { get; }
+    public LinearJacobian Linear { get; }
+    public bool IsLinear => Linear.Opcode != 0;
+    public byte Opcode => IsLinear ? Linear.Opcode : Angular.Opcode;
+
+    public JointRow(int first, int second, AngularJacobian row) =>
+        (First, Second, Angular) = (first, second, row);
+    public JointRow(int first, int second, LinearJacobian row) =>
+        (First, Second, Linear) = (first, second, row);
+
+    public AngularResult Export(AngularImpulse impulse, SolverVelocities[] states, float duration,
+        int steps, float exportScale) => IsLinear
+        ? Linear.Export(impulse.Total, states[First], states[Second], duration, steps, exportScale)
+        : Angular.Export(impulse, states[First], states[Second], duration, steps);
+}
+
+/// <summary>One C12E20 solve. Supply prepared accumulators including
+/// fixed slot zero and damping in slot order. Preserve scratch across
+/// microsteps. The final velocities feed both Export and WriteBack.</summary>
+public sealed class SolverIsland
+{
+    private readonly VelocityAccumulator[] bodies;
+    private readonly SolverDamping[] damping;
+    private readonly SolverIteration loop;
+    public SolverVelocities[] States { get; }
+    public System.Numerics.Quaternion[] Orientations { get; }
+    public int Iteration { get; private set; }
+    public int Pass { get; private set; }
+
+    public SolverIsland(SolverIteration loop, VelocityAccumulator[] bodies, SolverDamping[] damping)
+    {
+        if (bodies.Length == 0 || bodies[0] != VelocityAccumulator.Fixed || bodies.Length != damping.Length)
+            throw new ArgumentException("Expected accumulators and damping including fixed slot zero.");
+        (this.bodies, this.damping, this.loop) = (bodies, damping, loop);
+        States = new SolverVelocities[bodies.Length];
+        Orientations = new System.Numerics.Quaternion[bodies.Length];
+        for (int i = 0; i < States.Length; i++) States[i] = loop.Begin(bodies[i], out Orientations[i]);
+    }
+
+    /// <summary>B88D70, for already resolved lists with no callbacks.
+    /// Preserve encounter order among equal owners and deferred entries.</summary>
+    public static IEnumerable<T> Order<T>(IEnumerable<T> entries, Func<T, int> owner, Func<T, int> priority) =>
+        entries.OrderBy(item => priority(item) >= 4).ThenBy(owner);
+
+    public void Microstep(ReadOnlySpan<JointRow> rows, Span<AngularImpulse> scratch, float velocityDamping)
+    {
+        if (Iteration >= loop.Steps) throw new InvalidOperationException("Solve already finished.");
+        if (rows.Length != scratch.Length) throw new ArgumentException("Expected one scratch entry per active row.");
+        for (int j = 0; j < rows.Length; j++)
+        {
+            ref readonly var row = ref rows[j];
+            int a = row.First, b = row.Second;
+            if (a == b) throw new NotSupportedException("A joint must connect distinct accumulators.");
+            var ia = bodies[a].Inverse;
+            var ib = bodies[b].Inverse;
+            scratch[j] = row.IsLinear
+                ? new(row.Linear.Apply(ref States[a], ref States[b], ia, ib, scratch[j].Total))
+                : row.Angular.Apply(ref States[a], ref States[b], ia, ib, scratch[j], Pass == 0,
+                    velocityDamping, loop.InverseScale);
+        }
+        Pass++;
+    }
+
+    public void EndIteration()
+    {
+        if (Iteration >= loop.Steps) throw new InvalidOperationException("Solve already finished.");
+        for (int i = 0; i < States.Length; i++) States[i] = loop.End(bodies[i], damping[i], Iteration, States[i]);
+        Iteration++;
+        Pass = 0;
+    }
+}

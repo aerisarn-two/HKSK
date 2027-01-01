@@ -77,9 +77,10 @@ def hinge_atoms(native, get, data, runtime, seed):
                 limits=get(data+0xe8, "3f"), prior=get(runtime+64, "B3xf"))
 
 
-def angular_atoms(native, get, segment, arena, rsp, stream, scratch, count, seed, hinge):
+def angular_atoms(native, get, segment, arena, rsp, stream, scratch, count, seed, mode):
     """Execute the island's two priority traversals and C1F070 atom compiler."""
     u, put = native.u, native.movement.put
+    hinge, socket = mode in ("hinge", "socket"), mode == "socket"
     table, query = arena+0x300, arena+0x4500
     island, fixed, entries = arena+0x900, arena+0x3900, arena+0x4600
     bodies = [fixed]+[get(table+8*j, "Q")[0] for j in range(count)]
@@ -113,10 +114,20 @@ def angular_atoms(native, get, segment, arena, rsp, stream, scratch, count, seed
                 p = atom+16+h*64
                 put(p+48, "4f", *transform(0, .11*(seed+5*j+h), h)[4:8])
                 native.call(0xaa3f40, p, p+48)
-                local.append(get(p, "12f"))
+                if socket:
+                    put(p+48, "4f", -.03*(j+1), .17*h, .07*(seed%5-2), 0)
+                local.append(get(p, "16f" if socket else "12f"))
             cursor += 144
         if hinge:
             length, slots = 0xd8, 5
+            if socket:
+                length, slots = 0xe8, 8
+                code = (0, 1, 24, 48, 56)[(seed+j)%5]
+                bound = (None, .015625, 2, None, 300, 0)[(seed+3*j)%6]
+                put(data+0xfc, "B", code)
+                if bound is not None:
+                    put(data+0x100, "f", bound)
+                config.update(bound=bound, factor=get(native.base+0x19ba8c0+4*code, "f")[0])
         else:
             axis = (seed//3+j)%3
             kind = (12, 13, 13, 13)[(seed//7+j)%4]
@@ -156,6 +167,11 @@ def angular_atoms(native, get, segment, arena, rsp, stream, scratch, count, seed
         cursor += 32
         rows = []
         while (op := get(cursor, "B")[0]) not in (0, 1):
+            if op in (5, 6):
+                rows.append(dict(op=op, linear=get(cursor, "12f"), initial=get(results, "f")))
+                cursor += 48
+                results += 4
+                continue
             if op == 3:
                 cursor += 16
                 continue
@@ -179,7 +195,8 @@ def accumulators(native, solve=False, angular=False):
     u, base, put = native.u, native.base, native.movement.put
     arena = 0x1f60000
     info, step, table, output = arena, arena+0x200, arena+0x300, arena+0x400
-    atoms = angular in ("atoms", "hinge")
+    atoms = angular in ("atoms", "hinge", "socket")
+    socket = angular == "socket"
     if atoms:
         info = arena+0x42c0
     rsp = native.stack-0x1208
@@ -208,6 +225,8 @@ def accumulators(native, solve=False, angular=False):
                 if at == base+0xc16813:
                     passes.append(dict(results=get(scratch, f"{size_results}f"),
                         velocities=[get(output+128*j+32, "3f") for j in range(count+1)]))
+                    if socket:
+                        passes[-1]["linear"] = [get(output+128*j+16, "3f") for j in range(count+1)]
                     return
                 for j, row in enumerate(rows):
                     a = output+128*(j+1)
@@ -245,11 +264,17 @@ def accumulators(native, solve=False, angular=False):
                     *transform(0, .03*k, k%3)[4:8], *q,
                     .1, .15*j, -.3, 0)
                 put(m+0x50, "4f", .2*j, .1*k, .25, 0)
+                if socket:
+                    put(m+0x50, "4f", .2*j, .1*(k%5), .25, 0)
+                    put(m+0x60, "3f", .25*j, -.03*j, .13)
+                    put(m+0x70, "3f", .1, .2*(k%4), -.075*j)
                 native.call(0xaa3f40, m+0x20, m+0x90)
                 put(m+0xd0, "4f", .5+.07*(k%13), .7, 2.75, .3)
                 put(m+0xe0, "8f", .17*k, .5, -j, 0, -.33*j, .1*k, .2, 0)
                 if solve:
                     speed = (0, .03125, .25, 1, 4, 21, 1e6)[k%7]
+                    if socket:
+                        speed = min(speed, 33)
                     put(m+0xe0, "8f", speed, .04*j, -.3*speed, 0, .5*speed, -speed, .01*j, 0)
                 factors = ((0, .125, 2, 128)[k%4], .25*(k%6), (0, .5, 1, 1.25)[k%4], .5*(k%5-1))
                 linear_limit, angular_limit = (31*k+7)%256, (47*k+5)%256
@@ -296,15 +321,18 @@ def accumulators(native, solve=False, angular=False):
                     passes = []
                     put(info+8, "f", .7)
                     if atoms:
-                        if angular == "hinge":
+                        if angular in ("hinge", "socket"):
                             put(info+4, "f", (0, .05, .6, 1, .95)[i%5])
                             extra["limitGain"] = get(info+4, "f")[0]
+                        if socket:
+                            put(info+0x50, "f", (.5, .99, 1, 2)[i%4])
+                            extra["exportScale"] = get(info+0x50, "f")[0]
                         put(info+0x54, "f", .31+.09*(i%4))
                         put(info+0x10c, "ff", dt/n, n/dt)
                         put(rbp-0x80, "Q", scratch)
                         put(rsp+0x50, "Q", stream)
                         inputs, groups, size_results = angular_atoms(native, get, segment, arena, rsp, stream, scratch,
-                            count, i, angular == "hinge")
+                            count, i, angular)
                         extra.update(atoms=inputs, tau=get(info+0x54, "f")[0])
                     else:
                         groups, size_results = angular_stream(native, get, stream, scratch, count, i)
@@ -318,9 +346,12 @@ def accumulators(native, solve=False, angular=False):
                     assert len(passes) == n*(1+i%3)
                 if atoms:
                     segment(0xb89232, 0xb89247)
+                    if socket:
+                        extra["breaches"] = [(get(stream+24+32*j, "Q")[0]+16-arena-0x5000)//512
+                                             for j in range(get(stream, "I")[0])]
                     for j, entry in enumerate(inputs):
                         entry["runtime"] = get(arena+0x6000+256*j, f"{len(entry['history'])}f")
-                        if angular == "hinge":
+                        if angular in ("hinge", "socket"):
                             entry["saved"] = get(arena+0x6040+256*j, "B3xf")
                 extra["solver"] = dict(steps=n, gravity=get(info+16, "3f"), threshold=get(info, "f")[0],
                     scale=get(info+48, "f")[0], inverse=get(info+64, "f")[0],

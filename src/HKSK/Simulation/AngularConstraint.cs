@@ -70,12 +70,19 @@ public readonly partial record struct AngularConstraint(VelocityAccumulator Firs
         const float epsilon = 1.1920928955078125e-7f;
         var a = MovementArbiter.Rotate(axis, First.WorldToCore);
         var b = MovementArbiter.Rotate(-axis, Second.WorldToCore);
-        static Vector3 Weighted(Vector3 v, Vector4 inverse) => (v * v) * new Vector3(inverse.X, inverse.Y, inverse.Z);
         var w = Weighted(a, First.Inverse) + Weighted(b, Second.Inverse);
         float mass = gain / (w.X + w.Y + w.Z + epsilon);
+        return new(opcode, Packed(a, opcode), b, mass, rhs);
+    }
+
+    private static Vector3 Weighted(Vector3 v, Vector4 inverse) => (v * v) * new Vector3(inverse.X, inverse.Y, inverse.Z);
+
+    private static Vector3 Packed(Vector3 a, byte opcode)
+    {
+        const float epsilon = 1.1920928955078125e-7f;
         // The opcode overwrites the low byte only after mass evaluation.
         a.X = BitConverter.Int32BitsToSingle((BitConverter.SingleToInt32Bits(a.X + epsilon) & ~255) | opcode);
-        return new(opcode, a, b, mass, rhs);
+        return a;
     }
 
     private static Vector3 Axis(Matrix4x4 m, int i) => i switch
