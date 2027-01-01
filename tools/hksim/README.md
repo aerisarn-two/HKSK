@@ -1898,6 +1898,17 @@ The fixture uses moving type 3 against types 3/4/5, empty agent and
 constraint lists, real sphere refits and a persistent 12-handle
 broadphase. Pair callbacks and memory availability are supplied.
 
+For a single predictive capsule/box link (class 3–6), also supply
+`FullToi.ImpactQuery`. `10D8C84` runs this visit on the sampled pose
+and damped velocities, before shortening the sweep. Pass class 7
+and the zero-length impact interval to `ProcessCapsuleBox`. Return
+whether a constraint was attached; `ResolveFree` requires none.
+Invalidate the plane on the selected body, keeping its simplex.
+After refit and bounds, run the link again at its original quality
+with `Queue.ResponseInterval`. A replacement impact can be selected
+in the **same drain**. The full-cast fixture rejects discrete points
+at the manager to isolate these two visits.
+
 Use `ToiQueue.TryAdd` for the native bounded queue. False means warning
 `F0323454`: the new offer is dropped, even if it is earlier than the
 stored events. `Add` is the strict variant. `AdvanceUntil` accepts a
@@ -4766,6 +4777,7 @@ in memory for comparisons that use several groups together.
 | `C9B230`, `C02580`, `C9AE20`, `C987D0`, `C9C970`, `B7D9F0`, `10D5BE0` | [Predictive capsule/box casts](native_toi.py): 2,048 trajectories including 1,024 grazing cases. 1,986 searches, 4,109 advances, 433 angular limits, 2,315 refinements and 33 speed corrections. 1,390 queued impacts (284 simple), time, speed, XYZ, normal, distance, 60 material bytes and final agent cache exact. No add listeners; end manifold intercepted. |
 | `10D5280`, `10D4310`, `10D6B4D`, `C9A890`, `C99EB0` | [Simple capsule/box pass](native_toi.py): 512 island-track queries with clear end frames, 494 impacts and discrete rechecks. Frozen motions, both caches, all five feature sizes, 422 accepted IDs and 72 rejections exact. Discrete add and process callbacks supplied. |
 | `104AF64`, `B6E5A5`, `10D4790`, `10D5280`, `10D6D90`, `10D6810` | [Clocked casts](native_toi.py): 512 free capsules, one solver step and four frame markers each, 128 origin shifts. 494 impacts: 31, 112, 101 and 250 dispatched on markers 1–4 respectively. 1,064 pending snapshots, 422 accepted points and 72 rejections. Motion, expanded keys, TOIs, cache and clock exact. Supplied fixed-box link, manager callbacks and solver availability; one moving broadphase handle. |
+| `10D8B10`, `10D95F0`, `10D7820`, `10D63D0`, `10D664C` | [Full-response casts](native_toi.py): 512 class 3–6 links over 2,048 frames. 494 first impacts, 497 class-7 visits and 497 predictive rechecks, including three natural second impacts. Sampled and reintegrated motions, refits, planes, simplexes, offers and clocks exact. Supplied link, scratch and discrete point rejection. |
 | `C9C3D7`, `B7D9F0`, `B6C830`, `B68AB0`, `B7DB50` | [TOI discovery](native_toi.py): 512 casts, 483 candidates, 2,898 add callbacks and 1,218 removal callbacks. Sorted features, shared edits, 203 rejections and 280 queue copies exact, including 159 accepted offers with a rejection cleared. |
 | `C99170`, `C99320`, `C99EB0`, `C9A310`, `C2F990` | [Persistent capsule/box manifolds](native_toi.py): 512 links, 8,192 discrete visits, 2,397 additions and removals each, 209 rejections, 82 keep-only checks and four retries. Stored features and process output exact through three points, with 550 differing orders. Manager add/remove supplied. |
 | `C99EB0`, `C9A3A0`, `C9A740` | [Full manifold replacement](native_toi.py): 2,048 five-point inputs after verification, including coincident and collinear positions. 231 depth tests, 472 incoming discards, 1,054 replacements and 522 manager rejections. Feature IDs, callback order and process geometry exact with supplied manager decisions. |

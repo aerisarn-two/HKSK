@@ -79,17 +79,19 @@ public sealed partial class RigidAgents<T> where T : class
 {
     /// <summary>10D5280 for one unwelded capsule/box entry. Discovery
     /// precedes the endpoint manifold, but queue insertion follows Process.
-    /// Pass class 1 for a deferred recheck. Returns true on insertion.</summary>
+    /// Pass class 1 for a deferred recheck or class 7 at full impact.
+    /// Returns true on insertion.</summary>
     public bool ProcessCapsuleBox(RigidAgent<T> link, GskBody first, GskBody second, ToiInterval interval,
         float tolerance, GskQuality quality, float createDistance, float createDistance4,
         GskManager manager, ToiQueue queue)
     {
-        if (quality.Class != 1 && quality.Class != link.Route.Quality ||
+        if (!quality.Discrete && quality.Class != link.Route.Quality ||
+            quality.Class == 7 && (interval.Duration != 0 || link.Route.Quality < 3) ||
             manager.First.KeyCount != 0 || manager.Second.KeyCount != 0)
             throw new NotSupportedException("Expected unkeyed materials and the link quality or a discrete recheck.");
         ToiEvent? contact = null;
         GskPrediction prediction;
-        if (quality.Class == 1)
+        if (quality.Discrete)
             prediction = PredictCapsuleBox(link,first,second,interval,tolerance,quality);
         else if (CastCapsuleBox(link,first,second,interval,tolerance,quality,out prediction) is { } hit)
         {

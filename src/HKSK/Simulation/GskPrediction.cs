@@ -19,6 +19,8 @@ public readonly record struct GskBody(SweptBody Sweep, float Angle, float Radius
 public readonly record struct GskQuality(byte Class, float Levels, float KeepDistance)
 {
     public float MaxVelocity { get; init; }
+    // B3548A copies class 1 to +2910 for 10D7820's impact pass.
+    internal bool Discrete => Class is 1 or 7;
     internal float MinimumSlope => (Class >= 5 ? -.6f : -.5f)/(Levels-1);
     internal float TargetSlope => (Class >= 5 ? -.42f : -.35f)/(Levels-1);
 
@@ -62,7 +64,7 @@ public sealed partial class RigidAgents<T> where T : class
             Find(link.First,link.Second) != link)
             throw new NotSupportedException("Expected a live slot-10 capsule/box link.");
         if (!(interval.Duration >= 0 && float.IsFinite(interval.Duration) && tolerance >= 0 && quality.KeepDistance >= 0 &&
-            quality.Class is >= 1 and <= 6 && (quality.Class == 1 || quality.Levels > 1) &&
+            quality.Class is >= 1 and <= 7 && (quality.Discrete || quality.Levels > 1) &&
             first.Angle >= 0 && second.Angle >= 0 && first.Radius >= 0 && second.Radius >= 0 &&
             first.AllowedPenetration >= 0 && second.AllowedPenetration >= 0))
             throw new ArgumentException("Invalid prediction interval or quality.");
@@ -72,7 +74,7 @@ public sealed partial class RigidAgents<T> where T : class
         var features = link.GskCache ?? new CapsuleBoxFeatures(new CapsuleBoxCache(seed.First,seed.Second));
         var plane = link.SeparatingNormal;
         bool stale = link.SeparatingTime != interval.Start;
-        if (stale && quality.Class == 1)
+        if (stale && quality.Discrete)
         {
             const float invalid = -3.40282e38f;
             link.SetSeparation(interval.End,new(0,0,0,invalid));
@@ -101,7 +103,7 @@ public sealed partial class RigidAgents<T> where T : class
             link.SetSeparation(interval.End,plane with { W = bound });
             return new(GskPath.Separated,stale,travel,bound);
         }
-        if (quality.Class != 1)
+        if (!quality.Discrete)
         {
             var limits = quality.Thresholds(Math.Min(first.AllowedPenetration,second.AllowedPenetration),plane.W);
             if (bound < limits.Minimum) return new(GskPath.SearchThenManifold,stale,travel,bound,limits);

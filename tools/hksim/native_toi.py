@@ -931,13 +931,15 @@ def manifolds(native, cases=512):
             yield scene
 
 
-def casts(native, cases=2048, integrated=False, listeners=False, clocked=False):
+def casts(native, cases=2048, integrated=False, listeners=False, clocked=False, full=False):
     """Run actual predictive C05D80 through C9B230, B7D9F0 and 10D5BE0.
     Optionally edit discovery events. In integrated mode traverse the island track,
     handle simple TOIs and recheck frozen bodies. Supply the discrete
     manager's ID and process callback; otherwise skip the end manifold.
     Clocked runs integrate a free capsule and update its broadphase handle
-    with an already attached fixed-box link across four frame markers."""
+    with an already attached fixed-box link across four frame markers.
+    In full mode the manager rejects discrete points so the real impact
+    and immediate recollision passes run without solver constraints."""
     from native_linear import dispatcher
     from native_tracks import transform
     from native_rigid import motion_state
@@ -983,8 +985,26 @@ def casts(native, cases=2048, integrated=False, listeners=False, clocked=False):
         if index==row["reject"]: put(p+60,"I",1)
         if index==row["restore"]: put(p+60,"I",0)
     def watch(u,at,size,_):
-        if at==base+0xc0b130:
+        if at==stub+1:
+            assert get(u.reg_read(x.UC_X86_REG_RDX),"I")[0]==32768
+            u.reg_write(x.UC_X86_REG_RAX,world+0x5000)
+        elif at==base+0xc05d80:
+            assert u.reg_read(x.UC_X86_REG_RCX)==entry
+            p = u.reg_read(x.UC_X86_REG_RDX)
+            level = (get(p+112)[0]-table-0x2750)//64
+            assert get(table+0x2760+64*level,"I")[0]==int(level!=7)
+            assert get(table+0x2754+64*level,"3f")==get(table+0x2794,"3f")
+            row["queries"].append(dict(level=level,step=get(p+96,"4f"),
+                before=cache(),
+                state=motion_state(get,bodies[0]+0x130)))
+        elif at==base+0x10d5be0:
+            p = u.reg_read(x.UC_X86_REG_RDX)
+            row["offers"].append(get(p+0x3030,"2f")+get(p+0x3010,"3f4x4f"))
+        elif at==base+0xc0b130:
             assert u.reg_read(x.UC_X86_REG_R9D)==1
+            if full and "expanded" in row:
+                row["refits"].append(get(u.reg_read(x.UC_X86_REG_R8),"3I4x3I"))
+                return
             row["expanded"] = get(u.reg_read(x.UC_X86_REG_R8),"3I4x3I")
             row["solved"] = motion_state(get,bodies[0]+0x130)
         elif at in (base+0xc042b0,base+0xc04200):
@@ -1002,7 +1022,8 @@ def casts(native, cases=2048, integrated=False, listeners=False, clocked=False):
             u.reg_write(x.UC_X86_REG_RIP,stub)
         elif at==base+0xb7d3b0:
             addr = get(u.reg_read(x.UC_X86_REG_RSP)+56)[0]
-            row["add"] = get(addr,"3f4x4f")
+            if full: row["queries"][-1]["add"] = get(addr,"3f4x4f")
+            else: row["add"] = get(addr,"3f4x4f")
             u.reg_write(x.UC_X86_REG_EAX,row["id"])
             u.reg_write(x.UC_X86_REG_RIP,stub)
         elif at==base+0xb7d840:
@@ -1058,6 +1079,21 @@ def casts(native, cases=2048, integrated=False, listeners=False, clocked=False):
             put(world+0x2010,"ff",33,63)
             for r in (0xc0b130,0xc042b0,0xc04200,0xb6cf94):
                 stack.callback(u.hook_del,u.hook_add(UC_HOOK_CODE,watch,begin=base+r,end=base+r))
+        if full:
+            assert clocked
+            router = 0x121000
+            for p,size in ((router+8,40),(router+0x68,8),(router+0x1000,0x4000)):
+                stack.callback(u.mem_write,p,bytes(u.mem_read(p,size)))
+            put(router+8,"QQQQ",router+0x5000,16384,router+0x1000,router+0x5000)
+            put(router+0x68,"Q",stub+16)
+            u.mem_write(stub+1,b"\xc3")
+            put(stub+16,"Q",stub+32)
+            put(stub+56,"QQ",stub+1,stub)
+            put(sim+96,"Q",world+0x4000)
+            put(world+0x4000,"Q12xI",base+0x1a97f80,32768)
+            put(world+0x3dc,"f",1)
+            for at in (stub+1,base+0xc05d80,base+0x10d5be0):
+                stack.callback(u.hook_del,u.hook_add(UC_HOOK_CODE,watch,begin=at,end=at))
         table = dispatcher(native,stack)
         put(inputs,"Q",table)
         put(inputs+16,"f",.05)
@@ -1115,6 +1151,9 @@ def casts(native, cases=2048, integrated=False, listeners=False, clocked=False):
             put(table+0x3500,"8f4H4B",.02,.1,9.81,speed,*levels,1,3,4,5,1,0,0,0)
             native.call(0xb35320,table,table+0x3500)
             quality = 2 if integrated else 2+seed%5
+            if full:
+                quality = 3+seed//4%4
+                put(bodies[0]-32+0x4a,"B",(9,4,5,8)[quality-3])
             start = (0,1,33,61.25)[seed%4]
             if clocked and seed%4==3: start = 63
             end = start+((.03125,.0625) if grazing else (.125,.0625))[seed//4%2]
@@ -1137,6 +1176,7 @@ def casts(native, cases=2048, integrated=False, listeners=False, clocked=False):
                 put(sim+104,"I",0)
                 native.call(0xaa69f0,sim+80,world+0x1300,128)
                 row.update(ends=[],id=65535 if seed%7==0 else seed%127)
+                if full: row.update(queries=[],offers=[],refits=[],id=65535)
             for i,(b,kind,vt) in enumerate(zip(bodies,(5,4),(0x19e7248,0x19e6e00))):
                 shape,frame = b+0x300,b+(0x150 if integrated else 0x100)
                 put(b,"Q8xQ8xb",shape,frame,-32)
@@ -1213,7 +1253,7 @@ def casts(native, cases=2048, integrated=False, listeners=False, clocked=False):
                     native.call(0x10d4310,sim,limit=500000)
                     assert not u.reg_read(x.UC_X86_REG_EAX)
                 assert not get(sim+72,"I")[0]
-                assert get(sim+104,"I")[0]==int("hit" in row)
+                assert get(sim+104,"I")[0]==(len(row["offers"]) if full else int("hit" in row))
                 row.update(after=cache(),final=motion_state(get,bodies[0]+0x130),points=get(entry+2,"B")[0])
                 assert row["points"]==get(entry+78,"B")[0]
                 if row["points"]:

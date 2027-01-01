@@ -42,6 +42,11 @@ public sealed class FullToi<T>(ToiQueue queue, Func<T,ToiEndpoint> read, Action<
     where T : class
 {
     public Action<ToiEvent,ContactImpact>? Breached { get; init; }
+    /// <summary>10D8C84 for one moving endpoint against a fixed partner.
+    /// Query the link with class 7 at the sampled pose after damping.
+    /// Return true if a solver constraint was attached; ResolveFree
+    /// cannot continue in that case.</summary>
+    public Func<T,ToiInterval,bool>? ImpactQuery { get; init; }
     public Action<T>? Invalidate { get; init; }
     public Action? Release { get; init; }
 
@@ -56,6 +61,8 @@ public sealed class FullToi<T>(ToiQueue queue, Func<T,ToiEndpoint> read, Action<
             throw new ArgumentException("Expected a full response with distinct endpoints and a positive interval.");
         var first = read(a);
         var second = read(b);
+        if (ImpactQuery != null && (first.Body.Type != 3 || second.Body.Type != 5))
+            throw new NotSupportedException("Impact queries require a type-3 body against a fixed partner.");
         int slots = first.Body.Type == 5 || second.Body.Type == 5 ? 2 : 3;
         if (workspace.Axes-workspace.Accumulators < 128*slots+16 || workspace.First-workspace.Axes < 48*slots)
             throw new NotSupportedException("Insufficient TOI accumulator storage.");
@@ -104,6 +111,12 @@ public sealed class FullToi<T>(ToiQueue queue, Func<T,ToiEndpoint> read, Action<
                 write(handle,motion with { Frame = new(sweep.EndFrame(),sweep), Linear = acc.Linear,
                     Angular = MovementArbiter.Rotate(acc.Angular,Matrix4x4.Transpose(acc.WorldToCore)) });
                 return;
+            }
+            if (ImpactQuery != null)
+            {
+                write(handle,prepared.Damped);
+                if (ImpactQuery(handle,new(e.Time,e.Time)))
+                    throw new NotSupportedException("Impact query attached a constraint to the free body.");
             }
             var cut = sweep.Shorten(e.Time);
             var input = prepared.Damped with { Frame = new(cut.EndFrame(),cut), Phase = 255 };

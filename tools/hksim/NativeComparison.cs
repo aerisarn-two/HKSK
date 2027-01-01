@@ -8157,21 +8157,28 @@ internal static class NativeComparison
             var agents = new RigidAgents<object>(new SkyrimCollisionFilter(),true);
             object island = new(), left = new(), right = new();
             var capsule = ReadPrimitive(shapes[0]);
-            agents.Register(left,new(island,4,3,capsule,() => moving.Frame.Current) { EntityId = 1 });
+            byte q = row.GetProperty("quality").GetByte();
+            bool full = row.TryGetProperty("queries",out var visits);
+            agents.Register(left,new(island,4,PredictiveBodyClass(q),capsule,() => moving.Frame.Current) { EntityId = 1 });
             agents.Register(right,new(island,4,0,ReadPrimitive(shapes[1]),() => obstacle.Frame.Current)
                 { Fixed = true, EntityId = 2 });
             agents.Dispatch([],[new(left,right)]);
             var link = agents.Track(island).Single();
-            var simple = new SimpleToi<object>(queue,agents,
-                body => body == left ? new(3,moving,new(.75f,.5f,1.25f,1)) : new(5,obstacle,default),
-                (_,motion) => moving = motion);
+            ToiMotion Read(object body) => body == left ? new(3,moving,new(.75f,.5f,1.25f,1)) : new(5,obstacle,default);
+            void Write(object body, FreeMotion motion)
+            {
+                if (body != left) throw new InvalidDataException("Unexpected fixed write.");
+                moving = motion;
+            }
+            var simple = new SimpleToi<object>(queue,agents,Read,Write);
             var s = row.GetProperty("settings");
             FreeMotionSettings settings = new(3,s[3].GetSingle(),s[0].GetSingle(),s[1].GetSingle(),s[2].GetSingle(),
-                s[4].GetSingle(),s[5].GetSingle(),motions[0][40].GetSingle(),default,default);
-            GskQuality quality = new(2,row.GetProperty("levels")[0].GetSingle(),.1f)
+                s[4].GetSingle(),s[5].GetSingle(),motions[0][40].GetSingle(),default,default)
+                { InverseInertia = Read(left).Inverse.AsVector3() };
+            GskQuality quality = new(q,row.GetProperty("levels")[Math.Min((int)q,5)-2].GetSingle(),.1f)
                 { MaxVelocity = row.GetProperty("speed").GetSingle() };
             JsonElement frame = default;
-            int before = 0, solved = 0, queries = 0, adds = 0, processes = 0;
+            int before = 0, solved = 0, queries = 0, adds = 0, processes = 0, offers = 0, refits = 0;
             void Match(string label, float value, float expected)
             {
                 if (value != expected)
@@ -8196,6 +8203,10 @@ internal static class NativeComparison
                 Values("B6E1B0 cast step",frame.GetProperty("steps")[solved++],step.Start,step.End,step.Duration,step.InverseDuration);
                 moving = moving.Step(settings,step,new(.125f,-.25f,-9.81f),false,false).Next;
                 if (moving != ReadFree(row.GetProperty("solved"))) throw new InvalidDataException($"Cast integration {seed}.");
+                Bounds(row.GetProperty("expanded"));
+            }
+            void Bounds(JsonElement expected)
+            {
                 Span<int> keys = stackalloc int[6];
                 Span<byte> expansion = stackalloc byte[6];
                 var bounds = capsule.Bounds(moving.Frame.Current,.025f);
@@ -8203,7 +8214,7 @@ internal static class NativeComparison
                     keys,expansion,out int shift);
                 BodyRefit.ExpandKeys(keys,expansion,shift);
                 for (int i = 0; i < 6; i++)
-                    check("10D4790 cast keys",keys[i],row.GetProperty("expanded")[i].GetInt32(),0);
+                    check("10D4790 cast keys",keys[i],expected[i].GetInt32(),0);
             }
             ContactMaterial Material(int i)
             {
@@ -8213,7 +8224,7 @@ internal static class NativeComparison
             GskManager manager = new(Material(0),Material(1),new(),p =>
             {
                 adds++;
-                Values("C99EB0 frame contact",row.GetProperty("add"),p.Position.X,p.Position.Y,p.Position.Z,
+                Values("C99EB0 frame contact",(full ? visits[queries-1] : row).GetProperty("add"),p.Position.X,p.Position.Y,p.Position.Z,
                     p.Normal.X,p.Normal.Y,p.Normal.Z,p.Distance);
                 return row.GetProperty("id").GetInt32();
             },_ => throw new InvalidDataException("Unexpected point removal."),points =>
@@ -8223,11 +8234,30 @@ internal static class NativeComparison
             });
             bool Query(ToiInterval interval, GskQuality config)
             {
-                Values("C9A890 frame query",row.GetProperty("ends")[queries++],interval.Start,interval.End,
+                if (full)
+                {
+                    var visit = visits[queries];
+                    Match("10D7820 cast class",config.Class,visit.GetProperty("level").GetByte());
+                    Values("10D7820 cast interval",visit.GetProperty("step"),interval.Start,interval.End,
+                        interval.Duration,interval.InverseDuration);
+                    if (queries > 0) Cache(visit.GetProperty("before"));
+                    var expected = ReadFree(visit.GetProperty("state"));
+                    if (moving != expected)
+                        throw new InvalidDataException($"Full cast {seed}:{queries} {moving} vs {expected}.");
+                }
+                else Values("C9A890 frame query",row.GetProperty("ends")[queries],interval.Start,interval.End,
                     interval.Duration,interval.InverseDuration);
-                return agents.ProcessCapsuleBox(link,GskBody.FromMotion(moving,settings.Radius,shapes[0][1].GetSingle()),
+                queries++;
+                bool offered = agents.ProcessCapsuleBox(link,GskBody.FromMotion(moving,settings.Radius,shapes[0][1].GetSingle()),
                     GskBody.FromMotion(obstacle,motions[1][40].GetSingle(),shapes[1][1].GetSingle()),
                     interval,.05f,config,.1f,.1f,manager,queue);
+                if (full && offered)
+                {
+                    var e = queue.Pending.Single();
+                    Values("10D664C full cast",row.GetProperty("offers")[offers++],e.Time,e.Speed,e.Position.X,
+                        e.Position.Y,e.Position.Z,e.Normal.X,e.Normal.Y,e.Normal.Z,e.Normal.W);
+                }
+                return offered;
             }
             bool Collide(ToiInterval interval)
             {
@@ -8249,10 +8279,35 @@ internal static class NativeComparison
                 if (early || entry != link || Query(queue.ResponseInterval!.Value,new(1,0,.1f)))
                     throw new InvalidDataException($"Cast recheck {seed}.");
             }
+            var response = new FullToi<object>(queue,
+                h => new(Read(h),h == left ? settings : new FreeMotionSettings { Type = 5 }),Write)
+            {
+                ImpactQuery = (_,interval) =>
+                {
+                    Query(interval,new(7,0,.1f));
+                    return link.GskContacts.Count != 0;
+                },
+                Invalidate = _ => link.SetSeparation(-1,default)
+            };
+            bool Resolve(ToiResolution hit)
+            {
+                if (!full)
+                {
+                    simple.Resolve(hit,Recheck);
+                    return true;
+                }
+                return response.ResolveFree(hit,ToiWorkspace.Default(32768),(_,_) => {},
+                    batch =>
+                    {
+                        if (batch.Single() != left) throw new InvalidDataException("Unexpected impact batch.");
+                        Bounds(row.GetProperty("refits")[refits++]);
+                        return true;
+                    },_ => Query(queue.ResponseInterval!.Value,quality),out _);
+            }
             var pass = new ContinuousPass(queue,.25f,
                 (fraction,delta) => Values("104AF64 cast callback",frame.GetProperty("before")[before++],
                     fraction,delta,clock.Current,clock.Discrete),Integrate,Collide,
-                hit => { simple.Resolve(hit,Recheck); return true; },
+                Resolve,
                 () => throw new InvalidDataException("Unexpected cast retry."))
             {
                 Rebase = shift => moving = moving.Rebase(shift),
@@ -8270,7 +8325,10 @@ internal static class NativeComparison
                     moving != ReadFree(frame.GetProperty("motion")) || link.GskContacts.Count != frame.GetProperty("points").GetInt32())
                     throw new InvalidDataException($"Clocked cast {seed} at {clock.Current:R}.");
             }
-            if (queries != row.GetProperty("ends").GetArrayLength() || adds != (row.TryGetProperty("add",out _) ? 1 : 0) ||
+            if (full && (offers != row.GetProperty("offers").GetArrayLength() || refits != row.GetProperty("refits").GetArrayLength()))
+                throw new InvalidDataException($"Full cast response count {seed}.");
+            if (queries != (full ? visits : row.GetProperty("ends")).GetArrayLength() ||
+                adds != (full ? visits.EnumerateArray().Count(v => v.TryGetProperty("add",out _)) : row.TryGetProperty("add",out _) ? 1 : 0) ||
                 processes != (row.TryGetProperty("process",out _) ? 1 : 0))
                 throw new InvalidDataException($"Clocked cast lifecycle {seed}.");
         }
@@ -12966,6 +13024,7 @@ internal static class NativeComparison
         ToiCastCases(data.GetProperty("toiCasts"), Check);
         ToiCastCases(data.GetProperty("toiFrozen"), Check);
         ClockedCastCases(data.GetProperty("clockedCasts"), Check);
+        ClockedCastCases(data.GetProperty("fullCasts"), Check);
         ToiCastCases(data.GetProperty("toiDiscovery"), Check);
         GskManifoldCases(data.GetProperty("gskManifolds"), Check);
         GskReductionCases(data.GetProperty("gskReduction"), Check);
@@ -13491,7 +13550,7 @@ internal static class NativeComparison
         Console.WriteLine($"PE {data.GetProperty("sha256")}");
         foreach (var (key, stat) in stats)
             Console.WriteLine($"{key}: {stat.Count} comparisons, peak error {stat.Peak:G6}");
-        return stats.Count == (stock ? 1111 : 1089) && stats.All(s => s.Value.Count > 0 &&
+        return stats.Count == (stock ? 1114 : 1092) && stats.All(s => s.Value.Count > 0 &&
             s.Value.Peak < (s.Key == "composed clocks" ? 1e-5 : 2e-6)) ? 0 : 1;
     }
 

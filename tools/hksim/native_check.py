@@ -725,6 +725,8 @@ class Native:
                            (0x10d7e7d, 0x10d8b10), (0x10d8434, 0xc02bd0), (0x10d8459, 0xb8a530),
                            (0xb8a63f, 0xb860f0), (0xb8a65f, 0xb67210), (0x10d8469, 0x10d9820),
                            (0x10d848e, 0xb7f200), (0x10d76f1, 0x10d4790),
+                           (0x10d7e7d, 0x10d8b10), (0x10d8c13, 0x10d95f0), (0x10d962e, 0xc03870),
+                           (0x10d8c84, 0x10d7820), (0x10d7982, 0xc05d80), (0x10d79cb, 0x10d5be0),
                            (0x10d431d, 0x10d59b0), (0x10d6e6a, 0xc02dc0), (0x10d6e79, 0xb7f200),
                            (0x10d5c0f, 0xaa6e90), (0x10d5c20, 0xaaf000), (0x10d5c5b, 0xaaeed0),
                            (0x10d5a45, 0xb6dcb0), (0xb6dcc3, 0xb57a30), (0x10d574c, 0x10d4790),
@@ -1438,6 +1440,7 @@ def collect(native, args, output):
     result["toiCasts"] = list(toi_casts(native))
     result["toiFrozen"] = list(toi_casts(native,512,integrated=True))
     result["clockedCasts"] = list(toi_casts(native,512,integrated=True,clocked=True))
+    result["fullCasts"] = list(toi_casts(native,512,integrated=True,clocked=True,full=True))
     result["toiDiscovery"] = list(toi_casts(native,512,listeners=True))
     from native_toi import manifolds as gsk_manifolds, reductions as gsk_reductions
     result["gskManifolds"] = list(gsk_manifolds(native))
