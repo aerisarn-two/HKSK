@@ -121,11 +121,7 @@ public sealed class AxisSweep<T> where T : class
         {
             Span<int> raw = stackalloc int[6];
             insertion.Encode(box, raw);
-            for (int i = 0; i < 3; i++)
-            {
-                keys[i] = (ushort)((raw[i] >> 15) & ~1);
-                keys[i+3] = (ushort)(((raw[i+3] >> 15) + 1) | 1);
-            }
+            IntegerKeys(raw, keys);
             return;
         }
         box.Validate();
@@ -138,6 +134,16 @@ public sealed class AxisSweep<T> where T : class
             static int Key(float x) => (BitConverter.SingleToInt32Bits(Math.Clamp(x, 0, 65532) + 65536) >> 7) & 65535;
             keys[i] = (ushort)(Key(low[i]) & ~1);
             keys[i+3] = (ushort)(Key(high[i]) | 1);
+        }
+    }
+
+    private static void IntegerKeys(ReadOnlySpan<int> raw, Span<ushort> keys)
+    {
+        for (int i = 0; i < 3; i++)
+        {
+            if (raw[i] < 0 || raw[i] > raw[i+3]) throw new ArgumentException("Invalid body grid interval.");
+            keys[i] = (ushort)((raw[i] >> 15) & ~1);
+            keys[i+3] = (ushort)(Math.Min(65535,(raw[i+3] >> 15)+1) | 1);
         }
     }
 
@@ -277,10 +283,25 @@ public sealed class AxisSweep<T> where T : class
     /// transient pair can occur in both lists, even for one moving body.</summary>
     public void Move(T handle, SweepBounds box, List<SweepPair<T>> added, List<SweepPair<T>> removed)
     {
-        int slot = indices[handle];
-        var keys = bounds[slot];
         Span<ushort> next = stackalloc ushort[6];
         Quantize(box, next, true);
+        MoveKeys(handle,next,added,removed);
+    }
+
+    /// <summary>B6D390 → C0B130. Supply six current 31-bit keys in
+    /// body order, without expanding the sweep deltas. Cancel matching
+    /// pairs after the entire island, before dispatching removals.</summary>
+    public void MoveBody(T handle, ReadOnlySpan<int> current, List<SweepPair<T>> added, List<SweepPair<T>> removed)
+    {
+        Span<ushort> next = stackalloc ushort[6];
+        IntegerKeys(current,next);
+        MoveKeys(handle,next,added,removed);
+    }
+
+    private void MoveKeys(T handle, ReadOnlySpan<ushort> next, List<SweepPair<T>> added, List<SweepPair<T>> removed)
+    {
+        int slot = indices[handle];
+        var keys = bounds[slot];
         for (int axis = 0; axis < 3; axis++)
         {
             // Expand before contracting; the other two axes use their

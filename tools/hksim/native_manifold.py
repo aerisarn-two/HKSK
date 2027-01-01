@@ -88,7 +88,7 @@ def lifetimes(native):
             u.mem_write(entry, bytes(64))
             materials = []
             for i, body in enumerate((first, second)):
-                put(body+0x48, "b", -40)
+                put(body+0x40, "b", -32)
                 put(body+0x139, "B", (seed >> (2*i))%4)
                 put(body+0xd2, "Hff", bits(rng.random()) >> 16,
                     rng.choice((0,.009,.01,.217,.5,1,1.3,3,200)), (seed >> 4)*.125 if seed%3 else 0)
@@ -113,8 +113,8 @@ def lifetimes(native):
                         inputs.append([*get(body+0x1c0,"3f"), *get(body+0x230,"3f4x3f")])
                         leaf = body+0x300
                         key = rng.choice((0xffffffff, rng.randrange(256)))
-                        put(leaf+8, "I12xQ", key, body+40)
-                        put(body+48, "I", 100+i)
+                        put(leaf+8, "I12xQ", key, body+32)
+                        put(body+40, "I", 100+i)
                         keys.append([key,100+i])
                     put(point, "8f", k, rng.random(), rng.random(), 0, 0, .6, .8, rng.uniform(-.1,.1))
                     put(native.stack+40, "3Q", output, 0, point)

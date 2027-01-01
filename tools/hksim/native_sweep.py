@@ -10,13 +10,14 @@ from native_machine import STUB
 
 
 @contextmanager
-def sweep(native, bounds, grid):
+def sweep(native, bounds, grid, *, live=False):
     arena = 0x1e40000
     u, put = native.u, native.movement.put
     cursor = bytes(u.mem_read(STUB+32, 8))
     u.mem_map(arena, 0x10000)
     try:
-        put(STUB+32, "Q", native.machine_scratch)
+        if not live:
+            put(STUB+32, "Q", native.machine_scratch)
         p = arena+0x200
         put(p, "8f", *bounds[:3], 0, *bounds[3:], 0)
         native.call(0xc07770, arena, p, p+16, 0)

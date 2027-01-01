@@ -1409,6 +1409,13 @@ bias on a 16-bit grid, so reinserting an object can change its keys.
 This fixture supplies the bounds; it does not cook shapes or apply
 world listeners to the raw crossing lists.
 
+For discrete rigid bodies, `MoveBody` takes the six **current** keys
+from `BodyRefit.Encode`. Unlike `Move`, it reduces the 31-bit keys
+directly. `B6DE30` visits islands in forward order after the reverse
+solver pass. Append crossings in body order and call `CancelPairs` once
+per island. Dispatch removals before additions. The compressed sweep
+expansion bytes do not enlarge these endpoints.
+
 For the attached motion path, use `SweepBounds.Box` for each oriented
 rigid box and `SweepBounds.Capsule` for the controller. A full phantom
 transform store uses half the world's collision tolerance. A position
@@ -2421,7 +2428,7 @@ For an enabled powered or all-bone rigid writer on a direct clip state:
 The live comparisons keep the bodies in the same world through both
 callbacks and supply the `BD72C0` temporary pool. `freeLive`,
 `jointLive`, `jointReports`, `contactLive`, `contactCallbacks` and
-`changingContacts` and `refitContacts` carry the initial bodies
+`changingContacts`, `refitContacts` and `sweptIslands` carry the initial bodies
 across frames; the other cases supply new snapshots.
 The zero-force comparison uses zero delta for full-route calls. The
 motor comparison uses positive steps throughout, including transitions
@@ -4139,6 +4146,7 @@ in memory for comparisons that use several groups together.
 | `B7D190`, `B7D3B0`, `B7D730`, `B8D890`, `AA4190` | [Manifold lifetime](native_manifold.py): 64 managers, 2,754 operations, 1,473 additions including 192 rejected, 1,473 removals, 535 capacity changes and 11,835 retained point records exact. Includes 311 immediate initializations and 970 owner requests. All 256 compact values and 768 neighboring encodings exact. |
 | `B7D3B0`, `B7D730`, `B889C0`, `BC9920` | [Changing contacts](native_registration.py): 480 paired frames, 532 insertions and 468 removals before world markers, including 284 changes on zero-only frames. All 5,120 before/after point properties, 3,309 solved histories, 1,238 manifold records and 960 late publications exact. The supplied schedule varies between zero and five points on the root. Owner services attach the real atom to the island; collision discovery and migration are external. |
 | `B8928B`, `B67210`, `B67BAC` | [Body refit](native_registration.py): 4,952 integrated refits across 480 paired frames, including 1,654 spheres, 1,654 boxes, 1,644 capsules and 312 clamped boxes. All 29,712 current keys, 29,712 expansion bytes and 4,952 shifts exact. Removing the extra observations reproduces `changingContacts` byte for byte. No child shape arrays. |
+| `B6DE30`, `B6D390`, `C0B130`, `C03D90` | [Discrete island sweep](native_registration.py): 619 positive steps, 1,238 four-body batches, 29,712 endpoint keys, 817 removals and 941 additions in exact order. Both agent tracks empty; observed at dispatcher entry. Removing the sweep observations reproduces `refitContacts` byte for byte. |
 | `BF0897`, `AA4D50`, `AA4A50` | [Limited hinges](native_motors.py): 4,096 exact relative rotations, swings and signed angles, including 538 parallel and 278 opposite cases. [Mixed live joints](native_registration.py): 1,920 hinge and 1,920 ragdoll snapshots exact; 122 disabled hinge snapshots retained nonzero angles. |
 | `AC81F5`, `B9A9C0`, `B4F5D0`, `B4F5F0` | [Hard keyframes](native_motors.py): 4,096 isolated velocity pairs and 512 full steps. 827 explicit and 409 reconstructed targets, all 2,048 body velocity pairs and 42 fully keyframed flags exact. |
 | `AC7942`, `B4D3F0`, `B56FD0`, `AC8140` | [Locked drive](native_motors.py): 512 steps, 645 queued motion changes, 239 filter refreshes, 269 constraint changes and 1,023 velocity writes exact. 752 writes used a different body and bone index; 125 steps wrote a body more than once. |

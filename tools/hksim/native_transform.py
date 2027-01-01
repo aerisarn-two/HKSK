@@ -463,7 +463,8 @@ def ragdoll_manager(native, actor, process, middle, high, stubs, gates, feet, re
             scene.hooks.append(u.hook_add(UC_HOOK_CODE, watch, begin=base+r, end=base+r))
         reports = powered == "reports"
         callbacks = powered == "callbacks"
-        refit = powered == "refit"
+        sweep = powered == "sweep"
+        refit = powered == "refit" or sweep
         changing = powered == "changing" or refit
         patches = powered == "patches" or callbacks or changing
         if reports or patches:
@@ -495,6 +496,7 @@ def ragdoll_manager(native, actor, process, middle, high, stubs, gates, feet, re
                         config["callbacks"] = callbacks
                         config["changing"] = changing
                         config["refit"] = refit
+                        config["sweep"] = sweep
                     config["rigid"][1] = "release"
                     config["rigid"][3] = "release"
                     # Longer than the first active interval. With a retained

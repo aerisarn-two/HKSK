@@ -108,7 +108,7 @@ class WorldClock:
         for r in (0xaa2af0, 0xaa2b50, 0xb6e1b0, 0xbc9810):
             stack.callback(u.hook_del, u.hook_add(UC_HOOK_CODE, watch, begin=base+r, end=base+r))
 
-    def free_islands(self, stack, islands, refit=False):
+    def free_islands(self, stack, islands, refit=False, sweep=False):
         """Real B6E1B0 scan, supplied solver memory availability and
         optional B67210 body refit, no collision detection."""
         native, world = self.native, self.physics
@@ -129,6 +129,8 @@ class WorldClock:
             u.reg_write(x.UC_X86_REG_RIP, world+0x2800)
         for r in (0xb67210, 0xb6de30, 0x10d5600):
             if refit and r == 0xb67210:
+                continue
+            if sweep and r == 0xb6de30:
                 continue
             stack.callback(u.hook_del, u.hook_add(UC_HOOK_CODE, skip, begin=base+r, end=base+r))
 
@@ -686,12 +688,13 @@ class FreeRegistration(TimedRegistration):
     targets, but neither island has solver constraints or contacts."""
     integrate = True
     refit = False
+    sweep = False
 
     def __init__(self, native, wrappers, get, stack, seed, hinges):
         super().__init__(native, wrappers, get, stack, seed, hinges)
         put = native.movement.put
         islands = [s+0x5000 for s in self.states]
-        self.clock.free_islands(stack, islands, self.refit)
+        self.clock.free_islands(stack, islands, self.refit, self.sweep)
         put(self.physics+0x20, "4f", .125, -.25, -9.81, 0)
         for island, w in zip(islands, wrappers):
             put(island+0x60, "QI", w+0x8800, 4)
@@ -806,7 +809,7 @@ class ChangingRegistration(JointRegistration):
             put(owner+0x58, "3Q", owner+0x80, owner+0x90, owner+0xa0)
             put(s+0x8908, "Q", owner)
             for ptr in (body, fixed):
-                put(ptr+0x48, "b", -40)
+                put(ptr+0x40, "b", -32)
                 put(ptr+0xd2, "Hff", bits(.125 if seed%2 else 0)>>16, .6, .125 if (seed+i)%3 else 0)
             priority = (seed+4*i)%7
             put(dispatcher+0x278c, "H", priority)
@@ -854,7 +857,7 @@ class ChangingRegistration(JointRegistration):
                     0,0,1,z-.125-(0,.125,-.25)[k%3])
                 put(native.stack+40, "3Q", s+0x8900, 0, point)
                 put(config+0x89, "B", k%2)
-                native.call(0xb7d3b0, mgr, body+40, fixed+40, config)
+                native.call(0xb7d3b0, mgr, body+32, fixed+32, config)
                 ident = native.u.reg_read(x.UC_X86_REG_EAX) & 0xffff
                 assert ident not in ids and ident < 8
                 ids.append(ident)
@@ -904,6 +907,58 @@ class RefitRegistration(ChangingRegistration):
                 put(shape+0x30,"3f4x3f", .125,.1875,.25, -.1875,.25,-.3125)
                 shapes.append([kind,get(body+0x210,"f")[0],get(shape+0x20,"f")[0],
                                *get(shape+0x30,"3f4x3f")])
+
+
+class SweepRegistration(RefitRegistration):
+    """Discrete B6DE30: real batched broadphase update, observe both
+    dispatcher calls without creating agents. Both agent tracks empty."""
+    sweep = True
+
+    def __init__(self, native, wrappers, get, stack, seed, hinges):
+        from native_sweep import sweep
+        super().__init__(native, wrappers, get, stack, seed, hinges)
+        self.clock.start(False, 0, 0, self.tolerance)
+        put, u, base, world = native.movement.put, native.u, native.base, self.physics
+        grid = self.specs[0]["refit"]["grid"]
+        bounds = [-x for x in grid[0]] + list(grid[0])
+        a = stack.enter_context(sweep(native, bounds, grid, live=True))
+        put(world+0x88, "Q", a)
+        put(world+0x41c, "I", 64)
+        put(world+0x2a40, "Q", world+0x2810)
+        handles = [s+0x1044+0x300*j for s in self.states for j in range(4)]
+        p, plus = a+0x200, a+0x3000
+        initial = []
+        for j,h in enumerate(handles):
+            put(plus, "Qii", plus+16, 0, 64)
+            put(p,"8f",j*.125,0,-.25,0,j*.125+.125,.25,.25,0)
+            initial.append(get(p,"3f4x3f"))
+            native.call(0xc08250, a, h, p, plus)
+        self.specs[0]["sweep"] = dict(bounds=bounds,grid=grid,initial=initial)
+        def watch(u, at, size, _):
+            if at == base+0xc0b130:
+                ptr = u.reg_read(x.UC_X86_REG_RDX)
+                batch = [handles.index(h) for h in get(ptr, "4Q")]
+                assert u.reg_read(x.UC_X86_REG_R9D) == 4
+                self.passes[-1].setdefault("sweep", []).append(dict(batch=batch,added=[],removed=[]))
+                return
+            row = self.passes[-1]["sweep"][-1]
+            if at == base+0xb6d6c3:
+                nodes = get(a+0xb0)[0]
+                axes = [get(a+0xc0+16*i)[0] for i in range(3)]
+                row["keys"] = []
+                for j in row["batch"]:
+                    slot = get(handles[j],"I")[0]
+                    y,z,Y,Z,x0,X = get(nodes+slot*24,"6H")
+                    row["keys"].append([get(axis+4*pos,"H")[0] for axis,pos in zip(axes*2,(x0,y,z,X,Y,Z))])
+                return
+            ptr = u.reg_read(x.UC_X86_REG_RDX)
+            count = u.reg_read(x.UC_X86_REG_R8D)
+            assert count <= 64
+            row["removed" if at == base+0xc042b0 else "added"] = [
+                [handles.index(h) for h in get(ptr+16*k,"2Q")] for k in range(count)]
+            u.reg_write(x.UC_X86_REG_RIP, world+0x2800)
+        for r in (0xc0b130,0xb6d6c3,0xc042b0,0xc04200):
+            stack.callback(u.hook_del, u.hook_add(UC_HOOK_CODE,watch,begin=base+r,end=base+r))
 
 
 class ContactRegistration(JointRegistration):

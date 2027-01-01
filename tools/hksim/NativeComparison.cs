@@ -7589,7 +7589,60 @@ internal static class NativeComparison
             { Observers = callbacks?.Observers() };
     }
 
-    private static void CheckRefit(FreeMotion motion, JsonElement spec, int j, JsonElement record,
+    private sealed class LiveBodySweep
+    {
+        private readonly AxisSweep<object> sweep;
+        private readonly object[] handles;
+        public readonly int[][] Keys;
+
+        public LiveBodySweep(JsonElement spec)
+        {
+            sweep = NewSweep<object>(spec);
+            var boxes = spec.GetProperty("initial");
+            handles = new object[boxes.GetArrayLength()];
+            Keys = new int[handles.Length][];
+            for (int j = 0; j < handles.Length; j++)
+            {
+                handles[j] = new();
+                Keys[j] = new int[6];
+                sweep.Add(handles[j],SweepBox(boxes[j]));
+            }
+        }
+
+        public void Update(JsonElement rows, Action<string, double, double, double> check)
+        {
+            int j = 0;
+            foreach (var row in rows.EnumerateArray())
+            {
+                List<SweepPair<object>> added = [], removed = [];
+                var batch = row.GetProperty("batch");
+                for (int k = 0; k < batch.GetArrayLength(); k++, j++)
+                {
+                    if (batch[k].GetInt32() != j) throw new InvalidDataException("Body sweep order.");
+                    sweep.MoveBody(handles[j],Keys[j],added,removed);
+                    var expected = row.GetProperty("keys")[k];
+                    for (int axis = 0; axis < 6; axis++)
+                        check("C0B130 live endpoints",sweep.Endpoints(handles[j])[axis],expected[axis].GetInt32(),0);
+                }
+                AxisSweep<object>.CancelPairs(added,removed);
+                void Pairs(string label, List<SweepPair<object>> actual, JsonElement list)
+                {
+                    if (list.GetArrayLength() != actual.Count) throw new InvalidDataException($"{label} count.");
+                    for (int k = 0; k < actual.Count; k++)
+                    {
+                        if (actual[k] != new SweepPair<object>(handles[list[k][0].GetInt32()],handles[list[k][1].GetInt32()]))
+                            throw new InvalidDataException($"{label} order.");
+                        check(label,Array.IndexOf(handles,actual[k].Moving),list[k][0].GetInt32(),0);
+                    }
+                }
+                Pairs("B6D7D7 live removals",removed,row.GetProperty("removed"));
+                Pairs("B6D8F7 live additions",added,row.GetProperty("added"));
+            }
+            if (j != handles.Length) throw new InvalidDataException("Missing body sweep.");
+        }
+    }
+
+    private static void CheckRefit(FreeMotion motion, JsonElement spec, int j, JsonElement record, int[]? currentKeys,
         Action<string, double, double, double> check)
     {
         var g = spec.GetProperty("grid");
@@ -7609,6 +7662,7 @@ internal static class NativeComparison
         Span<int> keys = stackalloc int[6];
         Span<byte> expansion = stackalloc byte[6];
         refit.Encode(grid,keys,expansion,out int shift);
+        if (currentKeys != null) keys.CopyTo(currentKeys);
         for (int k = 0; k < 6; k++)
         {
             int offset = k < 3 ? k : k+4;
@@ -7743,6 +7797,7 @@ internal static class NativeComparison
         RagdollIsland[]? islands = null;
         LiveJointReports? reports = null;
         LiveContactCallbacks? callbacks = null;
+        LiveBodySweep? bodySweep = null;
         JsonElement rigs = default;
         RagdollRecovery[] recovery = [];
         RagdollMotors[]? motors = null;
@@ -7781,6 +7836,7 @@ internal static class NativeComparison
                         }).ToArray())).ToArray();
                 reports = clock != null && rigs[0].TryGetProperty("reports", out var spec)
                     ? new(spec, motors!) : null;
+                bodySweep = clock != null && rigs[0].TryGetProperty("sweep",out var sweep) ? new(sweep) : null;
                 callbacks = clock != null && rigs[0].TryGetProperty("patches", out var support) &&
                     support[0].TryGetProperty("points", out var slots) && slots[0].TryGetProperty("restitution", out _) ? new() : null;
                 islands = clock != null && rigs[0].TryGetProperty("free", out _)
@@ -7861,7 +7917,7 @@ internal static class NativeComparison
                 {
                     var m = island.Motions[j];
                     if (expected.TryGetProperty("slot", out _) && expected.TryGetProperty("refit",out var refit))
-                        CheckRefit(m,rigs[i].GetProperty("refit"),j,refit[j],check);
+                        CheckRefit(m,rigs[i].GetProperty("refit"),j,refit[j],bodySweep?.Keys[i*4+j],check);
                     var v = expected.GetProperty("velocities")[j];
                     if (m.Frame != ReadBody(expected.GetProperty("bodies")[j]) ||
                         m.Linear != SweepVector(v) || m.Angular != SweepVector(v, 3))
@@ -8187,6 +8243,7 @@ internal static class NativeComparison
                                 CheckIsland(i, expected);
                                 bodies[i] = islands[i].Snapshot(bodies[i], bodies[i].WorldTime);
                             }
+                            bodySweep?.Update(pass.GetProperty("sweep"), check);
                             reports?.Drain(pass, check);
                         }
                     }
@@ -10254,6 +10311,7 @@ internal static class NativeComparison
         ContactLifetimeCases(data.GetProperty("contactLifetimes"), Check);
         RagdollManagerCases(data.GetProperty("changingContacts"), Check);
         RagdollManagerCases(data.GetProperty("refitContacts"), Check);
+        RagdollManagerCases(data.GetProperty("sweptIslands"), Check);
         FeedbackCases(data.GetProperty("feedback"), Check);
         FeedbackCases(data.GetProperty("actionFeedback"), Check);
         FeedbackCases(data.GetProperty("preparedFeedback"), Check);
@@ -10685,7 +10743,7 @@ internal static class NativeComparison
         Console.WriteLine($"PE {data.GetProperty("sha256")}");
         foreach (var (key, stat) in stats)
             Console.WriteLine($"{key}: {stat.Count} comparisons, peak error {stat.Peak:G6}");
-        return stats.Count == (stock ? 909 : 887) && stats.All(s => s.Value.Count > 0 &&
+        return stats.Count == (stock ? 912 : 890) && stats.All(s => s.Value.Count > 0 &&
             s.Value.Peak < (s.Key == "composed clocks" ? 1e-5 : 2e-6)) ? 0 : 1;
     }
 

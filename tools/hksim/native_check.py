@@ -172,6 +172,7 @@ class Native:
                                             ("hkp3AxisSweep", 0x1a0ff38, 6, 0xc07e90),
                                             ("hkp3AxisSweep", 0x1a0ff38, 8, 0xc09300),
                                             ("hkp3AxisSweep", 0x1a0ff38, 11, 0xc0a2f0),
+                                            ("hkp3AxisSweep", 0x1a0ff38, 12, 0xc0b130),
                                             ("hkp3AxisSweep", 0x1a0ff38, 19, 0xc0ce00),
                                             ("hkp3AxisSweep", 0x1a0ff38, 30, 0xc10200),
                                             ("bhkCollisionFilter", 0x1a82618, 1, 0x107c570),
@@ -614,6 +615,8 @@ class Native:
                            (0xb83d09, 0xaa7180), (0xb84023, 0xaa3f40), (0xb840c3, 0xaa7180),
                            (0xb6ce7c, 0xb6e1b0), (0xb6e281, 0xb58080), (0xb6e326, 0xb6e800),
                            (0xb6e5bf, 0xb67210), (0xb8928b, 0xb67210), (0x104b238, 0xb4aff0), (0x104b27a, 0xb4aff0),
+                           (0xb6df23, 0xb6d390), (0xb6d78c, 0xc03d90), (0xb6d7d7, 0xc042b0),
+                           (0xb6d8f7, 0xc04200), (0xb6e01c, 0xc066e0), (0xb6e02b, 0xc066e0),
                            (0xb6e639, 0xb889c0), (0xb88cf1, 0xb85200), (0xb89270, 0xb860f0),
                            (0xb892a1, 0xb6c6b0), (0xb6cfba, 0xb5c350), (0xb5c38f, 0xb6ac60),
                            (0x104b08f, 0xb6ac60), (0x10d4375, 0xb5c350),
@@ -896,7 +899,7 @@ class Native:
                        (0xb4c000, 0xb50000), (0x19eb000, 0x19ec000),
                        (0xb56000, 0xb58000), (0xb5d000, 0xb5e000), (0x104f000, 0x1050000),
                        (0x1a82000, 0x1a83000),
-                       (0xc07000, 0xc0d000), (0xc10000, 0xc17000), (0xc1e000, 0xc1f000),
+                       (0xc06000, 0xc0d000), (0xc10000, 0xc17000), (0xc1e000, 0xc1f000),
                        (0xc1f000, 0xc29000),
                        (0x1a0f000, 0x1a11000), (0x20c6000, 0x20c7000), (0xaa9000, 0xaaa000),
                        (0x7e9000, 0x7ea000),
@@ -1333,6 +1336,7 @@ def collect(native, args, output):
     result["contactLifetimes"] = list(lifetimes(native))
     result["changingContacts"] = list(synced(native, ragdoll=True, managed=True, powered="changing"))
     result["refitContacts"] = list(synced(native, ragdoll=True, managed=True, powered="refit"))
+    result["sweptIslands"] = list(synced(native, ragdoll=True, managed=True, powered="sweep"))
     from native_channels import channels
     result["channels"] = list(channels(native))
     from native_channels import bindings
