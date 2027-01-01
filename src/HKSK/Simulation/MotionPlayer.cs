@@ -445,9 +445,10 @@ public sealed class MotionPlayer
             if (layers[i].RepeatedBy == null) layers[i].Tree?.SetSuppression(suppressed[i]);
         for (int i = layers.Count - 1; i >= 0; i--)
         {
-            foreach (var child in layers[i].Machines)
+            for (int j = 0; j < layers[i].Machines.Length; j++)
             {
-                if (suppressed[i > 0 && layers[i].Tree?.TookMachine == true ? i-1 : i]) break;
+                if (suppressed[i > 0 && layers[i].Tree?.Transferred(j) == true ? i-1 : i]) continue;
+                var child = layers[i].Machines[j];
                 int local = child.Events.Local(global);
                 changed |= child.Player.DispatchModifiers(global, local, trace, out var descendant);
                 ChildDispatch? delivery = local < 0 ? descendant : child.Dispatch(local) with { Child = descendant };
@@ -987,14 +988,9 @@ public sealed class MotionPlayer
         }
         if (initial.Tree is { } tree)
         {
-            if (!tree.TookMachine && !tree.MachineLast)
-                foreach (var arm in tree.Machines) NotifyInitial(arm.Player.layers[^1]);
+            tree.NotifyInitial(arm => NotifyInitial(arm.Player.layers[^1]),
+                shared != null ? null : clip => { if (clip != retained) ActivationChanged?.Invoke(clip, true); });
             foreach (var (clip, seconds) in tree.MachineSeeks) Seeked?.Invoke(clip, seconds);
-            if (shared == null)
-                foreach (int i in tree.Current.Active)
-                    if (tree.ClipAt(i) != retained) ActivationChanged?.Invoke(tree.ClipAt(i), true);
-            if (tree.MachineLast)
-                foreach (var arm in tree.Machines) NotifyInitial(arm.Player.layers[^1]);
             foreach (var seek in tree.Current.Seeks) Seeked?.Invoke(tree.ClipAt(seek.Child), seek.Seconds);
         }
         else ActivationChanged?.Invoke(initial.Clip, true);
@@ -1395,18 +1391,17 @@ public sealed class MotionPlayer
             float step = clipSteps[i];
             bool mutedLayer = suppressed[i], retiring = retiringBranch || i < retire;
             bool? overlayMute = layer.CarriedOverlay == null ? null : suppressed[i-1];
-            var transferredFrom = i > 0 && layer.Tree?.TookMachine == true ? layers[i-1].Tree : null;
-            if (transferredFrom != null) mutedLayer = suppressed[i-1];
+            bool mutedSource = i > 0 && suppressed[i-1];
             void AdvanceMachine(int j)
             {
                 var child = layer.Machines[j];
                 child.Player.Seeked = Seeked;
                 // AF175D prefers the synchronized wrapper edge. AF1732
                 // keeps the last parent's suppression on a transferred arm.
-                float childStep = transferredFrom?.WrappedMachine == true
-                    ? transferredFrom.MachineStep(0, zeroGraphStep) : layer.Tree?.MachineStep(j, zeroGraphStep) ?? step;
+                float childStep = layer.Tree?.MachineStep(j, zeroGraphStep) ?? step;
+                bool mutedChild = i > 0 && layer.Tree?.Transferred(j) == true ? mutedSource : mutedLayer;
                 bool leaving = !retiring && layer.Tree?.LeavingSelectedMachine() == true;
-                var pose = child.Advance(childStep, frameTime ?? (float)dt, mutedLayer, retiring || leaving,
+                var pose = child.Advance(childStep, frameTime ?? (float)dt, mutedChild, retiring || leaving,
                     updates, CueRaised, deferRetirement: layer.Tree != null, overlaySuppressed: overlayMute, wrapper: wrapper);
                 events.AddRange(pose.Crossings);
             }

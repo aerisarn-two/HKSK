@@ -1,0 +1,13 @@
+{
+  "steps": 1623,
+  "channels": ["Speed", "Direction", "TurnDelta", "bMirroredAttack", "iCharacterSelector"],
+  "external": ["attackStart_Attack2", "idleGrazing", "idleHeadshake", "idlePawing"],
+  "externalAt": { "2365": "IdleStop" },
+  "actions": {
+    "MoveStart": "moveStart",
+    "MoveStop": "moveStop",
+    "MoveForward": "moveForward",
+    "MoveBackward": "moveBackward"
+  },
+  "outputs": ["iSyncIdleLocomotion", "iSyncForwardState", "IsAttacking", "turnSpeedMult"]
+}

@@ -94,7 +94,7 @@ order, subject generation and final clock. Machine and clip names must
 be unambiguous. Event clones resolve against the preceding frame or,
 for entering machines, the next frame.
 
-Supply the graph RNG word, effective frame deltas (from the stream),
+Use the graph RNG seed and effective frame deltas from the stream,
 named scalar `channels` and immediate root notifications (`external`
 or a channel action mapped to its resolved IDLE). Action completion
 writes the sync variables. Only the first machine delivery of each
@@ -116,14 +116,28 @@ not channel sampling, event payload contents, pose generation accuracy,
 world movement or unobserved vector components.
 
 HorseProject `stream-f3tlw774` uses [horse-stream.json](cases/horse-stream.json).
-The first 111 steps include four simultaneous controls, the attack,
-eight held updates, locomotion and return to idle. All 622 state
-observations, 306 clip bindings and clocks, 109 machine deliveries and
-444 output words match. HLE v1 does not record the RNG word: seed 593
+The first 452 steps include four simultaneous controls, the attack,
+eight held updates, locomotion, headshake and pawing. All 3,223 state
+observations, 1,421 clip bindings and clocks, 164 machine deliveries and
+1,808 output words match. This older recording lacks RNG signals: seed 593
 was **calibrated** to reproduce the first two tail/head selections
 (3/0 and 5/3). Those choices are inputs, not seed validation. The first
 idle entry's `HorseIdle` is cleared at activation, but the next entry's
 notification is delivered after update 93.
+
+HorseProject `stream-9o9fmdo1` uses [horse-rng-stream.json](cases/horse-rng-stream.json).
+Omit `randomState` to take the initial seed from `randomState.before`.
+Join the actor, generation and step; `.after` is an assertion on each
+pre-pump word, never an input. Use `externalAt` to identify a specific
+immediate notification by publication number when the same name is also
+generated. `IdleStop` at 1271 comes from the FIFO; 2365 is supplied.
+One saved machine can move between descriptor positions in independent
+fixed blenders during a fade. Its incoming arm owns the continued clock
+and descendants while the outgoing mask still consumes the same pose.
+During the headshake the tail advances once; the outgoing head retires.
+Seed 761373157 reproduced all 1,623 random words (18 draws), 13,744
+state IDs and ages, 6,219 clip bindings and clocks, 572 machine deliveries,
+19 state changes and 6,492 independent outputs exactly.
 
 <a id="single-machine-event-replay"></a>
 ### Machine event replay

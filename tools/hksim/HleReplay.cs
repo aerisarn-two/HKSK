@@ -8,8 +8,8 @@ using HKX2;
 /// actor inputs are imported. State and clip observations are assertions.</summary>
 internal static class HleReplay
 {
-    internal sealed record Inputs(int Steps, uint RandomState, string[] Channels, string[] External,
-        Dictionary<ChannelAction,string> Actions, string[] Outputs);
+    internal sealed record Inputs(int Steps, uint? RandomState, string[] Channels, string[] External,
+        Dictionary<ChannelAction,string> Actions, string[] Outputs, Dictionary<int,string>? ExternalAt = null);
     private enum NodeKind { Machine = 1, Clip = 2 }
     private const string Skyrim17104 = "30af638e6b0fa0d310985eb71e97e77bd5a0c3b22a6bf47baffcd59ed1a12ac7";
     private readonly record struct Visit(string Machine, int Local, int? Target);
@@ -56,7 +56,8 @@ internal static class HleReplay
             }
         }
         var project = new SkyrimProject(actor);
-        var (player,words) = project.Machine(null,[],[],plan.RandomState,Path.Combine(meshes,SkyrimCache.SpeedDataFileName),
+        uint seed = plan.RandomState ?? ReadSeed(path);
+        var (player,words) = project.Machine(null,[],[],seed,Path.Combine(meshes,SkyrimCache.SpeedDataFileName),
             activation: GraphActivation.Skyrim);
         var channels = plan.Channels.Select(n => words.IndexOf(n)).ToArray();
         if (channels.Any(i => i < 0 || words.TypeOf(i) is < VariableType.VARIABLE_TYPE_BOOL or > VariableType.VARIABLE_TYPE_REAL))
@@ -82,7 +83,8 @@ internal static class HleReplay
         {
             [name] = actionList.Select(k => new ActionIdle(plan.Actions[k])).ToArray()
         }, id => Array.IndexOf(actionList,(ChannelAction)id));
-        int deliveries = 0, visits = 0, transitions = 0;
+        int deliveries = 0, visits = 0, transitions = 0, randomWords = 0, scheduled = 0;
+        Dictionary<(string Actor,int Token,int Step),JsonElement> random = [];
         string? form = null;
         int token = 0, order = 0, steps = 0, states = 0, clocks = 0, notifications = 0, zeros = 0;
         bool complete = false;
@@ -100,6 +102,9 @@ internal static class HleReplay
                 throw new InvalidDataException($"Missing HLE publication {order}.");
             if (type == "signal")
             {
+                if (steps < plan.Steps && row.GetProperty("kind").ValueEquals("randomState"))
+                    random.Add((row.GetProperty("actor").GetString()!,row.GetProperty("clone").GetInt32(),
+                        row.GetProperty("key").GetInt32()),row);
                 if (form != null && row.GetProperty("actor").ValueEquals(form) && row.GetProperty("kind").ValueEquals("event")
                     && (steps < plan.Steps || pending.Count > 0))
                 {
@@ -107,7 +112,11 @@ internal static class HleReplay
                     int id = row.GetProperty("key").GetInt32();
                     int owner = row.GetProperty("owner").GetInt32();
                     if (eventNames[owner-1][id] != eventName) throw new InvalidDataException("Local event ID mismatch.");
-                    if (pending.Count == 0 && external.ContainsKey(eventName))
+                    bool immediate = plan.ExternalAt?.ContainsKey(order) == true;
+                    if (immediate && (pending.Count > 0 || plan.ExternalAt![order] != eventName))
+                        throw new InvalidDataException($"Publication {order}: expected an immediate {plan.ExternalAt![order]}.");
+                    if (immediate) scheduled++;
+                    if (pending.Count == 0 && (external.ContainsKey(eventName) || immediate))
                     {
                         if (actionIds.TryGetValue(eventName,out int action))
                         {
@@ -133,7 +142,11 @@ internal static class HleReplay
                 continue;
             }
             if (type != "frame") throw new InvalidDataException($"Unexpected record {type}.");
-            if (!row.GetProperty("subject").GetBoolean()) continue;
+            if (!row.GetProperty("subject").GetBoolean())
+            {
+                random.Remove((row.GetProperty("actor").GetString()!,row.GetProperty("graph").GetInt32(),row.GetProperty("step").GetInt32()));
+                continue;
+            }
             if (pending.Count != 0) throw new InvalidDataException($"Step {steps}: extra delivery {pending.Peek()}.");
             if (steps == plan.Steps)
             {
@@ -175,10 +188,13 @@ internal static class HleReplay
                 deliveries++;
             }
         }
-        if (!complete || rows.MoveNext() || steps != plan.Steps || pending.Count != 0 || entering.Count != 0)
+        if (scheduled != (plan.ExternalAt?.Count ?? 0))
+            throw new InvalidDataException("A scheduled notification did not match a subject delivery in the requested prefix.");
+        if (!complete || rows.MoveNext() || steps != plan.Steps || pending.Count != 0 || entering.Count != 0 ||
+            (randomWords != 0 || plan.RandomState == null) && randomWords != steps)
             throw new InvalidDataException("Incomplete HLE recording or step range.");
         return new { project = name, form, token, steps, zeros, notifications, deliveries, visits, transitions, states, clocks,
-            outputWords = steps*outputs.Length, peak, fullGraph = false };
+            seed, randomWords, outputWords = steps*outputs.Length, peak, fullGraph = false };
 
         void Expect(DispatchResult d)
         {
@@ -198,6 +214,13 @@ internal static class HleReplay
         void Observe(JsonElement row)
         {
             clones.Clear();
+            if (random.Remove((form!,token,steps),out var rng))
+            {
+                if (rng.GetProperty("before").GetUInt32() != seed || rng.GetProperty("owner").GetInt32() != 1 ||
+                    rng.GetProperty("after").GetUInt32() != words.Space.RandomState)
+                    throw new InvalidDataException($"Step {steps}: graph RNG {words.Space.RandomState}, expected {rng.GetProperty("after")}.");
+                randomWords++;
+            }
             foreach (int i in outputs)
                 if (unchecked((uint)words.Word(i)) != row.GetProperty("words")[i].GetUInt32())
                     throw new InvalidDataException($"Step {steps}: wrong output {words.NameOf(i)}.");
@@ -258,6 +281,27 @@ internal static class HleReplay
                     throw new InvalidDataException($"Step {steps}: unresolved entering machine {label}.");
             entering.Clear();
         }
+    }
+
+    // The generator's original seed is the only random input. Its current
+    // word, including the first frame's draws, remains an independent check.
+    private static uint ReadSeed(string path)
+    {
+        Dictionary<(string Actor,int Token),uint> seeds = [];
+        foreach (var line in File.ReadLines(path).Skip(1))
+        {
+            var row = JsonSerializer.Deserialize<JsonElement>(line);
+            if (row.TryGetProperty("kind",out var kind) && kind.ValueEquals("randomState"))
+                seeds[(row.GetProperty("actor").GetString()!,row.GetProperty("clone").GetInt32())] =
+                    row.GetProperty("before").GetUInt32();
+            if (row.TryGetProperty("subject",out var subject) && subject.GetBoolean())
+            {
+                if (seeds.TryGetValue((row.GetProperty("actor").GetString()!,row.GetProperty("graph").GetInt32()),out uint seed))
+                    return seed;
+                break;
+            }
+        }
+        throw new InvalidDataException("No graph RNG signal. Supply randomState for older captures.");
     }
 
     // HLE sources use section-relative offsets, not the order of the

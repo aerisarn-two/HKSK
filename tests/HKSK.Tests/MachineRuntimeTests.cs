@@ -666,6 +666,44 @@ public sealed class MachineRuntimeTests
     }
 
     [Fact]
+    public void MixedFadeTransfersOnlyTheCommonMachineWhenItsIndexChanges()
+    {
+        var root = Machine(new Edge { m_eventId = 7, m_toStateId = 1,
+            m_transition = new hkbBlendingTransitionEffect { m_duration = .25f } });
+        var shared = Machine();
+        var outgoing = Machine();
+        shared.m_name = "shared";
+        outgoing.m_name = "outgoing";
+        shared.m_states[0].m_generator!.m_name = "kept";
+        outgoing.m_states[0].m_generator!.m_name = "retired";
+        static hkbBlenderGenerator Mix(params hkbGenerator[] children) => new()
+        {
+            m_indexOfSyncMasterChild = -1,
+            m_children = children.Select(g => new hkbBlenderGeneratorChild
+                { m_generator = g, m_weight = 1, m_worldFromModelWeight = 1 }).ToArray()
+        };
+        root.m_states[0].m_generator = Mix(shared, outgoing, new hkbClipGenerator { m_name = "old" });
+        root.m_states[1].m_generator = Mix(new hkbClipGenerator { m_name = "new" }, shared,
+            new hkbClipGenerator { m_name = "base" });
+        var rig = new Skeleton { Name = "test", Bones = [new Bone("root", -1, BoneTransform.Identity)] };
+        var player = new MachinePlayer(root, Variables.Empty, c => new(c.m_name, rig, new()
+        {
+            Duration = 1, TrackCount = 1, FrameCount = 2, FrameDuration = 1,
+            Transforms = [BoneTransform.Identity, BoneTransform.Identity]
+        }), int.Parse);
+        player.Step(.125f, []);
+        var fade = player.Step(.125f, [7]);
+        Assert.Equal(["new", "kept", "base", "retired", "old"], fade.ClipUpdates.Select(u => u.Clip));
+        Assert.Equal(["shared", "outgoing"], fade.NestedUpdates.Select(u => u.Machine));
+        Assert.DoesNotContain(fade.NestedLifetimes, l => l.Machine == "shared");
+        player.Step(.125f, []);
+        var stable = player.Step(.125f, []);
+        Assert.Equal(["new", "kept", "base"], player.ActiveClocks.Select(c => c.Clip));
+        Assert.Equal(.5f, player.ActiveClocks.Single(c => c.Clip == "kept").Local);
+        Assert.Equal("shared", Assert.Single(stable.NestedUpdates).Machine);
+    }
+
+    [Fact]
     public void ParallelMachinesUseTheLastDescriptorForEntryAndTheFirstForTiming()
     {
         var root = Machine(new Edge { m_eventId = 7, m_toStateId = 1, m_flags = 8192, m_toNestedStateId = 2 });

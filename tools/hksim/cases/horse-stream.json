@@ -1,5 +1,5 @@
 {
-  "steps": 111,
+  "steps": 452,
   "randomState": 593,
   "channels": ["Speed", "Direction", "TurnDelta", "bMirroredAttack", "iCharacterSelector"],
   "external": ["attackStart_Attack2", "idleGrazing", "idleHeadshake", "idlePawing"],

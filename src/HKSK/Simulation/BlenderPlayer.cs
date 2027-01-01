@@ -176,16 +176,19 @@ public sealed partial class BlenderPlayer
     {
         public NestedMachine? Live { get; private set; }
         public bool Borrowed { get; private set; }
-        public bool Transferred { get; private set; }
+        public MachineArm? Previous { get; private set; }
+        public hkbStateMachine Saved => saved;
 
-        public void TakeOver(BlenderPlayer old)
+        public void TakeOver(MachineArm old)
         {
-            if (entry != null || old.Machine is not { } target || !ReferenceEquals(saved, target.Saved))
+            if (entry != null || old.Borrowed || old.Live is not { } target || !ReferenceEquals(saved, target.Saved))
                 throw new NotSupportedException($"Expected an unforced transfer of {Name}.");
             Live = target;
-            Transferred = true;
-            old.arms[0].Borrowed = true;
-            old.Machines = [];
+            // Transfers start from a stable layer. Its predecessor has
+            // retired; don't retain every earlier blender through this arm.
+            old.Previous = null;
+            Previous = old;
+            old.Borrowed = true;
         }
         public void BorrowSwitchTarget(NestedMachine owner)
         {
@@ -322,13 +325,19 @@ public sealed partial class BlenderPlayer
     private readonly MachineArm[] arms;
     private bool MachinePair => arms.Length == 2 && root.Children is [MachineArm, MachineArm];
     internal bool Directional { get; }
-    private MachineArm[] liveDirections = [];
+    private MachineArm[] liveArms = [];
     internal bool PublishesMachineClock => MachinePair || Directional || arms.Length > 0 && (root.Selector != null || root.Master == 0 || root.Split);
     private bool Parallel => MachinePair && root.Selector == null;
     private MachineArm FirstLiveArm => arms[MachinePair && !Parallel ? root.Slots[0] : 0];
     internal NestedMachine[] Machines { get; private set; } = [];
-    internal bool TookMachine => arms is [{ Transferred: true }];
-    internal bool WrappedMachine => arms is [{ Wrapper: not null }];
+    internal bool TookMachine => liveArms.Any(arm => arm.Previous?.Live != null);
+    internal bool Transferred(int index) => liveArms[index].Previous?.Live != null;
+    internal void NotifyInitial(Action<NestedMachine> activate, Action<MotionClip>? clip)
+    {
+        foreach (var node in active)
+            if (node is MachineArm { Borrowed: false, Previous: null, Live: { } child }) activate(child);
+            else if (node is Leaf leaf) clip?.Invoke(leaf.Clip);
+    }
     internal List<(MotionClip Clip, float Seconds)> MachineSeeks { get; } = [];
     private void RecordSeek(MotionClip clip, float seconds) => MachineSeeks.Add((clip, seconds));
     private readonly Func<hkbModifierGenerator, Skeleton, StateModifiers>? createModifiers;
@@ -482,9 +491,9 @@ public sealed partial class BlenderPlayer
         node is hkbManualSelectorGenerator or hkbBlenderGenerator or BSCyclicBlendTransitionGenerator or BSBoneSwitchGenerator;
 
     internal static bool TransfersMachine(BlenderPlayer old, hkbGenerator next) =>
-        !ReferenceEquals(old.SavedRoot, next) && ActiveGenerators.IndependentPair(next) &&
-        ActiveGenerators.IndependentPair(old.SavedRoot) && old.Machines is [var live] &&
-        ReferenceEquals(live.Saved, ActiveGenerators.NestedTarget(next));
+        !ReferenceEquals(old.SavedRoot, next) && next is hkbBlenderGenerator to && ActiveGenerators.FixedSlots(to) &&
+        old.SavedRoot is hkbBlenderGenerator from && ActiveGenerators.FixedSlots(from) &&
+        to.m_children.Any(c => old.Machines.Any(m => ReferenceEquals(m.Saved, ActiveGenerators.Unwrap(c.m_generator))));
 
     public static BlenderPlayer FromGenerator(hkbGenerator root, Variables variables,
         Func<hkbClipGenerator, MotionClip> resolve, RagdollInput? ragdoll = null, Properties? properties = null) =>
@@ -683,9 +692,15 @@ public sealed partial class BlenderPlayer
             return branch;
         }
         var top = (Branch)Visit(root, null, -1);
-        if (owner is { ActiveTransitions: 0, DestinationTree: { } old } &&
-            machines is [var arm] && TransfersMachine(old, root))
-            arm.TakeOver(old);
+        if (owner is { ActiveTransitions: 0, DestinationTree: { } old } && TransfersMachine(old, root))
+        {
+            // Same saved machine, possibly a different descriptor index.
+            // Keep the live subtree; the two poses still use separate masks.
+            foreach (var arm in machines)
+                if (old.liveArms.SingleOrDefault(a => ReferenceEquals(a.Saved, arm.Saved)) is { } source)
+                    arm.TakeOver(source);
+            old.RefreshMachines();
+        }
         bool transfer = root is hkbManualSelectorGenerator manual && machines.Count == 1 &&
             manual.m_generators.Contains(targetMachine!) && !manual.m_generators.Any(g => ActiveGenerators.OverlayBasis(g) != null) &&
             targetMachine!.m_states.Any(s =>
@@ -886,7 +901,8 @@ public sealed partial class BlenderPlayer
     // immediately above the machine maps it using the child's last clock.
     internal float MachineStep(int index, bool zeroGraphStep = false)
     {
-        var arm = Directional ? liveDirections[index] : index == 0 ? FirstLiveArm : arms[index];
+        var arm = liveArms[index];
+        if (arm.Previous is { Wrapper: not null, Live: not null } previous) arm = previous;
         return arm.Modifiers?.MapStep(arm.Step, arm.Live!.Player.PublishedClock, [], zeroGraphStep) ?? arm.Step;
     }
 
@@ -1446,11 +1462,11 @@ public sealed partial class BlenderPlayer
         Rebuild(root, next, order, shared);
         if (Directional)
         {
-            liveDirections = next.OfType<MachineArm>().ToArray();
-            Machines = Array.ConvertAll(liveDirections, arm => arm.Live!);
+            liveArms = next.OfType<MachineArm>().ToArray();
+            Machines = Array.ConvertAll(liveArms, arm => arm.Live!);
             if (Machines.Select(m => m.Player.Destination).Distinct().Count() != Machines.Length)
                 throw new NotSupportedException($"Shared directional clips on {root.Name}.");
-            foreach (var arm in liveDirections)
+            foreach (var arm in liveArms)
                 if (arm.Fresh) activation?.Invoke(arm.Live!.Player.Destination!, true);
         }
         if (MachineLast && activation != null)
@@ -1469,8 +1485,7 @@ public sealed partial class BlenderPlayer
         active = next;
         if (!Directional && arms.Length > 0)
         {
-            var live = active.OfType<MachineArm>().Where(a => !a.Borrowed).Select(a => a.Live!);
-            if (!live.SequenceEqual(Machines)) Machines = live.ToArray();
+            RefreshMachines();
             if (Machines.Length > 1)
             {
                 HashSet<MotionClip> seen = [];
@@ -1480,6 +1495,14 @@ public sealed partial class BlenderPlayer
             }
         }
         shared?.Include(this);
+    }
+
+    private void RefreshMachines()
+    {
+        var owned = active.OfType<MachineArm>().Where(a => !a.Borrowed);
+        if (owned.SequenceEqual(liveArms) && liveArms.Select(a => a.Live).SequenceEqual(Machines)) return;
+        liveArms = owned.ToArray();
+        Machines = Array.ConvertAll(liveArms, a => a.Live!);
     }
 
     internal void Join(SharedLeaves shared)
