@@ -8,6 +8,38 @@ from native_modifiers import scalar_settings
 from native_speed import ScalarProbe
 
 
+class StepProbe(ScalarProbe):
+    kinds = [4, 4, 4, 4, 0]
+    initial_words = ("ffffi", 0, .2, 0, .25, 1)
+    vtable, flags = 0x1a04478, 2
+
+    def fields(self, put, node, spec, i):
+        put(node+0x30, "Q", 2)
+        put(node+0x50, "f", spec["timeStep"]+i)
+        return [(3, "timeStep"), (4, "enable")][:2 if spec["enableLeaf"] else 1]
+
+    def __init__(self, native, graph, states, spec, clips):
+        super().__init__(native, graph, states, spec, clips)
+        at = native.base+0xbb80d5
+        self.hooks.append(native.u.hook_add(UC_HOOK_CODE, self.observe_sample, begin=at, end=at))
+
+    def observe_sample(self, u, address, size, data):
+        node = u.reg_read(x.UC_X86_REG_RCX)
+        self.samples.append([self.names[node], *struct.unpack("<I", u.mem_read(node+0x50, 4))])
+
+
+def time_steps(native):
+    for gate, enabled, fade, clone in itertools.product((None, True, False), (False, True), (0, .25), (True, False)):
+        spec = dict(timeStep=-.125, enableLeaf=enabled, clone=clone)
+        if gate is not None:
+            spec["gate"] = [7, 8, gate]
+        events = {0: [7], 2: [8, 7], 4: [1, 7], 6: [1, 7], 10: [8], 11: [7], 14: [1, 7]}
+        frames = [(events.get(i, []), [1/30, 1/60, .0625, .012][i%4],
+                   [0, 0, 0, int(i not in (1, 5, 9, 10))]) for i in range(20)]
+        yield graph_steps(native, [(0, 12), (.125, 18)], frames, [0, .2, .125, .25],
+                          seconds=fade, modifiers=spec)
+
+
 class InterpProbe(ScalarProbe):
     kinds = [4, 4, 4, 4, 0]
     initial_words = ("ffffi", 0, .2, 0, .25, 1)

@@ -21,6 +21,7 @@ public readonly record struct DampingWrite(string Modifier, ModifierPass Pass, s
 public readonly record struct VectorDampingWrite(string Modifier, ModifierPass Pass, string Variable,
     Vector4 Value, Vector4? RawVector, Vector4 ErrorSum, Vector4 PreviousError);
 public readonly record struct InterpolationInput(float Source, float Target, float Gain, float Delta);
+public readonly record struct TimeStepWrite(string Modifier, ModifierPass Pass, string Variable, float Value);
 public readonly record struct InterpolationWrite(string Modifier, ModifierPass Pass, string Variable,
     float Value, InterpolationInput? Input);
 public enum EnableOperation { Copy, Activate, Deactivate }
@@ -516,6 +517,32 @@ internal sealed class StateModifiers
                     };
                     break;
                 }
+                case BSGetTimeStepModifier step when context != null:
+                {
+                    int output = Binding("timeStep", VariableType.VARIABLE_TYPE_REAL);
+                    if (output < 0) break;
+                    if (!ModifierContext.SavedSkipGenerate(step))
+                        throw new NotSupportedException($"Expected generation skip on {node.m_name}.");
+                    // BB8110 copies the stored value. Only BB80D0 replaces
+                    // it, with this modifier record's own mapped update step.
+                    float value = 0;
+                    leaves.Add((pass, _, _) =>
+                    {
+                        if (pass == ModifierPass.Activate) value = context.InitialOutput(step, step.m_timeStep);
+                    });
+                    actions += (pass, delta, _, publish) =>
+                    {
+                        if (pass == ModifierPass.Update)
+                        {
+                            value = delta;
+                            context.SaveOutput(step, value);
+                        }
+                        if (!publish) return;
+                        words.Set(output, value);
+                        context.TimeStepWrites.Add(new(node.m_name, pass, words.NameOf(output), value));
+                    };
+                    break;
+                }
                 case BSInterpValueModifier interp when context != null:
                 {
                     int source = Binding("source", VariableType.VARIABLE_TYPE_REAL);
@@ -775,7 +802,7 @@ internal sealed class StateModifiers
                     ExclusiveNodes.Remove(latch);
                     // B03E71 executes once per surviving wrapper, not per
                     // active modifier record. AEF0C8 copies its outputs again.
-                    if (actions != null && (latch.m_userData & 2) == 0)
+                    if (actions != null && !ModifierContext.SavedSkipGenerate(latch))
                         scope.Generators.Add(() =>
                         {
                             if (context.GenerateLatch(latch)) actions(ModifierPass.Generate, 0, false, true);

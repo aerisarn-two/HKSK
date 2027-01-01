@@ -445,6 +445,7 @@ try
                             errorSum = Quad(w.ErrorSum), previousError = Quad(w.PreviousError)
                         }),
                         interpolationWrites = step?.InterpolationWrites ?? machine.InitialInterpolationWrites,
+                        timeStepWrites = step?.TimeStepWrites ?? machine.InitialTimeStepWrites,
                         twists = step?.Twists ?? [],
                         turns = (step?.Turns ?? []).Select(t => new { t.Modifier, t.Radians, world = Transform(t.World) }),
                         limbs = step?.Limbs ?? [],

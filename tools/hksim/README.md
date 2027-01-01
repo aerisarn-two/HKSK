@@ -797,7 +797,7 @@ a direct clip, a supported blender/selector tree or a child machine.
 Use a timer, `BSIsActiveModifier`,
 `hkbEvaluateExpressionModifier`, `BSModifyOnceModifier`, `BSEventEveryNEventsModifier`,
 `BSEventOnDeactivateModifier`, `BSEventOnFalseToTrueModifier`,
-`BSSpeedSamplerModifier`, `BSInterpValueModifier`, `hkbDampingModifier`, `hkbTwistModifier`,
+`BSSpeedSamplerModifier`, `BSInterpValueModifier`, `BSGetTimeStepModifier`, `hkbDampingModifier`, `hkbTwistModifier`,
 `hkbRotateCharacterModifier`, `BSLookAtModifier`, `BSLimbIKModifier`,
 `hkbKeyframeBonesModifier`, `hkbRigidBodyRagdollControlsModifier`, `hkbPoweredRagdollControlsModifier`,
 `hkbGetUpModifier`, `BSRagdollContactListenerModifier`, `hkbFootIkControlsModifier`, `hkbFootIkModifier`
@@ -806,6 +806,13 @@ across active branches except for fixed-enabled `BSIsActiveModifier` nodes
 directly owned by wrappers, and fixed, enabled, unbound ragdoll drives
 and keyframe masks without target rows in cloned graphs. The replay rejects unsupported modifiers,
 event payloads, bit fields and property bindings other than BOOL `enable` and REAL foot control gains.
+
+`BSGetTimeStepModifier.timeStep` is a REAL output (`19FE708`, `AFFBEC`).
+`BB8110` copies its stored value on cloning. `BB80D0` writes the mapped
+record delta, which need not equal the enclosing graph step. Use the
+stock generation-skip flag. `native_interp.time_steps` compares 24
+cloned and in-place schedules, 480 frames, 652 mapped updates and
+948 ordered writes after initialization, including cuts, fades and gates.
 
 For `BSLimbIKModifier`, pass `limbScene` to `MachinePlayer`. It receives
 the whole cast batch's bounds in Havok units. Return a `LimbBatch` with

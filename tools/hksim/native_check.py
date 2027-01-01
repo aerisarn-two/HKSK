@@ -332,6 +332,7 @@ class Native:
             ("hkbFootIkControlsModifier", 0x19e03e8, 0xb0a710, 0xb0a750, 0xad20e0),
             ("BSRagdollContactListenerModifier", 0x1a03038, 0xbb1fa0, 0xbb2370, 0xbb1fc0),
             ("BSInterpValueModifier", 0x1a04548, 0xbb8310, 0xbb8320, 0xad20e0),
+            ("BSGetTimeStepModifier", 0x1a04478, 0xad20d0, 0xbb80d0, 0xad20e0),
             ("BSLimbIKModifier", 0x1a046e8, 0xbb8860, 0xbb8920, 0xbb8870),
             ("BSLookAtModifier", 0x1a04898, 0xbb9d90, 0xbba0b0, 0xbb9f00),
         ):
@@ -348,6 +349,7 @@ class Native:
         for table, slot, function in ((0x1a080c8, 1, 0xbdd870), (0x1a04d08, 12, 0xbbb9d0),
                                       (0x1a04618, 12, 0xbb85d0), (0x1a04618, 23, 0xae6ff0),
                                       (0x1a04898, 23, 0xbba0c0),
+                                      (0x1a04478, 12, 0xbb8080), (0x1a04478, 23, 0xae6ff0),
                                       (0x1a046e8, 12, 0xbb88d0), (0x1a046e8, 23, 0xbb8930),
                                       (0x18eab58, 1, 0x5527c0), (0x18eab58, 2, 0x5527d0),
                                       (0x18eab58, 3, 0x552a10), (0x18eab48, 0, 0x552df0),
@@ -639,6 +641,7 @@ class Native:
                            (0xbf54b5, 0xbf57d0), (0xbf54c3, 0xbf5a40), (0xbf5a04, 0xaa4730),
                            (0xbf5569, 0xbf57d0), (0xbf5577, 0xbf5a40), (0xbf5bf2, 0xaa4730),
                            (0xbb82fe, 0xbb8370), (0xbb8380, 0xadbd30), (0xbb8340, 0xbbea80),
+                           (0xbb80f0, 0xadbd30),
                            (0x549996, 0x552760), (0x552a73, 0x107cb70), (0xbb8b1d, 0xad87b0),
                            (0xbb8dd9, 0xaa7390), (0xbb9041, 0xaa7430), (0xbb905d, 0xaa7430),
                            (0xbb91a8, 0xbbea80), (0xbb9206, 0xbf2560), (0xbb93a7, 0xaa46d0),
@@ -1873,7 +1876,8 @@ def collect(native, args, output):
     result["sharedDrives"] = list(native_shared_drives.vectors(native))
     from native_contacts import vectors as contacts
     result["machineContacts"] = list(contacts(native, args.stock))
-    from native_interp import vectors as interpolation
+    from native_interp import vectors as interpolation, time_steps
+    result["timeSteps"] = list(time_steps(native))
     result["machineInterpolation"] = list(interpolation(native, args.stock))
     from native_properties import vectors as properties, linked_vectors
     result["machineProperties"] = list(properties(native, args.stock))

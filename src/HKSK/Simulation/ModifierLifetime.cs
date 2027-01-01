@@ -4,6 +4,9 @@ using HKX2;
 
 namespace HKSK.Simulation;
 
+[Flags]
+internal enum ModifierFlags : ulong { None = 0, SkipUpdate = 1, SkipGenerate = 2 }
+
 internal sealed class ModifierContext(Properties properties, bool cloneModifiers, SpeedProjectBlock? speeds,
     int? ragdollBones, RagdollInput? ragdoll, IEnumerable<int>? bodyMap)
 {
@@ -40,6 +43,7 @@ internal sealed class ModifierContext(Properties properties, bool cloneModifiers
     public List<GetUpSample> GetUps { get; } = [];
     public List<RagdollControls> Drives { get; } = [];
     public List<InterpolationWrite> InterpolationWrites { get; } = [];
+    public List<TimeStepWrite> TimeStepWrites { get; } = [];
     private readonly Dictionary<BSIsActiveModifier, int> latchParents = new(ReferenceEqualityComparer.Instance);
     private readonly HashSet<BSIsActiveModifier> updatedLatches = new(ReferenceEqualityComparer.Instance);
     private readonly HashSet<BSIsActiveModifier> modifiedInPlace = new(ReferenceEqualityComparer.Instance);
@@ -47,7 +51,7 @@ internal sealed class ModifierContext(Properties properties, bool cloneModifiers
     // AEEFE3 tests the original node even when ACE3B0 returned a clone.
     // AE6FF0 sets bit 1 only on the object passed to modify().
     public bool GenerateLatch(BSIsActiveModifier node) =>
-        (node.m_userData & 2) == 0 && (cloneModifiers || modifiedInPlace.Add(node));
+        !SavedSkipGenerate(node) && (cloneModifiers || modifiedInPlace.Add(node));
 
     public void BeginUpdate() => updatedLatches.Clear();
 
@@ -108,9 +112,12 @@ internal sealed class ModifierContext(Properties properties, bool cloneModifiers
 
     public bool SkipUpdate(hkbModifier node) => cloneModifiers
         ? DefaultUpdateOnly(node)
-        : (node.m_userData & 1) != 0 || skipped.Contains(node);
+        : ((ModifierFlags)node.m_userData & ModifierFlags.SkipUpdate) != 0 || skipped.Contains(node);
 
-    public bool SkipGenerate(hkbModifier node) => !cloneModifiers && (node.m_userData & 2) != 0;
+    public static bool SavedSkipGenerate(hkbModifier node) =>
+        ((ModifierFlags)node.m_userData & ModifierFlags.SkipGenerate) != 0;
+
+    public bool SkipGenerate(hkbModifier node) => !cloneModifiers && SavedSkipGenerate(node);
 
     public void DefaultUpdate(hkbModifier node) => skipped.Add(node);
 }

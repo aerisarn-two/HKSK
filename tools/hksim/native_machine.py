@@ -72,6 +72,7 @@ def allocator(native):
                                              (0xb04b5a, 240), (0xb01609, 80)) or (
                 origin == 0xaa3a28 and 512 <= length <= 8192)
             listener = length == 136 and origin == 0xbb1f7a
+            time_step = length == 88 and origin == 0xbb80aa
             # BBAFB0 clones both private modifiers through B08A90, including
             # their arrays and variable-length strings with the AA3A10 header.
             expression = (length, origin) in ((112, 0xbbafe2), (112, 0xb08aba), (32, 0xb080c1)) or (
@@ -85,7 +86,7 @@ def allocator(native):
             collision |= origin == 0xc01ffd and length in (64,128,256,384)
             collision |= (length, origin) == (184, 0xb5ff58)
             collision |= (length, origin) == (320, 0xb61784)  # saved dynamic motion
-            if atom or collision or tag_listener or expression or mirror or trigger_array or pointer_map or listener or matching or pose or look or foot or prediction or length in (8, 16, 56, 96, 104, 128, 160, 192, 256, 304, 384, 512, 768, 1024, 1536):
+            if time_step or atom or collision or tag_listener or expression or mirror or trigger_array or pointer_map or listener or matching or pose or look or foot or prediction or length in (8, 16, 56, 96, 104, 128, 160, 192, 256, 304, 384, 512, 768, 1024, 1536):
                 cursor, = struct.unpack("<Q", u.mem_read(STUB + 32, 8))
                 assert HEAP <= cursor <= HEAP + HEAP_SIZE - length
                 put(STUB + 32, "Q", cursor + ((length + 15) & ~15))
@@ -341,8 +342,10 @@ def graph_steps(native, cues, frames, starts=None, loop=True, rate=1, markers=()
         # all keys, world weights and graph-local REAL bindings.
         slots = [nodes[group]+384+128*slot+0x30 for group, slot in modifiers["arms"]]
         children = [struct.unpack("<Q", u.mem_read(p, 8))[0] for p in slots]
-    if modifiers and any(key in modifiers for key in ("speed", "damping", "interp", "look", "turn")):
-        if "turn" in modifiers:
+    if modifiers and any(key in modifiers for key in ("speed", "damping", "interp", "timeStep", "look", "turn")):
+        if "timeStep" in modifiers:
+            from native_interp import StepProbe as ScalarProbe
+        elif "turn" in modifiers:
             from native_turn import TurnProbe as ScalarProbe
         elif "look" in modifiers:
             from native_look import LookProbe as ScalarProbe

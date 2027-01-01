@@ -102,6 +102,21 @@ internal static class NativeComparison
                 }
             });
         }
+        if (spec.TryGetProperty("timeStep", out var savedStep))
+        {
+            bool enabled = spec.GetProperty("enableLeaf").GetBoolean();
+            var bindings = new hkbVariableBindingSet
+            {
+                m_indexOfBindingToEnable = enabled ? 1 : -1,
+                m_bindings = [new() { m_memberPath = "timeStep", m_variableIndex = 3, m_bitIndex = -1 }]
+            };
+            if (enabled) bindings.m_bindings.Add(new() { m_memberPath = "enable", m_variableIndex = 4, m_bitIndex = -1 });
+            return Wrapped(new BSGetTimeStepModifier
+            {
+                m_enable = true, m_name = index.ToString(), m_userData = 2,
+                m_variableBindingSet = bindings, m_timeStep = savedStep.GetSingle()+index
+            });
+        }
         if (spec.TryGetProperty("interp", out var storedValues))
         {
             var bindings = new hkbVariableBindingSet
@@ -491,9 +506,10 @@ internal static class NativeComparison
             bool vectorDamping = damping && spec.TryGetProperty("vector", out _);
             bool look = wrapped && spec.TryGetProperty("look", out _);
             bool interp = wrapped && spec.TryGetProperty("interp", out _);
+            bool timeStep = wrapped && spec.TryGetProperty("timeStep", out _);
             bool speed = wrapped && spec.TryGetProperty("speed", out _);
             bool turn = wrapped && spec.TryGetProperty("turn", out _);
-            bool scalar = speed || damping || interp || turn;
+            bool scalar = speed || damping || interp || turn || timeStep;
             bool stacked = wrapped && spec.TryGetProperty("depth", out _);
             float[] elapsed = new float[armModifiers ? spec.GetProperty("arms").GetArrayLength() :
                 stacked ? 4 * (spec.GetProperty("depth").GetInt32()-1) : 4];
@@ -1490,7 +1506,7 @@ internal static class NativeComparison
                 }
                 else if (bound || trees && !scalar && !parallel)
                     for (int j = 0; j < variables.Count && j != armOutput; j++) variables.Set(j, frame[2][j].GetSingle());
-                else if (speed || interp)
+                else if (speed || interp || timeStep)
                 {
                     if (speed) variables.Set(0, frame[2][0].GetInt32());
                     else variables.Set(0, frame[2][0].GetSingle());
@@ -1912,6 +1928,20 @@ internal static class NativeComparison
                     // the previous job. Only compare actual generated poses.
                     if (frame[2][3].GetSingle() >= 0)
                         check("58376 damping pose", result.Pose.Local[0].Translation.X, observed[5].GetSingle(), 0);
+                }
+                if (timeStep)
+                {
+                    var observed = row[13];
+                    static uint Bits(TimeStepWrite w) => BitConverter.SingleToUInt32Bits(w.Value);
+                    var stepUpdates = result.TimeStepWrites.Where(w => w.Pass == ModifierPass.Update)
+                        .Select(w => (w.Modifier, Bits(w)));
+                    if (!stepUpdates.SequenceEqual(observed[0].EnumerateArray().Select(v => (v[0].GetString()!, v[1].GetUInt32()))) ||
+                        !result.TimeStepWrites.Select(Bits).SequenceEqual(observed[1].Deserialize<uint[]>()!) ||
+                        i == 1 && !player.InitialTimeStepWrites.Select(Bits).SequenceEqual(observed[2].Deserialize<uint[]>()!))
+                        throw new InvalidDataException($"Time step {i}, {spec}, {frame}: native {observed}, managed " +
+                            JsonSerializer.Serialize(new { player.InitialTimeStepWrites, result.TimeStepWrites }));
+                    check("BB80D0 time step", unchecked((uint)variables.Word(3)), observed[3].GetUInt32(), 0);
+                    continue;
                 }
                 if (interp)
                 {
@@ -14859,6 +14889,7 @@ internal static class NativeComparison
         Graphs(data.GetProperty("sharedDrives"), rig, Check);
         Graphs(data.GetProperty("machineContacts"), rig, Check);
         Graphs(data.GetProperty("machineInterpolation"), rig, Check);
+        Graphs(data.GetProperty("timeSteps"), rig, Check);
         Graphs(data.GetProperty("machineProperties"), rig, Check);
         LinkedVectors(data.GetProperty("linkedVectors"), Check);
         Graphs(data.GetProperty("machineExpressions"), rig, Check);
@@ -16020,7 +16051,7 @@ internal static class NativeComparison
         Console.WriteLine($"PE {data.GetProperty("sha256")}");
         foreach (var (key, stat) in stats)
             Console.WriteLine($"{key}: {stat.Count} comparisons, peak error {stat.Peak:G6}");
-        return stats.Count == (stock ? 1260 : 1238) && stats.All(s => s.Value.Count > 0 &&
+        return stats.Count == (stock ? 1261 : 1239) && stats.All(s => s.Value.Count > 0 &&
             s.Value.Peak < (s.Key == "composed clocks" ? 1e-5 : 2e-6)) ? 0 : 1;
     }
 

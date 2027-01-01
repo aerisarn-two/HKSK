@@ -68,6 +68,7 @@ public sealed record MachineFrame(PoseFrame Pose, PlayingClip[] Entries, Dispatc
     public GetUpSample[] GetUps { get; init; } = [];
     public ContactUpdate[] Contacts { get; init; } = [];
     public InterpolationWrite[] InterpolationWrites { get; init; } = [];
+    public TimeStepWrite[] TimeStepWrites { get; init; } = [];
     public int DampingWritesBeforeGenerate { get; init; }
     public int VectorDampingWritesBeforeGenerate { get; init; }
     public ModifierEnable[] Enables { get; init; } = [];
@@ -139,6 +140,7 @@ public sealed class MachinePlayer
     public IReadOnlyList<DampingWrite> InitialDampingWrites { get; }
     public IReadOnlyList<VectorDampingWrite> InitialVectorDampingWrites { get; }
     public IReadOnlyList<InterpolationWrite> InitialInterpolationWrites { get; }
+    public IReadOnlyList<TimeStepWrite> InitialTimeStepWrites { get; }
     private int peak;
     private GraphClock? sharedClock;
     public MachineRuntime Runtime { get; }
@@ -228,6 +230,7 @@ public sealed class MachinePlayer
         InitialDampingWrites = modifierContext.DampingWrites.ToArray();
         InitialVectorDampingWrites = modifierContext.VectorDampingWrites.ToArray();
         InitialInterpolationWrites = modifierContext.InterpolationWrites.ToArray();
+        InitialTimeStepWrites = modifierContext.TimeStepWrites.ToArray();
         Runtime.Nested = player.DestinationMachine?.Runtime;
         // BCED53 -> ACBB50 activates the entire hierarchy, then BCED71
         // resets the queue indices and count. Later child entries survive.
@@ -682,6 +685,7 @@ public sealed class MachinePlayer
         modifierContext.GetUps.Clear();
         modifierContext.Contacts.Begin(contacts);
         modifierContext.InterpolationWrites.Clear();
+        modifierContext.TimeStepWrites.Clear();
         modifierContext.BeginUpdate();
         enables.Clear();
         expressions.Clear();
@@ -768,6 +772,7 @@ public sealed class MachinePlayer
             GetUps = modifierContext.GetUps.ToArray(),
             Contacts = modifierContext.Contacts.Updates.ToArray(),
             InterpolationWrites = modifierContext.InterpolationWrites.ToArray(),
+            TimeStepWrites = modifierContext.TimeStepWrites.ToArray(),
             Enables = enables.ToArray(),
             NestedUpdates = nestedUpdates.ToArray(), NestedLifetimes = lifetimes.ToArray(),
             Activated = activated.ToArray(), Deactivated = deactivated.ToArray(),
