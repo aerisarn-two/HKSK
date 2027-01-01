@@ -67,11 +67,11 @@ def dispatch(native, world, start, end, delta=.03125):
 class WorldClock:
     """104AF64 through the end of serial pre-step dispatch. Supply lock
     services and broadphase maintenance. Optionally run the island solver."""
-    def __init__(self, native, stack, world, physics, get, integrate=False):
+    def __init__(self, native, stack, world, physics, get, integrate=False, stop_before_late=False):
         u, base, put = native.u, native.base, native.movement.put
         self.native, self.get, self.world, self.physics = native, get, world, physics
         self.sim = physics+0x1000
-        self.stop = base+(0x104b2e0 if integrate else 0x104b173)
+        self.stop = base+(0x104b2e0 if integrate and not stop_before_late else 0x104b173)
         # A longer cached translation can run past emu_start's stop PC.
         # The late callback starts at the same address after integration.
         self.running = False

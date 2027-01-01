@@ -390,9 +390,9 @@ def simple(native, cases=128):
                        pending=[get(records+144*j,"f36xI") for j in range(get(sim+72,"I")[0])])
 
 
-def frames(native, cases=64):
-    """Run 104AF64 with a persistent TOI queue and serial status 2/3
-    retries. Supply integration, collision records and impact results."""
+def frames(native, cases=64, memory=False):
+    """Run 104AF64 with a persistent TOI queue. Optionally run B6E1B0
+    with supplied accounting and memory availability, no body solve."""
     from native_registration import listener, WorldClock
     u,base,put = native.u,native.base,native.movement.put
     def get(p,fmt="Q"):
@@ -408,9 +408,24 @@ def frames(native, cases=64):
         put(tls+256,"Q",tls+512)
         put(tls+0x968,"I",23)
         native.call(0x104fa60,world,registry)
-        clock = WorldClock(native,stack,world,w,get)
+        clock = WorldClock(native,stack,world,w,get,integrate=memory,stop_before_late=True)
         sim,flag = clock.sim,base+0x3271428
         records,mgr,stub,a,b = [w+i for i in (0x3000,0x5000,0x5200,0x6000,0x6400)]
+        if memory:
+            clock.free_islands(stack,[],sweep=True)
+            island,watchdog = w+0x800,w+0x900
+            native.call(0xb7ba70,island,w)
+            put(island+0x70,"Q",a)
+            put(island+0x68,"I",1)
+            put(w+0x700,"Q",island)
+            put(watchdog,"Q",watchdog+16)
+            put(watchdog+40,"QQQ",stub+7,stub+4,stub+5)
+            put(w+0x2a38,"QQ",stub+6,stub+8)
+            u.mem_write(stub+4,b"\xc3"*5)
+            router = 0x121000
+            stack.callback(u.mem_write,router+8,bytes(u.mem_read(router+8,40)))
+            stack.callback(u.mem_write,router+0x1000,bytes(u.mem_read(router+0x1000,128)))
+            put(router+8,"QQQQQ",router+0x5000,16384,router+0x1000,router+0x5000,0)
         native.call(0xb80a30,w+0x2000)
         put(w+0x2010,"ff",33,63)
         put(w+0x3d4,"I8xf",4,.25)
@@ -442,7 +457,7 @@ def frames(native, cases=64):
             put(reports+8+n*8,"Q",reports+0x800+8*index)
             put(reports,"I",n+1)
         def watch(u,at,size,_):
-            nonlocal collision,solved
+            nonlocal collision,solved,probes,reserves
             reg = u.reg_read
             arg = reg(x.UC_X86_REG_R8)
             status = get(sim+56,"I")[0]
@@ -471,11 +486,45 @@ def frames(native, cases=64):
             elif at in (base+0x104b01b,base+0x104b157):
                 events.append(["before",scalar(x.UC_X86_REG_XMM1),scalar(x.UC_X86_REG_XMM2),
                                *get(sim+36,"2f"),status,get(reports,"I")[0]])
-            elif at==base+0xb6ce74:
+            elif at==base+0xb6ce74 and not memory:
                 events.append(["integrate",*get(reg(x.UC_X86_REG_RSP)+32,"4f")])
+            elif at==base+0xb6e281:
+                # Expose an active slot only for the budget scan and
+                # watchdog. Use a single connected body, no splitting.
+                put(w+0x48,"I",1)
+                put(island+20,"III",16*(seed+frame+1),0,3*frame)
+                put(island+40,"I",seed*4)
+            elif at==base+0xb58090:
+                events.append(["prepare",status,get(island+20,"I")[0]])
+            elif at==stub+6:
+                probes += 1
+                ok = (probes+seed)%9 >= (5 if guarded else 2)
+                events.append(["probe",reg(x.UC_X86_REG_EDX),status,get(sim+32,"B")[0],int(ok),
+                               *get(w+0x2b0,"4f")])
+                u.reg_write(x.UC_X86_REG_EAX,int(ok))
+            elif at==stub+5:
+                p = reg(x.UC_X86_REG_RDX)
+                peak,total,largest = get(p,"IIQ")
+                assert largest==island and peak==total
+                events.append(["reduce",peak,arg])
+                put(island+20,"I",get(island+20,"I")[0]//32*16)
+            elif at==stub+4:
+                events.append(["recover",status,count,get(reports,"I")[0]])
+            elif at==stub+7:
+                u.reg_write(x.UC_X86_REG_EAX,1024*(seed+frame+1))
+            elif at==stub+8:
+                reserves += 1
+                ok = (reserves+seed)%3!=0
+                events.append(["reserve",reg(x.UC_X86_REG_EDX),status,int(ok)])
+                u.reg_write(x.UC_X86_REG_EAX,int(ok))
+            elif at in (base+0xb6e2b8,base+0xb6e5f6):
+                put(w+0x48,"I",0)
+                if at==base+0xb6e2b8:
+                    events.append(["integrate",*get(w+0x2b0,"4f"),status])
             elif at==base+0xb57a30:
                 events.append(["refresh",status,count])
-                put(flag,"I",0)
+                if memory and guarded: assert not get(flag,"I")[0]
+                else: put(flag,"I",0)
             elif at==base+0xb7db50:
                 events.append(["remove",get(arg,"I")[0],count])
             elif at in (base+0xb6cf94,base+0xb6dd28):
@@ -483,7 +532,7 @@ def frames(native, cases=64):
                 assert (start,end,dt,inv)==get(w+0x2b0,"4f")
                 collision += 1
                 violation(0)
-                fail = (collision+seed)%7 in (0,1)
+                fail = (collision+seed)%7 in (0,1) or (memory and seed%8==4 and collision<=12)
                 events.append(["collide",start,end,dt,inv,status,int(fail)])
                 for j,fraction in enumerate((.875,.25,1.,.5)[:2 if fail else 4]):
                     assert count<32
@@ -502,10 +551,14 @@ def frames(native, cases=64):
                 u.reg_write(x.UC_X86_REG_RIP,stub+1)
             elif at==base+0x10d4610:
                 events.append(["shift",scalar(x.UC_X86_REG_XMM1),count])
-        for at in (stub,stub+2,stub+3,*(base+r for r in (0x104b01b,0x104b157,0xb6ce74,0xb57a30,0xb7db50,
+        extra = (stub+4,stub+5,stub+6,stub+7,stub+8,base+0xb6e281,base+0xb58090,
+                 base+0xb6e2b8,base+0xb6e5f6) if memory else ()
+        for at in (*extra,stub,stub+2,stub+3,*(base+r for r in (0x104b01b,0x104b157,0xb6ce74,0xb57a30,0xb7db50,
                 0xb6cf94,0xb6dd28,0x10d70c0,0x10d4610))):
             stack.callback(u.hook_del,u.hook_add(UC_HOOK_CODE,watch,begin=at,end=at))
         for seed in range(cases):
+            probes,reserves,guarded = 0,0,seed%8>=4
+            if memory: put(w+0x78,"Q",watchdog if guarded else 0)
             start = (0,33,62.96875,63)[seed%4]
             tolerance = (0,.0001,.00390625)[seed//4%3]
             clock.start(True,start,start,tolerance)
@@ -528,7 +581,7 @@ def frames(native, cases=64):
                 assert get(sim+104,"I")[0]==solved
                 rows.append(dict(interval=interval,fixed=fixed,events=events,times=timing["times"],
                     pending=[get(records+144*j,"f36xI") for j in range(get(sim+72,"I")[0])]))
-            yield dict(start=start,tolerance=tolerance,rows=rows)
+            yield dict(start=start,tolerance=tolerance,rows=rows,**(dict(guarded=guarded) if memory else {}))
         native.call(0xce0ed0,world+0xc530)
 
 

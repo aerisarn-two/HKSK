@@ -2051,17 +2051,34 @@ For a live queue call `PhysicsClock.AdvanceContinuous(interval,
 fixedStep, pass)` **instead of** precomputing the substeps. Keep one
 `ContinuousPass.Queue` synchronized with the clock. The initial drain
 can resolve pending impacts with the previous fixed delta before any
-`Before` call. Supply successful integration, collision records, impact
+`Before` call. Supply integration, collision records, impact
 responses, and refresh. Rebase active bodies and links in `Rebase`;
 the clock shifts the queue immediately afterwards. Run the scene
 listener's `After` once on return.
 
-The serial loop calls `Before` again on each retry. It does **not**
-integrate again. Status 2 retries `[discrete, discrete + lastDelta]`,
+Set `Memory` to a `SolverMemory` to check the solver pool. `Prepare`
+runs after maintenance, including any origin shift. Return the largest
+active island's `PeakBytes` after dirty cleanup. Without a watchdog,
+refusal sets status 1. The next `Before` repeats preparation, using the
+already shifted clock. `Integrate` runs only on admission, with the old
+status still visible. `CollisionComplete` stays set until it returns.
+
+An optional `WorldWatchdog` checks general memory before each positive
+outer step, including retries. With automatic splitting disabled,
+`B7C320` recomputes the solver budget under a nested lock and probes
+again before invoking `Reduce(peak, attempt)`. A reduction can change
+the largest island, so `Prepare` must read current accounting every time.
+The supplied service must eventually free enough memory or cancel.
+
+Status 2 retries `[discrete, discrete + lastDelta]`,
 advances discrete time and visits `PostCollision` in reverse with
 `CollisionComplete` still false. Status 3 retries `[current, discrete]`
 and resumes the drain without replaying `PostCollision`. A failed
-retry preserves the original status. `FinishDrain` also runs after
+retry preserves the original status. Neither repeats integration.
+With a watchdog, `B7C4A0` calls `Recover` and retries up to ten times
+within one `Before`, retaining pivot reports. Without one, or after
+the tenth failure, control returns to the outer listener loop.
+`FinishDrain` also runs after
 an interrupted response. Cancellation aborts the frame; use a fresh
 world snapshot before restarting a cancelled simulation.
 
@@ -4898,6 +4915,7 @@ in memory for comparisons that use several groups together.
 | `10D5BE0`, `10D6346`, `B6DCB0`, `10D5600`, `10D5280` | [TOI limits and retry](native_toi.py): 96 schedules, 194 collision intervals, 3,283 supplied agent results/visits, 1,477 full-queue warnings, 529 responses, 65 interrupted drains and 98 refreshes. 15 bounds failures, 18 agent failures, 521 reverse removals and 1,362 pending records exact. Empty entity arrays with supplied tracks, response handlers and failure flags. |
 | `104AF64`, `B6CD40`, `B6CEE0`, `B6DCB0`, `B6B7C0`, `10D4310` | [Live continuous frames](native_toi.py): 64 worlds, 1,024 frames, 2,843 listener calls, 1,434 integrations, 32 rebases, 568 status-2 and 633 status-3 retries, 4,302 post-collision callbacks, 6,026 responses, 2,856 removals and 2,295 pending records exact. Supplied solver, records, response results and failure flags. |
 | `10D43C2`, `B6B4C0`, `104B047`, `104B08F`, `B5C350` | Same schedules with live listener growth, removal, nulling and compaction. 3,568 marker callbacks, 208 frames reaching the marker before the zero-delta listener. 7,935 pivot notifications from supplied entries, including 568 at status 2 and 1,173 at status 3; 2,323 callbacks with a residual count before reset. |
+| `B7C220`, `B6E295`, `B6CE81`, `B7C320`, `B7C4A0`, `B7C510` | [Memory pressure](native_toi.py): 1,024 frames, 2,167 budget scans, 2,529 solver probes, 202 status-1 retries and 346 reductions. 757 general memory checks, 250 refusals, 1,293 collision retries, eight ten-retry cutoffs, 8,016 pivot callbacks. Supplied allocator results, single-body accounting, watchdog operations and collision output; no island splitting or body solve. |
 | `10D4790`, `10D49D2`, `C0B130`, `10D5280` | [Continuous links and supports](native_registration.py): two 480-frame runs, each with 619 positive steps and 1,238 island batches. 4,342 ordered visits with supplied empty agent outputs, then 10,319 real capsule support queries, 528 creations and 327 destructions. Expanded keys, endpoints, pair dispatch, history and publication exact. |
 | `10D5280`, `C2F410`, `B7D840`, `B889C0` | [Articulated capsule/box support](native_registration.py): 480 frames, 619 positive steps, 9,556 discrete slot-10 queries, 610 creations and 432 destructions. 4,101 points including one four-point manifold. Caches, point IDs, dense slots, histories, constraints and publication exact. Fixed boxes changed 438 local-pose frames vs capsule obstacles. |
 | `C05D80`, `C023C0`, `C2F850`, `C2F410` | [Timed capsule/box planes](native_toi.py): 256 links, 2,048 visits, 960 new plane queries, 64 stale discrete checks and 1,024 timestamp matches. All five simplex sizes, 1,297 separation exits, 36 keep exits, 335 manifold-only and 380 predictive dispatches exact. Search and manifold callbacks supplied empty results. |

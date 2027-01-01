@@ -1,5 +1,34 @@
 namespace HKSK.Simulation;
 
+/// <summary>Serial solver preflight. Prepare runs dirty cleanup and returns
+/// the largest active island's byte count, not the sum. Available tests the
+/// allocator's solver pool (slot +38), independently of general memory.</summary>
+public sealed record SolverMemory(Func<PhysicsSubstep,int> Prepare, Func<int,bool> Available)
+{
+    internal bool Admit(PhysicsSubstep step, WorldWatchdog? watchdog, CancellationToken cancellation)
+    {
+        if (Available(Prepare(step))) return true;
+        if (watchdog == null) return false;
+        // B7C320 rebuilds the budget under a nested lock. With splitting
+        // disabled it probes both before and after each reduction attempt.
+        int peak = Prepare(step);
+        for (int attempt = 1; !Available(peak); attempt++)
+        {
+            cancellation.ThrowIfCancellationRequested();
+            if (Available(peak)) continue;
+            watchdog.Reduce(peak,attempt);
+            peak = Prepare(step);
+        }
+        return true;
+    }
+}
+
+/// <summary>Optional world +78, with automatic island splitting disabled.
+/// Reserve checks the watchdog's general memory request (allocator +40).
+/// Recover services both that refusal and interrupted collisions. Reduce
+/// receives the peak solver bytes and one-based attempt number.</summary>
+public sealed record WorldWatchdog(Func<bool> Reserve, Action Recover, Action<int,int> Reduce);
+
 /// <summary>Serial simulation services. Before receives fraction and
 /// listener delta, including repeated calls on retries. Integrate runs
 /// once per new interval. Return false for the native failure flag in
@@ -8,6 +37,8 @@ public sealed record ContinuousPass(ToiQueue Queue, float Rotation, Action<float
     Action<PhysicsSubstep> Integrate, Func<ToiInterval,bool> Collide, Func<ToiResolution,bool> Resolve,
     Action Refresh)
 {
+    public SolverMemory? Memory { get; init; }
+    public WorldWatchdog? Watchdog { get; init; }
     /// <summary>Rebase active sweeps and agents before the queue shifts.</summary>
     public Action<PhysicsRebase>? Rebase { get; init; }
     /// <summary>World +228, visited backwards after advancing discrete time.</summary>
@@ -72,9 +103,11 @@ public sealed partial class PhysicsClock
             float fraction = Fraction(Discrete,fixedStep,origin,end);
             pass.Before(fraction,fixedStep);
             pass.Reports?.Reset();
+            var watchdog = pass.Watchdog;
+            if (watchdog != null && !watchdog.Reserve()) watchdog.Recover();
             // B6CD40: after status 2 or 3 the listener repeats but the
             // successful solver interval must never run a second time.
-            if (!queue.Interrupted)
+            if (queue.Status is ToiStatus.Ready or ToiStatus.Integration)
             {
                 float marker = Marker;
                 var step = Integration(Discrete,fixedStep,fraction,ref marker);
@@ -87,14 +120,29 @@ public sealed partial class PhysicsClock
                     pass.Rebase?.Invoke(change);
                     queue.Rebase(change);
                 }
-                pass.Integrate(step);
-                CollisionComplete = false;
+                bool admitted = pass.Memory?.Admit(step,watchdog,cancellation) ?? true;
+                if (admitted) pass.Integrate(step);
+                queue.Integrated(admitted);
+                if (admitted) CollisionComplete = false;
             }
+            if (queue.Status != ToiStatus.Integration) CollideAndDrain();
+            // B7C4A0 stays inside the same listener dispatch. The
+            // ten-attempt limit applies to the whole collision/drain pair.
+            if (watchdog != null)
+                for (int i = 0; i < 10 && queue.Interrupted; i++)
+                {
+                    watchdog.Recover();
+                    CollideAndDrain();
+                }
+            pass.Reports?.Dispatch();
+        }
+
+        void CollideAndDrain()
+        {
             bool success = queue.Status == ToiStatus.Response
                 ? queue.Retry(Discrete,pass.Refresh,pass.Collide)
                 : queue.Collide(new(Discrete,Discrete+LastDelta),pass.Refresh,pass.Collide,Publish);
             if (success) Drain();
-            pass.Reports?.Dispatch();
         }
 
         void Publish(ToiInterval step)

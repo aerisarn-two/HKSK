@@ -663,6 +663,9 @@ class Native:
                            (0xb6e5a5, 0xb838a0), (0xb842ff, 0xaa3f40), (0xb84550, 0xc01f50),
                            (0xb83d09, 0xaa7180), (0xb84023, 0xaa3f40), (0xb840c3, 0xaa7180),
                            (0xb6ce7c, 0xb6e1b0), (0xb6e281, 0xb58080), (0xb6e326, 0xb6e800),
+                           (0xb5b0cd, 0xb7c220), (0xb6e2a1, 0xb58b00), (0xb6e2b3, 0xb7c320),
+                           (0xb7c349, 0xb58080), (0xb7c411, 0xb7b970), (0xb7c44f, 0xb58080),
+                           (0xb6cd94, 0xb7c4a0), (0xb7c4e6, 0xc1eca0), (0xb7c4ee, 0xb7c510),
                            (0xb6e5bf, 0xb67210), (0xb8928b, 0xb67210), (0x104b238, 0xb4aff0), (0x104b27a, 0xb4aff0),
                            (0xb6df23, 0xb6d390), (0xb6d78c, 0xc03d90), (0xb6d7d7, 0xc042b0),
                            (0xb6df68, 0xb5c3e0), (0xb6e12c, 0xb5c3e0),
@@ -1455,6 +1458,7 @@ def collect(native, args, output):
     result["toiLimits"] = list(toi_limits(native))
     from native_toi import frames as toi_frames
     result["toiFrames"] = list(toi_frames(native))
+    result["memoryFrames"] = list(toi_frames(native,memory=True))
     from native_toi import planes as toi_planes, casts as toi_casts
     result["toiPlanes"] = list(toi_planes(native))
     result["toiCasts"] = list(toi_casts(native))

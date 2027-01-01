@@ -8,9 +8,11 @@ public readonly record struct IslandUsage(int Peak, int Schema, int Results, int
     internal IslandUsage Combine(IslandUsage other) => new(Math.Max(Peak,other.Peak),
         Schema+other.Schema,Results+other.Results,Scratch+other.Scratch,Constraints+other.Constraints);
 
-    // B580B8: two more reserve records per complete group of 80.
-    internal int Required(int bodies)
+    /// <summary>B580B8 solver bytes, including two extra reserve
+    /// records per complete group of 80 constraints.</summary>
+    public int Required(int bodies)
     {
+        ArgumentOutOfRangeException.ThrowIfNegative(bodies);
         int reserve = 8+2*(Constraints/80);
         return Schema+16*(8*bodies+10+reserve)+((4*(Scratch+3*reserve)+23)&~15);
     }

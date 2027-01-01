@@ -7760,6 +7760,9 @@ internal static class NativeComparison
             var clock = new PhysicsClock(start,start,scene.GetProperty("tolerance").GetSingle(),PhysicsEpoch.Default);
             var queue = new ToiQueue(32,start);
             int collision = 0, solved = 0, frame = -1, cursor = 0;
+            bool memory = scene.TryGetProperty("guarded",out var guarded);
+            bool watchdog = memory && guarded.GetBoolean();
+            int probes = 0, reserves = 0, schema = 0;
             JsonElement events = default;
             void Visit(string label,params float[] values)
             {
@@ -7786,7 +7789,7 @@ internal static class NativeComparison
             bool Collide(ToiInterval step)
             {
                 reports.Queue(collisionJoint);
-                bool fail = (++collision+seed)%7 < 2;
+                bool fail = (++collision+seed)%7 < 2 || memory && seed%8 == 4 && collision <= 12;
                 Visit("collide",step.Start,step.End,step.Duration,step.InverseDuration,(int)queue.Status,fail ? 1 : 0);
                 ReadOnlySpan<float> fractions = [.875f,.25f,1,.5f];
                 for (int j = 0; j < (fail ? 2 : 4); j++)
@@ -7810,11 +7813,47 @@ internal static class NativeComparison
             Action<ToiInterval> Post(int i) => step =>
                 Visit("post",i,(int)queue.Status,clock.CollisionComplete ? 1 : 0,clock.Discrete,
                     step.Start,step.End,step.Duration,step.InverseDuration);
+            PhysicsSubstep interval = default;
+            int Prepare(PhysicsSubstep step)
+            {
+                interval = step;
+                Visit("prepare",(int)queue.Status,schema);
+                return new IslandUsage(0,schema,0,3*frame,4*seed).Required(1);
+            }
+            bool Available(int peak)
+            {
+                bool ok = (++probes+seed)%9 >= (watchdog ? 5 : 2);
+                Visit("probe",peak,(int)queue.Status,clock.CollisionComplete ? 1 : 0,ok ? 1 : 0,
+                    interval.Start,interval.End,interval.Duration,interval.InverseDuration);
+                return ok;
+            }
+            bool Reserve()
+            {
+                bool ok = (++reserves+seed)%3 != 0;
+                Visit("reserve",1024*(seed+frame+1),(int)queue.Status,ok ? 1 : 0);
+                return ok;
+            }
+            void Reduce(int peak, int attempt)
+            {
+                Visit("reduce",peak,attempt);
+                schema = schema/32*16;
+            }
             var pass = new ContinuousPass(queue,0,
-                (fraction,delta) => Visit("before",fraction,delta,clock.Current,clock.Discrete,(int)queue.Status,reports.Queued),
-                step => Visit("integrate",step.Start,step.End,step.Duration,step.InverseDuration),Collide,Resolve,
+                (fraction,delta) =>
+                {
+                    schema = 16*(seed+frame+1);
+                    Visit("before",fraction,delta,clock.Current,clock.Discrete,(int)queue.Status,reports.Queued);
+                },
+                step =>
+                {
+                    if (memory) Visit("integrate",step.Start,step.End,step.Duration,step.InverseDuration,(int)queue.Status);
+                    else Visit("integrate",step.Start,step.End,step.Duration,step.InverseDuration);
+                },Collide,Resolve,
                 () => Visit("refresh",(int)queue.Status,queue.Pending.Count))
             {
+                Memory = memory ? new(Prepare,Available) : null,
+                Watchdog = watchdog ? new(Reserve,
+                    () => Visit("recover",(int)queue.Status,queue.Pending.Count,reports.Queued),Reduce) : null,
                 Rebase = shift => Visit("shift",shift.Offset,queue.Pending.Count),
                 PostCollision = [Post(0),null,Post(1),Post(2)],
                 Reports = reports
@@ -13531,6 +13570,7 @@ internal static class NativeComparison
         SimpleToiCases(data.GetProperty("simpleToi"), Check);
         ToiLimitCases(data.GetProperty("toiLimits"), Check);
         ToiFrameCases(data.GetProperty("toiFrames"), Check);
+        ToiFrameCases(data.GetProperty("memoryFrames"), Check);
         ToiPlaneCases(data.GetProperty("toiPlanes"), Check);
         ToiCastCases(data.GetProperty("toiCasts"), Check);
         ToiCastCases(data.GetProperty("toiFrozen"), Check);
@@ -14067,7 +14107,7 @@ internal static class NativeComparison
         Console.WriteLine($"PE {data.GetProperty("sha256")}");
         foreach (var (key, stat) in stats)
             Console.WriteLine($"{key}: {stat.Count} comparisons, peak error {stat.Peak:G6}");
-        return stats.Count == (stock ? 1150 : 1128) && stats.All(s => s.Value.Count > 0 &&
+        return stats.Count == (stock ? 1155 : 1133) && stats.All(s => s.Value.Count > 0 &&
             s.Value.Peak < (s.Key == "composed clocks" ? 1e-5 : 2e-6)) ? 0 : 1;
     }
 

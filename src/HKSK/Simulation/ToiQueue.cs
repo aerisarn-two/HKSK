@@ -86,8 +86,8 @@ public readonly record struct ToiInterval(float Start, float End)
     }
 }
 
-/// <summary>Simulation +38 after successful integration.</summary>
-public enum ToiStatus { Ready = 0, Collision = 2, Response = 3 }
+/// <summary>Simulation +38. Integration means the solver budget was refused.</summary>
+public enum ToiStatus { Ready = 0, Integration = 1, Collision = 2, Response = 3 }
 
 /// <summary>Serial hkpContinuousSimulation +40. Supply collision
 /// outputs and the accepted-event handler.</summary>
@@ -102,6 +102,9 @@ public sealed class ToiQueue
     public ToiInterval? ResponseInterval { get; private set; }
     public ToiStatus Status { get; private set; }
     public bool Interrupted => Status != ToiStatus.Ready;
+
+    // B6CE81 publishes the result only after B6E1B0 returns.
+    internal void Integrated(bool success) => Status = success ? ToiStatus.Ready : ToiStatus.Integration;
 
     public ToiQueue(int capacity, float current)
     {
