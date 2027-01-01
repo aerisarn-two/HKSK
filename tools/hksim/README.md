@@ -1280,6 +1280,19 @@ on layers 14 and 16. After delivery, stable compaction releases absent
 bodies and retains capacity. These tests cover the calls to the listener,
 not the game effects of its implementation.
 
+`ProxyPointCollector` models the point array independently. Construct a
+start collector and pass it to the sweep collector. Reset each array at
+the start of its own cast. Pass the original `ProxyTriangle` and frame
+to `Add` for ordinary type-3 contacts. `10941A0` rotates the normalized
+face normal, then tests agreement with the supplied contact normal.
+Negative scores reject the point. Only scores strictly above
+`0.9999619126319885` mark a face. Other accepted triangle points are
+oblique. `10DDAD0` runs even after a back-face rejection. It removes
+non-face points behind earlier face planes by swapping in the tail.
+Within one array the immediately preceding point is skipped; across
+the linked arrays every start face participates. The fixture supplies
+contact geometry; it does not exercise triangle welding or a mesh tree.
+
 The standard dispatcher with the world extension (`104AB4E`, `104D647`)
 uses 18 alternate types and 47 slots with optional hooks absent. The
 `B66850` phantom reads `+2B0[32*A+B]` and calls the factory at
@@ -2226,6 +2239,12 @@ never a local cast. A valid controller bypasses `get3D` entirely.
   use the clamped segment pair from the movement solver here. Both local
   controller paths reset the limit to one for each candidate and compare
   the returned fractions separately.
+* `FootRayShape.Triangle(filter, frame, triangle)` uses the unexpanded
+  local face. `ProxyTriangle.Bounds` transforms all three vertices,
+  extends the world bounds by the signed extrusion and then pads by
+  radius plus tolerance. `ProxyRay.Triangle` accepts a non-coplanar
+  departure from the plane at zero, rejects arrivals on the plane and
+  tests edge products against `-0.0001` times the squared face axis.
 * For a rigid controller set `FootRayScene.Rigid` to a `FootRigidContacts`
   snapshot in linked-agent order. Supply the opposite collidable's unsigned
   `+24` key and its shape (possibly null). `10542D0` reads the contacts in
@@ -3356,6 +3375,7 @@ when `/tmp` is a RAM filesystem.
 | `B9EB60`, `B9F220`, `BA0AE0` | [Grazing sphere](native_proxy.py): 128 worlds, 384 frames and 800 casts. All 96 negative predictive fractions and 32 negative recast fractions, contact distances, 400 solver advances and final publications exact. |
 | `C82560`, `C84A40`, `CC1D30`, `1098C90` | [Capsule corners](native_proxy.py): 512 worlds, 1,536 frames, 4,073 casts including 2,019 recasts. Exact 4,594 sphere-capsule and 4,662 capsule-pair agent visits, 2,935 initial and 1,895 swept contacts, 2,054 solver advances and 5,609 bounds. |
 | `10DD570`, `10DD880`, `10DD8A0`, `10DD460`, `CE0A20` | [Collector history](native_collector.py): 768 updates, 6,845 offers, 4,880 solver acceptances, 1,466 enters and 1,315 exits. Exact ordered points, original keys, capacity growth through 16 and 12,288 retained-body counts. Native allocation, copy, compaction and destruction use a supplied raw heap. Another 2,192 retained entries match through `1098DC1` in capsule corners. |
+| `B444D0`, `B445A0`, `10941A0`, `10DDAD0` | [Triangle bounds, rays and point arrays](native_collector.py): 4,096 bounds and segments, 2,148 hits including 144 at zero. Exact 6,589 agreement scores and 8,192 ordered lists, with 1,495 rejected back faces and 1,213 removals. In 67 calls a rejected point still triggered removals. |
 | `B34430`, `C2E590`, `C7B460`, `B66850`, `CC2EF0`, `C95760` | [Agent registration and GSK seeds](native_linear.py): 2,048 capsule-box creations, all 16 initial vertex combinations and 18 box directions with negative zero. Relative frames, directions and IDs exact. Native creation (1,620 calls) and removal (917 calls) reproduced the supplied-factory solid-corner vectors byte for byte. |
 | `CC29A0`, `C95A90`, `C977D0`, `C980D0` | [Capsule-box publication](native_linear.py): 8,192 persistent queries, 828 penetration branches, 1,799 edge pairs, 3,664 contacts, 4,409 cache writes including 1,623 on misses. Exact from geometry and the preceding cache. |
 | `C95B84`, `C981E0`, `C983F0`, `C98D80` | [Capsule-box search](../../src/HKSK/Simulation/CapsuleBoxSearch.cs): 13,896 exact passes including 1,015 edge-triangle and 159 point-tetrahedron reductions, 410 triangle flips and 828 penetration decisions. All 4,409 writeback decisions exact. |

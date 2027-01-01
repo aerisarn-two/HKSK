@@ -26,7 +26,9 @@ public sealed class ProxyCollectorHistory
     /// <summary>New is listener slot +38, Previous is +40 (exit).</summary>
     public Action<ProxyTouch>? Notify { get; init; }
 
-    /// <summary>10DD570 for non-triangle contacts. Records the first point
+    internal static bool Accepts(int bodyType, uint filter) => bodyType == 1 || (filter & 0x7f) == 30;
+
+    /// <summary>10DD570 before triangle filtering. Records the first point
     /// even if the body type and layer exclude it from the solver.</summary>
     public bool Add(ProxyCollectorPoint point, int bodyType, uint filter)
     {
@@ -34,7 +36,7 @@ public sealed class ProxyCollectorHistory
         if (i < 0) entries.Add(new(point, ProxyTouchState.New));
         else if (entries[i].State == ProxyTouchState.Previous)
             entries[i] = entries[i] with { State = ProxyTouchState.Renewed };
-        return bodyType == 1 || (filter & 0x7f) == 30;
+        return Accepts(bodyType, filter);
     }
 
     /// <summary>10DD8A0 runs once per integration, including integrations

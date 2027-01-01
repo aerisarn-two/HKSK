@@ -7,6 +7,12 @@ namespace HKSK.Simulation;
 /// Havok-space segment and returns a shape-local normal.</summary>
 public sealed record FootRayShape(uint Filter, Matrix4x4 Transform, Func<FootRay, FootRayHit?> Cast)
 {
+    public static FootRayShape Triangle(uint filter, Matrix4x4 frame, ProxyTriangle triangle)
+    {
+        ProxyStep.CheckFrame(frame);
+        return new(filter, frame, ray => ProxyRay.Triangle(ray, triangle));
+    }
+
     public static FootRayShape Sphere(uint filter, Matrix4x4 frame, float radius)
     {
         ProxyStep.CheckFrame(frame);

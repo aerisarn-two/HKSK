@@ -9,6 +9,25 @@ public static class ProxyRay
 {
     private static Vector3 Mix(Vector3 a, Vector3 b, float t) => a * (1-t) + b * t;
 
+    /// <summary>B445A0. Test the original face, without radius or extrusion.</summary>
+    public static FootRayHit? Triangle(FootRay ray, ProxyTriangle triangle, float limit = 1)
+    {
+        if (!(limit >= 0 && float.IsFinite(limit))) throw new InvalidDataException("Invalid triangle ray limit.");
+        var n = triangle.Axis;
+        float plane = Dot(n, triangle.A);
+        float from = Dot(n, ray.From) - plane, to = Dot(n, ray.To) - plane;
+        if (!(from * to < 0 || (from == 0 && to != 0))) return null;
+        float t = from / (from - to);
+        if (t >= limit) return null;
+        var p = Mix(ray.From, ray.To, t);
+        var a = triangle.A - p;
+        var b = triangle.B - p;
+        var c = triangle.C - p;
+        float square = Dot(n, n), edge = -.0001f * square;
+        if (Dot(Cross(a, b), n) < edge || Dot(Cross(b, c), n) < edge || Dot(Cross(c, a), n) < edge) return null;
+        return new(t, (from > 0 ? n : -n) * ReciprocalRoot(square));
+    }
+
     private static void Validate(FootRay ray, float radius, float limit)
     {
         if (!(radius > 0 && limit >= 0 && float.IsFinite(limit) &&

@@ -1,6 +1,7 @@
 """1.7.104 bhkCharacterPointCollector body history and listener delivery."""
 from contextlib import contextmanager, ExitStack
 import random
+import struct
 from unicorn import UC_HOOK_CODE
 from unicorn import x86_const as x
 
@@ -132,3 +133,102 @@ def histories(native):
                 assert all(read(body+256*j+10,"H")[0] == 1 for j in range(16))
         finally:
             u.mem_unmap(sink, 0xd000)
+
+
+def triangle_rays(native):
+    """Unkeyed hkpTriangleShape, including exact plane and edge boundaries."""
+    from native_proxy import proxy_scene
+    rng = random.Random(0xb445a0)
+    with proxy_scene(native, False) as scene:
+        shape, frame, ray, out, flag = (scene.arena+i for i in (0x800,0x900,0xa00,0xb00,0xc00))
+        put, read = native.movement.put, scene.read
+        for i in range(4096):
+            def vector():
+                return tuple(rng.uniform(-2,2) for _ in range(3))
+            c, s = ((1,0),(.6,.8),(0,1),(.8,-.6))[i%4]
+            put(frame,"16f", c,s,0,0, -s,c,0,0, 0,0,1,0, *vector(),0)
+            radius = (0,.025,.125)[i%3]
+            extra = (0,.0625,.1)[i//3%3]
+            if i < 1024:
+                vertices = [(0,0,0),(1,0,0),(0,1,0)]
+                if i%2:
+                    vertices.reverse()
+                x0 = (0,.5,1,-.0001,-.000101,1.0001,-.000099,.75)[i//2%8]
+                y0 = (0,.25,.5,1)[i//16%4]
+                start = (x0,y0,(1,0,-1,0)[i//64%4])
+                end = (x0,y0,(-1,1,0,0)[i//256%4])
+            else:
+                vertices = [vector() for _ in range(3)]
+                start = vector()
+                end = vector() if i%4 == 0 else tuple(sum(v[j] for v in vertices)*(2/3)-start[j] for j in range(3))
+            extrusion = vector() if i%3 == 2 else (0,0,0)
+            put(shape,"Q16xI4xf",native.base+0x19ea130,3,radius)
+            for j,v in enumerate([*vertices,extrusion]):
+                put(shape+48+16*j,"4f",*v,0)
+            native.call(0xb444d0,shape,frame,0,out,xmm2=extra)
+            bounds = read(out,"3f4x3f")
+            limit = (1,.5,.75,1)[i//5%4]
+            put(ray,"8f",*start,0,*end,0)
+            put(out+16,"f12xI",limit,42)
+            put(out+64,"I",0)
+            native.call(0xb445a0,shape,flag,ray,out)
+            hit = read(out,"3f4xf") if read(flag,"B")[0] else None
+            assert not hit or read(out+32,"I") == (0xffffffff,)
+            yield dict(shape=read(shape+48,"3f4x3f4x3f4x3f"),radius=radius,extra=extra,
+                       frame=read(frame,"3f4x3f4x3f4x3f"),bounds=bounds,ray=read(ray,"3f4x3f"),limit=limit,hit=hit)
+
+
+def triangle_points(native):
+    """Two linked collectors. Interleave starts and sweeps, recording the
+    entire output after every call, including calls rejecting a back face."""
+    from native_proxy import proxy_scene
+    rng = random.Random(0x10ddad0)
+    with proxy_scene(native, False) as scene, history_heap(native,scene):
+        put, read, base = native.movement.put, scene.read, native.base
+        start, sweep = scene.controller+0x350, scene.arena+0x5000
+        shape, frame, point = (scene.arena+i for i in (0x800,0x900,0xa00))
+        native.call(0x10dd3d0,sweep,start)
+        put(scene.phantom+32,"QI",shape,0xffffffff)
+        for i in range(4):
+            body = scene.body+256*i
+            put(body+32,"QI4xQ",shape,0xffffffff,frame)
+            put(body+64,"b7xB3xI",-32,1,1)
+        def points(collector):
+            ptr,count = read(collector+16,"QI")
+            return [(read(ptr+64*j+56,"I")[0],read(ptr+64*j+40,"I")[0]) for j in range(count)]
+        for i in range(512):
+            native.call(0x10dd880,start)
+            native.call(0x10dd880,sweep)
+            for j in range(16):
+                second = j%2 if i%2 else j//8
+                collector = sweep if second else start
+                c,s = ((1,0),(.6,.8),(0,1),(.8,-.6))[i//8%4]
+                put(frame,"16f", c,0,-s,0, 0,1,0,0, s,0,c,0, 1,-2,3,0)
+                vertices = [(0,0,0),(1,0,0),(0,1,0)]
+                if i%7 == 0:
+                    vertices = [tuple(rng.uniform(-1,1) for _ in range(3)) for _ in range(3)]
+                elif i%11 == 0:
+                    vertices.reverse()
+                elif i%13 == 0:
+                    vertices[1] = vertices[0]
+                triangle = rng.randrange(5) != 0
+                put(shape,"Q16xI",base+(0x19ea130 if triangle else 0x19e6e00),3 if triangle else 4)
+                for k,v in enumerate(vertices):
+                    put(shape+48+16*k,"4f",*v,0)
+                position = tuple(rng.randrange(-2,3)/4 for _ in range(3))
+                normal = rng.choice(((s,0,c),(-s,0,-c),(0,1,0),(0,0,1),(.6,0,.8),
+                                     (.008726535,0,.999961913),(.00872,0,.999962)))
+                body = rng.randrange(4)
+                target = scene.body+256*body+32
+                put(target+8,"I",j)
+                put(point,"8f16xQQ",*position,0,*normal,j/16,scene.phantom+32,target)
+                score = None
+                if triangle:
+                    native.call(0x10941a0,shape,frame,point+16)
+                    score = struct.unpack("<f",struct.pack("<I",native.u.reg_read(x.UC_X86_REG_XMM0)&0xffffffff))[0]
+                native.call(0x10dd570,collector,point)
+                yield dict(index=j,second=second,body=body,vertices=read(shape+48,"3f4x3f4x3f") if triangle else None,
+                           frame=read(frame,"3f4x3f4x3f4x3f"),point=read(point,"3f4x4f"),score=score,
+                           points=points(collector))
+        native.call(0x10dd460,sweep)
+        native.call(0x10dd460,start)

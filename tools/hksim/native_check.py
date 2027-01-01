@@ -119,6 +119,9 @@ class Native:
                                             ("ahkpCharacterProxy", 0x1a96970, 4, 0xba04d0),
                                             ("hkpBoxShape", 0x19e6e00, 7, 0xb37190),
                                             ("hkpBoxShape", 0x19e6e00, 8, 0xb37200),
+                                            ("hkpTriangleShape", 0x19ea130, 1, 0xaa2c30),
+                                            ("hkpTriangleShape", 0x19ea130, 7, 0xb444d0),
+                                            ("hkpTriangleShape", 0x19ea130, 8, 0xb445a0),
                                             ("hkpCapsuleShape", 0x19e7248, 7, 0xb3b840),
                                             ("hkpCapsuleShape", 0x19e7248, 8, 0xb3b8f0),
                                             ("hkpCapsuleShape", 0x19e7248, 14, 0xb3b730),
@@ -347,6 +350,8 @@ class Native:
                            (0x1098d8f, 0x10dd3d0), (0x1098dc1, 0x10dd8a0), (0x1098dcc, 0x10dd460),
                            (0x10dd6b5, 0xaa26b0), (0x10dd6de, 0xce0a20), (0x10dd9fe, 0xaa2770),
                            (0x10dda5e, 0xce0980), (0x10dd504, 0xce1470), (0x10de0cc, 0xce1250),
+                           (0x10dd7a5, 0x10941a0), (0x109427e, 0xaa7180), (0x10dd836, 0x10ddad0),
+                           (0xb44502, 0xaa71c0), (0xb44513, 0xaa71c0), (0xb44524, 0xaa71c0),
                            (0x10de115, 0xce12e0), (0xce13d0, 0x10c1d0), (0x10c229, 0x15a97f2),
                            (0xb9efee, 0xba0990), (0xb9f465, 0xba0ae0), (0xb9f058, 0xb9ffa0),
                            (0xb9eb14, 0xb3a110), (0xb9f1da, 0xb3a110), (0x7e9969, 0x7e9810),
@@ -787,6 +792,7 @@ class Native:
                        (0x1051000, 0x1053000), (0x1895000, 0x1896000), (0x18e2000, 0x18e3000),
                        (0x1054000, 0x1055000), (0x322000, 0x323000), (0x207e000, 0x207f000),
                        (0xb36000, 0xb38000), (0x19e6000, 0x19e8000),
+                       (0xb44000, 0xb45000), (0x19ea000, 0x19eb000), (0x1094000, 0x1095000),
                        (0x1103000, 0x1104000), (0x20d1000, 0x20d2000), (0xeb000, 0xec000),
                        (0x3fd000, 0x3fe000), (0x219d000, 0x219f000), (0x3337000, 0x3338000),
                        (0x3c6000, 0x3c7000), (0x3af000, 0x3b0000), (0x20d2000, 0x20d3000),
@@ -1169,8 +1175,10 @@ def collect(native, args, output):
     result["solidCorners"] = list(native_proxy.integration(native, multiple=True, solid=True))
     result["negativeCasts"] = list(native_proxy.integration(native, multiple=True, solid=True, grazing=True))
     result["capsuleCorners"] = list(native_proxy.integration(native, multiple=True, solid=True, capsules=True))
-    from native_collector import histories
+    from native_collector import histories, triangle_points, triangle_rays
     result["collectorHistory"] = list(histories(native))
+    result["triangleRays"] = list(triangle_rays(native))
+    result["trianglePoints"] = list(triangle_points(native))
     result["capsulePairs"] = list(linear_casts(native, "capsules"))
     result["sphereCapsules"] = list(linear_casts(native, "sphereCapsule"))
     result["capsuleBoxSeeds"] = list(capsule_box_seeds(native))

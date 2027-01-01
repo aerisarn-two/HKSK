@@ -6237,6 +6237,54 @@ internal static class NativeComparison
             throw new InvalidDataException($"Collector {history.Capacity}: {string.Join("; ", history.Entries)} vs {snapshot}");
     }
 
+    private static void TriangleRayCases(JsonElement cases, Action<string, double, double, double> check)
+    {
+        foreach (var row in cases.EnumerateArray())
+        {
+            var v = row.GetProperty("shape");
+            ProxyTriangle shape = new(SweepVector(v), SweepVector(v, 3), SweepVector(v, 6),
+                row.GetProperty("radius").GetSingle(), SweepVector(v, 9));
+            var frame = CollisionFrame(row.GetProperty("frame"));
+            var bounds = shape.Bounds(frame, row.GetProperty("extra").GetSingle());
+            if (bounds != SweepBox(row.GetProperty("bounds")))
+                throw new InvalidDataException($"Triangle bounds: {bounds} vs {row}");
+            var r = row.GetProperty("ray");
+            FootRay ray = new(SweepVector(r), SweepVector(r, 3), null);
+            float limit = row.GetProperty("limit").GetSingle();
+            var hit = limit == 1 ? FootRayShape.Triangle(1, frame, shape).Cast(ray) : ProxyRay.Triangle(ray, shape, limit);
+            var h = row.GetProperty("hit");
+            FootRayHit? expected = h.ValueKind == JsonValueKind.Null ? null : new(h[3].GetSingle(), SweepVector(h));
+            if (hit != expected) throw new InvalidDataException($"Triangle ray: {hit} vs {row}");
+            check("B445A0 triangle rays", hit?.Fraction ?? -1, expected?.Fraction ?? -1, 0);
+        }
+    }
+
+    private static void TrianglePointCases(JsonElement cases, Action<string, double, double, double> check)
+    {
+        ProxyPointCollector start = new(), sweep = new(start);
+        foreach (var row in cases.EnumerateArray())
+        {
+            uint key = row.GetProperty("index").GetUInt32();
+            if (key == 0) { start.Reset(); sweep.Reset(); }
+            var target = row.GetProperty("second").GetInt32() != 0 ? sweep : start;
+            var frame = CollisionFrame(row.GetProperty("frame"));
+            var v = row.GetProperty("vertices");
+            var p = row.GetProperty("point");
+            ProxyCollectorPoint point = new(row.GetProperty("body").GetInt32(), SweepVector(p), SweepVector(p, 3),
+                p[6].GetSingle(), TargetKey: key);
+            ProxyTriangle? triangle = v.ValueKind == JsonValueKind.Null ? null :
+                new(SweepVector(v), SweepVector(v, 3), SweepVector(v, 6));
+            if (triangle is { } face)
+                check("10941A0 triangle agreement", face.Agreement(frame, point.Normal), row.GetProperty("score").GetSingle(), 0);
+            target.Add(point, 1, 1, triangle, frame);
+            var expected = row.GetProperty("points");
+            var actual = target.Points.Select(t => (t.Point.TargetKey, (int)t.Kind));
+            if (!actual.SequenceEqual(expected.EnumerateArray().Select(e => (e[0].GetUInt32(), e[1].GetInt32()))))
+                throw new InvalidDataException($"Triangle collector {string.Join("; ", actual)} vs {row}");
+            check("10DDAD0 point lists", target.Points.Count, expected.GetArrayLength(), 0);
+        }
+    }
+
     private static void CollectorCases(JsonElement cases, Action<string, double, double, double> check)
     {
         List<ProxyTouch> calls = [];
@@ -6867,6 +6915,8 @@ internal static class NativeComparison
         CornerCases(data.GetProperty("negativeCasts"), Check);
         CornerCases(data.GetProperty("capsuleCorners"), Check);
         CollectorCases(data.GetProperty("collectorHistory"), Check);
+        TriangleRayCases(data.GetProperty("triangleRays"), Check);
+        TrianglePointCases(data.GetProperty("trianglePoints"), Check);
         LinearCastCases(data.GetProperty("capsulePairs"), Check);
         LinearCastCases(data.GetProperty("sphereCapsules"), Check);
         CapsuleBoxSeeds(data.GetProperty("capsuleBoxSeeds"), Check);
@@ -8054,7 +8104,7 @@ internal static class NativeComparison
         Console.WriteLine($"PE {data.GetProperty("sha256")}");
         foreach (var (key, stat) in stats)
             Console.WriteLine($"{key}: {stat.Count} comparisons, peak error {stat.Peak:G6}");
-        return stats.Count == (stock ? 750 : 728) && stats.All(s => s.Value.Count > 0 &&
+        return stats.Count == (stock ? 753 : 731) && stats.All(s => s.Value.Count > 0 &&
             s.Value.Peak < (s.Key == "composed clocks" ? 1e-5 : 2e-6)) ? 0 : 1;
     }
 
