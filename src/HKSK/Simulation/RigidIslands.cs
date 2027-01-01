@@ -295,6 +295,19 @@ public sealed partial class RigidIslands<T> where T : class
         ApplyDrive(island,rig,drive,selection,offer,moved);
     }
 
+    /// <summary>Graph drive under an outer world lock, on an intact rig.
+    /// Transform and velocity setters run now. Drain Moved requests with
+    /// ApplyMoved after all listeners, before preparing the solver, even
+    /// on a zero callback. Requests retain handles, not transform copies.</summary>
+    public void ApplyLockedDrive(RigidIsland<T> island, RagdollDriveFrame drive, PhysicsSelection selection,
+        Action<int,bool>? offer = null)
+    {
+        if (island.Key is not JointRagdoll rig || !rig.Drives(rig))
+            throw new NotSupportedException("Expected an intact joint island.");
+        ApplyDrive(island,rig,drive,selection,offer,
+            index => QueueBody(new(RigidRequestKind.Moved,island.Bodies[index])));
+    }
+
     /// <summary>After a merge, supply the current owner and the original
     /// driver rig. Setter indices are relative to that rig. The moved
     /// callback runs before each placement's two activation checks.</summary>

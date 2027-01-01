@@ -10814,6 +10814,7 @@ internal static class NativeComparison
             if (spec.TryGetProperty("moved",out _))
             {
                 placementQueue = new(0,0);
+                QueuedMoves = spec.TryGetProperty("queuedMoves",out _);
                 var g = spec.GetProperty("grid");
                 placementGrid = new(SweepVector(g[0]),SweepVector(g[1]),SweepVector(g[2]));
             }
@@ -10910,6 +10911,29 @@ internal static class NativeComparison
         }
 
         public bool PlaceBodies => placementQueue != null;
+        public bool QueuedMoves { get; }
+
+        public int DrainMoves(JsonElement pass, LiveJointSleep sleeping, Action<string,double,double,double> check)
+        {
+            int count = 0;
+            topology!.Drain(services:new(_ => true,request =>
+            {
+                if (request.Kind != RigidRequestKind.Moved) throw new InvalidDataException("Expected placement.");
+                var row = pass.GetProperty("moves")[count++];
+                var queue = row.GetProperty("queue");
+                check("B7FEA5 placement depth",topology.OperationDepth,queue[0].GetInt32(),0);
+                if (topology.OperationCount != queue[1].GetInt32() || topology.Pending != 0)
+                    throw new InvalidDataException("Placement operation count.");
+                for (int j = 0; j < 8; j++)
+                    check("B80126 placement references",topology.Retained(handles[j]),queue[2+j].GetInt32(),0);
+                int id = Id(request.Body);
+                Move(id/4,id%4,row,sleeping,check);
+            }));
+            if (topology.Pending != 0 || topology.OperationDepth != 0 || topology.OperationCount != 0 ||
+                handles.Take(8).Any(b => topology.Retained(b) != 0))
+                throw new InvalidDataException("Incomplete placement drain.");
+            return count;
+        }
 
         public void Move(int rig, int bone, JsonElement row, LiveJointSleep? sleeping, Action<string,double,double,double> check)
         {
@@ -11594,8 +11618,12 @@ internal static class NativeComparison
             foreach (var i in frame.GetProperty("wake").EnumerateArray()) world.RequestActive(world.Owner(roots[i.GetInt32()]));
         }
 
-        public void Apply(int i,RagdollDriveFrame drive,Action<int>? moved) =>
-            world.ApplyDrive(world.Owner(roots[i]),drivers[i],drive,selection,(body,requested) => Offer(i,body,requested),moved);
+        public void Apply(int i,RagdollDriveFrame drive,Action<int>? moved,bool locked)
+        {
+            void Setter(int body,bool requested) => Offer(i,body,requested);
+            if (locked) world.ApplyLockedDrive(world.Owner(roots[i]),drive,selection,Setter);
+            else world.ApplyDrive(world.Owner(roots[i]),drivers[i],drive,selection,Setter,moved);
+        }
 
         public void Offer(int i,int body,bool requested)
         {
@@ -12167,9 +12195,9 @@ internal static class NativeComparison
                         }
                         if (islands != null)
                         {
-                            Action<int>? placed = bodySweep?.PlaceBodies == true
+                            Action<int>? placed = bodySweep is { PlaceBodies:true, QueuedMoves:false }
                                 ? j => bodySweep.Move(i,j,pass.GetProperty("moves")[moves++],sleeping,check) : null;
-                            if (sleeping != null) sleeping.Apply(i,drive,placed);
+                            if (sleeping != null) sleeping.Apply(i,drive,placed,bodySweep?.QueuedMoves == true);
                             else islands[i].Apply(drive,placed);
                             motions = islands[i].Bodies.ToArray();
                             bodies[i] = islands[i].Snapshot(bodies[i], bodies[i].WorldTime);
@@ -12252,6 +12280,7 @@ internal static class NativeComparison
                             throw new InvalidDataException($"Pre-drive clock {index}:{j}.");
                         check("104B01B live substeps",fraction,call[0].GetSingle(),0);
                         listener.Before(physicsWorld,fraction,delta,Before);
+                        if (bodySweep?.QueuedMoves == true) moves = bodySweep.DrainMoves(pass,sleeping!,check);
                         if (moves != (pass.TryGetProperty("moves",out var placements) ? placements.GetArrayLength() : 0))
                             throw new InvalidDataException("Placement count.");
                         moves = 0;
@@ -14491,6 +14520,7 @@ internal static class NativeComparison
         RagdollManagerCases(data.GetProperty("continuousSupport"), Check);
         RagdollManagerCases(data.GetProperty("movedRigs"), Check);
         RagdollManagerCases(data.GetProperty("movedSleep"), Check);
+        RagdollManagerCases(data.GetProperty("queuedMoves"), Check);
         RagdollManagerCases(data.GetProperty("gskSupport"), Check);
         IslandMergeCases(data.GetProperty("islandMerges"), Check);
         IslandMergeCases(data.GetProperty("islandActions"), Check);
@@ -14956,7 +14986,7 @@ internal static class NativeComparison
         Console.WriteLine($"PE {data.GetProperty("sha256")}");
         foreach (var (key, stat) in stats)
             Console.WriteLine($"{key}: {stat.Count} comparisons, peak error {stat.Peak:G6}");
-        return stats.Count == (stock ? 1203 : 1181) && stats.All(s => s.Value.Count > 0 &&
+        return stats.Count == (stock ? 1205 : 1183) && stats.All(s => s.Value.Count > 0 &&
             s.Value.Peak < (s.Key == "composed clocks" ? 1e-5 : 2e-6)) ? 0 : 1;
     }
 

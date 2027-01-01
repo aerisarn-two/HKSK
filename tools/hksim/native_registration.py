@@ -642,6 +642,7 @@ class RigidRegistration(MotorRegistration):
 class ReleaseRegistration(RigidRegistration):
     """Keep A0, A8 and the physical cache alive across full-pose graph cuts."""
     joined = False
+    queued_moves = False
     def __init__(self, native, wrappers, get, stack, seed, hinges):
         super().__init__(native, wrappers, get, stack, seed, hinges)
         from native_machine import STUB
@@ -658,6 +659,7 @@ class ReleaseRegistration(RigidRegistration):
             if self.joined and op == 13:
                 return
             assert op == 23 and u.reg_read(x.UC_X86_REG_RCX) == self.physics
+            if self.queued_moves: return
             self.refresh.append(next((i,j) for i,s in enumerate(self.states) for j in range(4)
                                      if body == s+0x1000+0x300*j))
             u.reg_write(x.UC_X86_REG_RIP, STUB+8)
@@ -1537,7 +1539,7 @@ class MovedRegistration(ContinuousSupportRegistration):
     def __init__(self,native,wrappers,get,stack,seed,hinges):
         super().__init__(native,wrappers,get,stack,seed,hinges)
         put,w,base = native.movement.put,self.physics,native.base
-        put(w+0xf8,"I",0)
+        put(w+0xf8,"I",int(self.queued_moves))
         self.specs[0]["sweep"]["moved"] = True
         bodies = [s+0x1000+j*0x300 for s in self.states for j in range(4)]
         bodies += [self.obstacle(s,h) for h in range(self.obstacles) for s in self.states]
@@ -1550,6 +1552,10 @@ class MovedRegistration(ContinuousSupportRegistration):
                 self.refresh.append(divmod(j,4))
                 self.placing = dict(body=j,invalidated=[],added=[],removed=[],
                     states=[get(p+0x170,"36f")+get(p+0x230,"3f4x3f") for p in bodies[j//4*4:j//4*4+4]])
+                if self.queued_moves:
+                    assert get(reg(x.UC_X86_REG_RSP)+0x48)[0]==base+0xb7feaa
+                    self.placing["queue"] = [get(w+0x110,"I")[0],get(w+0xf0,"I")[0],
+                        *[get(p+10,"H")[0]-2 for p in bodies[:8]]]
             elif at==base+0xc07070:
                 a,b = get(reg(x.UC_X86_REG_RCX)+24,"QQ")
                 self.placing["invalidated"].append([bodies.index(a-32),bodies.index(b-32)])
@@ -1650,6 +1656,41 @@ class SleepingMovedRegistration(MovedRegistration,SleepingSupportRegistration):
             self.placing.setdefault("notices",[]).append([(reg(x.UC_X86_REG_RCX)-stub-64)//8,
                 get(island+50,"B")[0],*get(body+0x162,"HH"),get(w+0x68,"I")[0]])
         stack.callback(native.u.hook_del,native.u.hook_add(UC_HOOK_CODE,watch,begin=stub,end=stub))
+
+
+class QueuedMovedRegistration(SleepingMovedRegistration):
+    """Supply an outer lock during the graph listener and release it
+    before integration. Use the actual operation-23 queue and FIFO drain."""
+    queued_moves = True
+
+    def __init__(self,native,wrappers,get,stack,seed,hinges):
+        super().__init__(native,wrappers,get,stack,seed,hinges)
+        put,w,base = native.movement.put,self.physics,native.base
+        self.specs[0]["sweep"]["queuedMoves"] = True
+        queue = w+0x6000
+        put(w+0xe8,"Q",queue)
+        put(queue,"QIIQ",queue+0x80,0,0x80000008,w)
+        draining = False
+        def watch(u,at,size,_):
+            nonlocal draining
+            if draining:
+                assert not any(get(w+0xf0,"3I")) and not get(queue+8,"I")[0] and not get(w+0x110,"I")[0]
+                assert all(get(s+0x100a+0x300*j,"H")[0]==2 for s in self.states for j in range(4))
+                put(w+0xf8,"I",1)
+                draining = False
+                return
+            count = get(w+0xf0,"I")[0]
+            assert get(w+0xf8,"I")[0]==1 and count==get(queue+8,"I")[0]
+            if count:
+                draining = True
+                put(w+0xf8,"I",0)
+                sp = u.reg_read(x.UC_X86_REG_RSP)-8
+                put(sp,"Q",at)
+                u.reg_write(x.UC_X86_REG_RSP,sp)
+                u.reg_write(x.UC_X86_REG_RCX,w)
+                u.reg_write(x.UC_X86_REG_RIP,base+0xb5c3e0)
+        for at in (base+0x104b029,base+0x104b165):
+            stack.callback(native.u.hook_del,native.u.hook_add(UC_HOOK_CODE,watch,begin=at,end=at))
 
 
 class PressureRegistration(SleepingSupportRegistration):
