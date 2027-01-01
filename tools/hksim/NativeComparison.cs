@@ -4784,14 +4784,15 @@ internal static class NativeComparison
         }
     }
 
+    private static SceneLocal ReadNode(JsonElement entry)
+    {
+        var a = entry.Deserialize<float[]>()!;
+        return new(new(a[0], a[3], a[6], 0, a[1], a[4], a[7], 0, a[2], a[5], a[8], 0,
+            a[9], a[10], a[11], 1), a.Length == 12 ? 1 : a[12]);
+    }
+
     private static void SceneImportCases(JsonElement cases, Action<string, double, double, double> check)
     {
-        static SceneLocal Node(JsonElement entry)
-        {
-            var a = entry.Deserialize<float[]>()!;
-            return new(new(a[0], a[3], a[6], 0, a[1], a[4], a[7], 0, a[2], a[5], a[8], 0,
-                a[9], a[10], a[11], 1), a[12]);
-        }
         int index = 0;
         foreach (var row in cases.EnumerateArray())
         {
@@ -4800,8 +4801,8 @@ internal static class NativeComparison
             var root = row.GetProperty("root");
             if (row.GetProperty("present").GetBoolean())
                 character = SceneBones.Import(locals, row.GetProperty("targets").Deserialize<int[]>()!,
-                    row.GetProperty("scene").EnumerateArray().Select(Node).ToArray(), character,
-                    root.ValueKind == JsonValueKind.Null ? null : Node(root));
+                    row.GetProperty("scene").EnumerateArray().Select(ReadNode).ToArray(), character,
+                    root.ValueKind == JsonValueKind.Null ? null : ReadNode(root));
             for (int i = 0; i < locals.Length; i++)
             {
                 var expected = Read(row.GetProperty("locals")[i]);
@@ -4812,7 +4813,7 @@ internal static class NativeComparison
             if (character != Read(row.GetProperty("world")))
                 throw new InvalidDataException($"Character import {index}: {character} vs {row.GetProperty("world")}.");
             var exported = SceneBones.Export(character);
-            var output = Node(row.GetProperty("exported"));
+            var output = ReadNode(row.GetProperty("exported"));
             if (exported != output)
                 throw new InvalidDataException($"Character export {index}: {exported} vs {output}.");
             check("BD3000 character export", exported.Scale, output.Scale, 0);
@@ -5469,8 +5470,7 @@ internal static class NativeComparison
                 }
                 else
                 {
-                    var m = e.GetProperty("transform").Deserialize<float[]>()!;
-                    delta = new(m[0], m[3], m[6], 0, m[1], m[4], m[7], 0, m[2], m[5], m[8], 0, m[9], m[10], m[11], 1);
+                    delta = ReadNode(e.GetProperty("transform")).Rigid;
                 }
                 motion = motion.Receive(delta, angles, npc, noSim, blocked);
                 Stored(e, motion);
@@ -5672,6 +5672,13 @@ internal static class NativeComparison
         public readonly Dictionary<FootRayShape, int> Id = new(ReferenceEqualityComparer.Instance);
 
         public AttachedStride(JsonElement spec, QuadrupedProxy state) : this(spec, state.Phantom, state.Body) { }
+
+        public ProxyScene PlacementScene() => new(default, _ => throw new InvalidOperationException(),
+            _ => throw new InvalidOperationException(), _ => 0, _ => false, (_,_) => null, (_,_) => null)
+        {
+            LocalRays = Scene,
+            Broadphase = new(Tolerance, .025f, (_,_) => throw new InvalidOperationException())
+        };
 
         public AttachedStride(JsonElement spec, Matrix4x4 frame, QuadrupedBody? capsule = null)
         {
@@ -6081,6 +6088,63 @@ internal static class NativeComparison
         }
     }
 
+    private static void RagdollEventCases(JsonElement cases, Action<string, double, double, double> check)
+    {
+        AttachedStride attached = null!;
+        ProxyScene scene = null!;
+        Matrix4x4 phantom = default;
+        int index = 0;
+        foreach (var row in cases.EnumerateArray())
+        {
+            bool B(string key) => row.GetProperty(key).GetBoolean();
+            int I(string key) => row.GetProperty(key).GetInt32();
+            Vector3 V(string key, int i = 0) => SweepVector(row.GetProperty(key), i);
+            if (row.TryGetProperty("initial", out var initial)) phantom = CollisionFrame(initial);
+            NpcJobState job = new(new(.125f,.25f,1.5f), new(-.4f,.1f), default,
+                new(new(-.5f,.25f,.75f), new(.125f,-.2f,.4f)));
+            var proxy = StrideProxy(row) with
+            {
+                Phantom = phantom, Velocity = new(7,8,9), PreviousDisplacement = new(4,5,6),
+                Tilt = new(job.Tilt.X,job.Tilt.Y,0), Controller = new(default, new(default,77,9))
+            };
+            if (row.TryGetProperty("world", out var spec))
+            {
+                attached = new(spec, proxy);
+                scene = attached.PlacementScene();
+            }
+            attached.Stores.Clear();
+            RagdollWrapper?[] graphs = B("available") ? row.GetProperty("characters").EnumerateArray()
+                .Select((c, i) => c.ValueKind == JsonValueKind.Null ? (RagdollWrapper?)null :
+                    new RagdollWrapper(Read(c), (I("mask") & (1 << i)) != 0)).ToArray() : [];
+            var result = RagdollPlacement.Receive(job, new(12,21,33), ReadNode(row.GetProperty("event")).Rigid,
+                graphs, I("selected"), new(Life: I("life"), Knock: I("knock")), B("controlled") ? proxy : null,
+                (uint)I("flags"), B("blocked"), B("flag4"), B("flag31"), scene);
+            var next = result.Next;
+            var motion = next.Motion;
+            var after = result.Proxy ?? proxy;
+            phantom = after.Phantom;
+            int[] writes = result.Source == null ? [] : result.Proxy == null
+                ? [0x2f0e20, 0x2f0ef0] : [0x1098800, 0x2f0e20, 0x2f0ef0];
+            int? read = result.Source is int slot && graphs[slot] != null ? slot : null;
+            if (!writes.SequenceEqual(row.GetProperty("writes").Deserialize<int[]>()!) ||
+                read != row.GetProperty("read").Deserialize<int?>() || next.Angles != V("actor") ||
+                result.Position != V("actor",3) || next.Tilt != new Vector2(row.GetProperty("tilt").Deserialize<float[]>()!) ||
+                next.Tilt != new Vector2(after.Tilt.Pitch, after.Tilt.Roll) || motion.Translation != V("stored") ||
+                motion.Rotation != V("stored",3) || (I("flags") | (motion.TiltPending ? 64 : 0)) != I("after"))
+                throw new InvalidDataException($"Ragdoll event {index}: {next}, {result.Position} vs {row}");
+            var fall = row.GetProperty("fall");
+            if (phantom.Translation != V("phantom") || after.Velocity != V("velocity") ||
+                after.PreviousDisplacement != V("previous") || after.Manifold.Count != I("contacts") ||
+                after.Controller.Motion.FallStartZ != fall[0].GetSingle() || after.Controller.Motion.FallTime != fall[1].GetSingle() ||
+                !attached.Stores.SequenceEqual(row.GetProperty("stores").EnumerateArray().Select(SweepBox)) ||
+                !attached.Scene.Phantom!.Select(s => attached.Id[s]).SequenceEqual(row.GetProperty("order").Deserialize<int[]>()!))
+                throw new InvalidDataException($"Ragdoll placement {index}: {phantom} vs {row}");
+            check("6B1E70 selected character", read ?? -1, row.GetProperty("read").Deserialize<int?>() ?? -1, 0);
+            check("6B1F55 controller placement", phantom.M43, V("phantom").Z, 0);
+            index++;
+        }
+    }
+
     private static void DistantCases(JsonElement cases, Action<string, double, double, double> check)
     {
         AttachedStride? attached = null;
@@ -6126,12 +6190,7 @@ internal static class NativeComparison
                         m0[8],m0[9],m0[10],0, m0[12],m0[13],m0[14],1);
                     proxy = StrideProxy(row) with { Phantom = initialFrame };
                     attached = new(spec, proxy);
-                    physics = new(default, _ => throw new InvalidOperationException(), _ => throw new InvalidOperationException(),
-                        _ => 0, _ => false, (_,_) => null, (_,_) => null)
-                    {
-                        LocalRays = attached.Scene,
-                        Broadphase = new(attached.Tolerance, .025f, (_,_) => throw new InvalidOperationException())
-                    };
+                    physics = attached.PlacementScene();
                 }
                 var world = attached!;
                 world.Stores.Clear();
@@ -7972,6 +8031,7 @@ internal static class NativeComparison
         SyncedCases(data.GetProperty("published"), Check);
         SyncedCases(data.GetProperty("managedActors"), Check);
         SyncedCases(data.GetProperty("embeddedActors"), Check);
+        RagdollEventCases(data.GetProperty("ragdollEvents"), Check);
         FeedbackCases(data.GetProperty("feedback"), Check);
         FeedbackCases(data.GetProperty("actionFeedback"), Check);
         FeedbackCases(data.GetProperty("preparedFeedback"), Check);
@@ -8403,7 +8463,7 @@ internal static class NativeComparison
         Console.WriteLine($"PE {data.GetProperty("sha256")}");
         foreach (var (key, stat) in stats)
             Console.WriteLine($"{key}: {stat.Count} comparisons, peak error {stat.Peak:G6}");
-        return stats.Count == (stock ? 775 : 753) && stats.All(s => s.Value.Count > 0 &&
+        return stats.Count == (stock ? 777 : 755) && stats.All(s => s.Value.Count > 0 &&
             s.Value.Peak < (s.Key == "composed clocks" ? 1e-5 : 2e-6)) ? 0 : 1;
     }
 

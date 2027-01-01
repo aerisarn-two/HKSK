@@ -1986,6 +1986,27 @@ at each delivery and movement update.
   at or below `1e-6` yield zero speed but can still move the actor.
   A nonzero sit/sleep field rotates Y/Z by the resulting actor pitch.
 
+For the ragdoll branch use `RagdollPlacement.Receive` **instead of** the
+single-event `SyncedMotion.Receive`. It stores the ordinary delta first,
+then executes the independent `6B1D94` check even if process `+137` blocked
+the store. Supply the live wrapper slots in manager order. `6B7C40` visits
+non-null slots until `BD3660` finds a non-null behavior `+88`. This is a
+weaker predicate than the `BCAE00` publication gate. When `687C20` also
+inhibits the actor, `6B1E48` reads the **selected** wrapper's absolute
+character frame, regardless of which wrapper passed the predicate. A null
+slot at a valid selection yields identity. An out-of-range selection on
+this path is unsupported.
+
+The direct controller call `1098800` places the phantom using its existing
+basis and the rotated `+C0` offset. It clears the previous displacement
+and manifold but keeps measured velocity, fall state and the impact bit.
+The controller receives absolute pitch and roll. `2F0E20` sets wrapped
+yaw directly, bypassing normal life/knock restrictions; `2F0EF0` sets
+the actor position even without a controller. Retain `Next`, `Position`
+and `Proxy` between events. `Next.Motion.TiltPending` tracks bit 6. The
+test supplies behavior pointers and an unlocked world; it does not solve
+ragdoll bodies or model a manager changing between the two acquisitions.
+
 `WorldPublication.Publish(previous, worldFromModel)` models the source
 of these events. Use the actual character frame and absolute generator
 output track 0, both with positive uniform scales. Feed `Character` back on the next
@@ -3565,6 +3586,7 @@ when `/tmp` is a RAM filesystem.
 | `67C65E`, `1213180`, `1231980`, `6B1580`, `689C78` | [NPC arbitration](native_arbiter.py): 576 frames, 20,736 persistent transform components, 2,304 rates, 4,032 command fields and 3,456 actor components exact. 120 positive process speeds with vetoed displacement and zero controller speed. |
 | `1232870`, `1231B0B`, `1231E27`, `12327EF` | 192 frames each with zero, two and three registered tweeners. 960 ordered visits and 35,136 exact comparisons including independent transforms, handler bypass and tiny summed rotations. |
 | `6B1AB0`, `67C58D`, `67C7F6`, `67CE22`, `67D142` | 252 synchronized NPC sequences, 1,764 deliveries and 2,016 movement updates. 52,920 exact components, 568 tilt requests consumed, 360 nonzero displacements without a fresh event, 244 nonzero displacements at zero process speed. |
+| `6B1D94`, `6B7C40`, `555F30`, `BD3660`, `6B1E70`, `6B1F55` | [Ragdoll event placement](native_transform.py): 1,024 deliveries, 1,361 predicates, 443 actor writes (93 with blocked delta storage), 380 proxy placements, 4,713 ordered cache entries. 132 selected characters lacked the triggering pointer; 11 null selections used identity. |
 | `BC0680` → `BDA400` → `6B1AB0`, then `67C380` | 28 paired-graph sequences, 1,120 actor updates, 1,652 graph updates and 1,120 sink deliveries. All 23,520 components exact. 108 nonzero actor displacements with only the reusing wrapper subscribed, six with no subscription. |
 | `AE8881`, `ACDE1C`, `BC0999` | 16 paired schedules × 40 frames, repeated with job generation. 880 updates, 400 reuses, 25,600 buffered root components and 15,360 transform event components exact. |
 | `AE8881` → `6B1AB0` → `6B61C0` → `67C380` | Embedded motion with a live attached `bIsSynced` slot, independently absent movement manager. 1,540 graph updates, 646 synchronized, 114 missing-manager decisions and 360 bypasses; all 23,520 actor components exact. |

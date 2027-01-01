@@ -8,7 +8,7 @@ from native_tracks import IDENTITY, Tracks, transform as track
 
 
 def synced(native, publish=False, managed=False, selection=False, embedded=False, feedback=False, actions=False,
-           prepared=False, scheduled=False, ordinary=False, physical=None):
+           prepared=False, scheduled=False, ordinary=False, physical=None, ragdoll=False):
     """Supply graph query services and event transforms. Execute the whole
     6B1AB0 sink, then 67C380 through the call to Actor slot +640."""
     u, base, put = native.u, native.base, native.movement.put
@@ -122,10 +122,13 @@ def synced(native, publish=False, managed=False, selection=False, embedded=False
     hooks = [u.hook_add(UC_HOOK_CODE, service, begin=at, end=at) for at in
              [*(stubs+j for j in range(1, 5)), base+0x1544f0, base+0x6abb10,
               base+0xce3250, base+0xce3510, base+0x1573e0]]
-    if not (selection or embedded):
+    if not (selection or embedded or ragdoll):
         # Isolated synchronized branch, irrespective of actor policy.
         hooks.append(u.hook_add(UC_HOOK_CODE, service, begin=base+0x687c20, end=base+0x687c20))
     try:
+        if ragdoll:
+            yield from ragdoll_events(native, actor, process, middle, high, event, stubs)
+            return
         if publish or managed:
             hooks.append(u.hook_add(UC_HOOK_CODE, service, begin=base+0x6b1ab0, end=base+0x6b1ab0))
         if publish:
@@ -325,6 +328,106 @@ def synced(native, publish=False, managed=False, selection=False, embedded=False
         for at, value in saved:
             u.mem_write(at, value)
         u.mem_unmap(arena, 0x5000)
+
+
+def ragdoll_events(native, actor, process, middle, high, event, stubs):
+    """6B1D94: any wrapper's ragdoll predicate, then the selected character."""
+    from contextlib import ExitStack
+    from native_proxy import proxy_scene
+    from native_stride import attach_world
+    u, base, put = native.u, native.base, native.movement.put
+    manager, array = actor+0x3100, actor+0x3200
+    wrappers = [actor+0x3400+i*0x400 for i in range(2)]
+    put(actor+0x38, "Q", base+0x191bec0)
+    put(manager+8, "I", 17)
+    put(base+0x17c8440, "Q", stubs+32)
+    u.mem_write(stubs+32, b"\xb8\x03\0\0\0\xc3")
+    with proxy_scene(native, True) as scene, ExitStack() as stack:
+        c, p, phantom, get = scene.controller, scene.proxy, scene.phantom, scene.read
+        put(c+0xc0, "4f", .125, -.25, .375, 0)
+        put(scene.table+0x138, "Q", stubs+16)
+        for j in range(2):
+            put(scene.body+j*0x400+32, "Q", scene.arena+0x5500+j*256)
+
+        def watch(u, at, size, _):
+            rcx = u.reg_read(x.UC_X86_REG_RCX)
+            if at == base+0xbd3660:
+                row["visits"].append(wrappers.index(rcx))
+            elif at == base+0xbd3000:
+                row["read"] = wrappers.index(rcx)
+            elif at == base+0xb6f9f0:
+                row["stores"].append(get(u.reg_read(x.UC_X86_REG_RDX), "3f4x3f"))
+            else:
+                row["writes"].append(at-base)
+        for r in (0xbd3660, 0xbd3000, 0xb6f9f0, 0x1098800, 0x2f0e20, 0x2f0ef0):
+            scene.hooks.append(u.hook_add(UC_HOOK_CODE, watch, begin=base+r, end=base+r))
+        for i in range(1024):
+            row = dict(visits=[], read=None, stores=[], writes=[])
+            if not i%32:
+                stack.close()
+                basis = ((1,0,0,0,1,0,0,0,1), (0,1,0,-1,0,0,0,0,1),
+                         (.6,.8,0,-.64,.48,.6,.48,-.36,.8))[i//32%3]
+                put(phantom+0xf0, "3f4x3f4x3f4x3f4x", *basis, 0, 0, 1.25)
+                row["initial"] = get(phantom+0xf0, "3f4x3f4x3f4x3f")
+                spec, bodies, _ = attach_world(native, scene, stack, i//32, .05, .125, 1.5)
+                row["world"] = spec
+            selected, mask = i%2, i//2%4
+            available, controlled = i%17 != 0, i%7 != 3
+            null = i//8%2 if i%13 == 4 else -1
+            inline = i%11 == 3
+            count = 1 if inline else 2
+            if inline:
+                selected = 0
+            put(manager+0x40, "I4xQI", 0x80000001 if inline else 2, array, count)
+            put(manager+0xb0, "I", selected)
+            put(middle+0x1a8, "Q", manager if available else 0)
+            put(middle+0x250, "Q", c if controlled else 0)
+            characters = []
+            for j, w in enumerate(wrappers[:count]):
+                put((manager+0x48 if inline else array)+8*j, "Q", 0 if j == null else w)
+                put(w, "Q", base+0x1a07d78)
+                put(w+0xf0, "Q", w+0x200)
+                put(w+0x288, "Q", w+0x300 if mask & (1 << j) else 0)
+                put(w+0x148, "Q", w+0x180)
+                t = i+23*j
+                q = (math.sin(.31*t), math.cos(.72*t), math.sin(.49*t), math.cos(.22*t))
+                put(w+0x180, "12f", (t%7-3)*14, (t%9-4)*8, (35,75,105,165)[t%4], 0,
+                    *q, .875, 1, 1.25, 0)
+                characters.append(None if null == j else get(w+0x180, "12f"))
+            life, knock = (0,1,2,3,4,5,6,7,8)[i//8%9], (0,1,6,7)[i//72%4]
+            flag4, flag31 = i//17%2, i%19 == 3
+            blocked = i%5 == 2
+            flags = 129 | ((i%3 == 2) << 17)
+            put(actor+0xc8, "II", life << 21 | knock << 25, flag4 << 4)
+            put(actor+0xe8, "I", flag31 << 31)
+            put(actor+0x48, "6f", .125, .25, 1.5, 12, 21, 33)
+            put(process+0x137, "B", blocked)
+            put(high+0x418, "6f", -.5, .25, .75, .125, -.2, .4)
+            put(c+0x218, "I", flags)
+            put(c+0x24c, "ff", -.4, .1)
+            put(c+0x240, "ff", 77, 9)
+            put(p+0x60, "8f", 7, 8, 9, 0, 4, 5, 6, 0)
+            put(p+0x28, "I", 1)
+            native.call(0xedf900, event, xmm1=(i%9-4)*.35, xmm2=(i%5-2)*.27, xmm3=-.5)
+            put(event+0x24, "4f", -.75, 4, .5*(i%7-3), 1)
+            native.call(0x6b1ab0, actor+0xd0, event, limit=200000)
+            assert get(manager+8, "I") == (17,)
+            visits = []
+            if available:
+                for j, character in enumerate(characters):
+                    if character:
+                        visits.append(j)
+                        if mask & (1 << j):
+                            break
+            assert row["visits"] == visits
+            ptr, n = get(phantom+0x1a0, "QI")
+            order = [bodies.index(get(ptr+16*j+8, "Q")[0]-32) for j in range(n)]
+            yield dict(**row, selected=selected, mask=mask, available=available, characters=characters,
+                       controlled=controlled, life=life, knock=knock, flag4=bool(flag4), flag31=flag31,
+                       blocked=blocked, flags=flags, after=get(c+0x218, "I")[0], event=get(event, "12f"),
+                       actor=get(actor+0x48, "6f"), tilt=get(c+0x24c, "ff"), stored=get(high+0x418, "6f"),
+                       phantom=get(phantom+0x120, "3f"), order=order, velocity=get(p+0x60, "3f"),
+                       previous=get(p+0x70, "3f"), contacts=get(p+0x28, "I")[0], fall=get(c+0x240, "ff"))
 
 
 def interpolated(native, scaled=False):

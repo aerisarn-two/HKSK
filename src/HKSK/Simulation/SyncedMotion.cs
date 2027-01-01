@@ -82,7 +82,7 @@ public readonly record struct SyncedMotion(Vector3 Translation, Vector3 Rotation
         NpcMovementState state = default, bool noSim = false, bool blocked = false)
     {
         if (blocked) return this;
-        state.Validate();
+        state.Validate(allowKnockSix: true);
         ProxyStep.CheckFrame(transform);
         if (!float.IsFinite(actorAngles.LengthSquared()))
             throw new InvalidDataException("Invalid actor or transform event.");

@@ -675,6 +675,8 @@ class Native:
                            (0x549301, 0xbd02f0), (0xbd02bc, 0xbd02f0), (0xbd030a, 0xad7d00),
                            (0xbd03aa, 0xef9250), (0xbd050f, 0xef9250),
                            (0x6b1e70, 0xbd3000), (0xbd3011, 0x551c60),
+                           (0x6b1dbc, 0x687c20), (0xbd367d, 0xac6cb0), (0x6b1f02, 0xedf800),
+                           (0x6b1f7d, 0x2f0e20), (0x6b1f89, 0x2f0ef0),
                            (0x7aaed3, 0x18ff80), (0x7aaf4f, 0x5486e0), (0x7aaf6b, 0x675310),
                            (0x7aafa2, 0x15a8050), (0x7ab038, 0x15a8050), (0x7ab078, 0xedf900),
                            (0xedfa13, 0x1d6580), (0xedfa23, 0x1d6580),
@@ -1159,6 +1161,7 @@ def collect(native, args, output):
     from native_update import update_data
     result["actorUpdate"] = list(update_data(native))
     result["selection"] = list(synced(native, selection=True))
+    result["ragdollEvents"] = list(synced(native, ragdoll=True))
     from native_channels import channels
     result["channels"] = list(channels(native))
     from native_channels import bindings
