@@ -2190,6 +2190,15 @@ never a local cast. A valid controller bypasses `get3D` entirely.
   starting inside misses. A ray starting on a face and heading inward can
   hit at fraction zero. Equal entry times use the last face tested: positive
   Z, Y, X, then negative Z, Y, X. The caster rotates the local normal.
+* `FootRayShape.Sphere(filter, frame, radius)` uses the frame origin.
+  `FootRayShape.Capsule(filter, frame, capsule)` takes local endpoints.
+  `ProxyRay.Sphere` and `ProxyRay.Capsule` also accept an exclusive
+  fraction limit. The sphere test rejects tangencies and recenters the
+  quadratic for distant starts. Capsule rays first test infinite lines,
+  then the open shaft (feature 2) or a spherical end (0 or 1). Do not
+  use the clamped segment pair from the movement solver here. Both local
+  controller paths reset the limit to one for each candidate and compare
+  the returned fractions separately.
 * For a rigid controller set `FootRayScene.Rigid` to a `FootRigidContacts`
   snapshot in linked-agent order. Supply the opposite collidable's unsigned
   `+24` key and its shape (possibly null). `10542D0` reads the contacts in
@@ -3455,6 +3464,8 @@ when `/tmp` is a RAM filesystem.
 | `54AC90`, `54B1E0` → `54AF00` → `54B280`, `107CB70`, `1096BD0` → `107C870` | [NPC foot ray provider](native_foot_cast.py): 720 probes, 399 phantom traversals, 1,148 local casts, 292 world calls, 29 absent targets, 346 accepted hits. All 47 candidate layers sampled. |
 | `109B270`, `109AAD0`, `109AA00`, `10542D0` → `C03870`, `C03A10`, `107C870` | [Rigid foot casts](native_foot_cast.py): 720 probes, 432 rigid traversals (144 each for motion types 1, 4 and 5), 1,722 local casts, 262 world calls and 403 accepted hits. Exact traversal and normals, including 14 empty contact lists and 107 multi-hit equal-fraction cases. |
 | `B37200`, `1096DF3`, `1054529`, `C038BA` → `AA36F0` | [Box intersections](native_foot_cast.py): 4,096 local segments, 2,085 hits including 255 at zero. [Live box scenes](native_manager.py): 1,920 publications, 1,028 solves, 4,248 phantom and 4,742 rigid traversals, 34,980 shape calls. Includes 492 rigid casts exceeding the 20-entry inline buffer (21, 40 or 41 contacts). Both generation routes agree; all 15,865 published locals exact. |
+| `B3A9F0`, `B3AF00`, `B3B8F0`, `C01B60` | [Round shapes](native_foot_cast.py): 8,192 segments per shape. Exact fractions, normals and features for 5,675 sphere hits, 1,963 shaft hits and 664/822 cap hits, including 276 zero fractions. |
+| `1096BD0`, `10542D0`, `54AF00`, `10CA760` | [Mixed candidates](native_foot_cast.py): spheres, capsules and boxes on both controller paths. Exact traversal and results for 1,440 foot queries (5,397 local calls, 1,368 hits) and 960 tilt queries (3,509 local calls). |
 | `107CBD0`, `107CAE0`, `107CB70`, `107C570` / `107C6F0` → `107C870` | [Collision filter](native_foot_cast.py): 106 snapshots, 4,982 exact 64-bit rows, 42,145 pair decisions (15,066 accepted). Includes all 47 × 47 initial layer pairs, all 9,216 biped part combinations with the respective layer pairs enabled, and 24 missing-handle foot casts. Reversing the inputs changed 567 decisions in the mutation sweep. |
 | `B66850`, `B66BD0`, `B66A50`, `1096BD0` → `B66660` → `B66D70` | [Caching phantom](native_foot_cast.py): 3,200 operations, 59,790 ordered slots, 402 foot and 337 tilt casts, 12,916 local shape calls. Of 690 removals, 508 found a contact and 99 left another instance present. Supplied listeners, fixed capacity and a null collision-agent factory. |
 | `C07770`, `C10200`, `C08250`, `C09300`, `C0A2F0`, `C0CE00` | [Three-axis sweep](native_sweep.py): 24 worlds, 1,052 insertions and removals each, 384 queries and 1,104 moves in 384 batches. Exact 12,936 endpoint keys, 79,260 slot identities and 30,291 ordered pairs. 2,176 directed pairs appeared in both lists of the same batch. |

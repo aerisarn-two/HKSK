@@ -120,6 +120,7 @@ class Native:
                                             ("hkpBoxShape", 0x19e6e00, 7, 0xb37190),
                                             ("hkpBoxShape", 0x19e6e00, 8, 0xb37200),
                                             ("hkpCapsuleShape", 0x19e7248, 7, 0xb3b840),
+                                            ("hkpCapsuleShape", 0x19e7248, 8, 0xb3b8f0),
                                             ("hkpCapsuleShape", 0x19e7248, 14, 0xb3b730),
                                             ("hkpCapsuleShape", 0x19e7248, 15, 0xb3b7a0),
                                             ("hkpBoxShape", 0x19e6e00, 14, 0xb37060),
@@ -146,6 +147,7 @@ class Native:
                                             ("hkpClosestCdPointCollector", 0x19568f0, 1, 0xb3b650),
                                             ("bhkCharacterPointCollector", 0x1a96730, 1, 0x10dd570),
                                             ("hkpSphereShape", 0x19e7178, 7, 0xb3a9c0),
+                                            ("hkpSphereShape", 0x19e7178, 8, 0xb3a9f0),
                                             ("hkp3AxisSweep", 0x1a0ff38, 5, 0xc08250),
                                             ("hkp3AxisSweep", 0x1a0ff38, 6, 0xc07e90),
                                             ("hkp3AxisSweep", 0x1a0ff38, 8, 0xc09300),
@@ -364,6 +366,8 @@ class Native:
                            (0xcc1f62, 0xcc24f0), (0xc86b10, 0xaa7200),
                            (0xc844e1, 0xc948d0), (0xc9491a, 0xc01870),
                            (0xc81d69, 0xc01ac0),
+                           (0xb3aa55, 0xb3af00), (0xb3bdb5, 0xb3af00), (0xb3b99e, 0xb3bea0),
+                           (0xb3ba48, 0xb3bf40), (0xb3bf4e, 0xc01b60),
                            (0xc820ea, 0xc01ac0), (0xc846e1, 0xc948d0), (0xcc235f, 0xcc24f0),
                            (0xcc2ba0, 0xc95760), (0xcc2c27, 0xc95a90), (0xcc2c49, 0xc968b0),
                            (0x104ab4e, 0xc2e590), (0x104d647, 0xc2e590), (0x104d653, 0xc7b460),
@@ -1205,11 +1209,14 @@ def collect(native, args, output):
     assert result["footAlignment"] == list(solves(native, batch=True, alignment=True))
     result["footScale"] = list(solves(native, scaled=True))
     assert result["footScale"] == list(solves(native, batch=True, scaled=True))
-    from native_foot_cast import casts, rigid_scene, fallback_scene, registry as foot_registry, box_rays
+    from native_foot_cast import casts, rigid_scene, fallback_scene, registry as foot_registry, box_rays, round_rays
     result["boxRays"] = list(box_rays(native))
-    from native_foot_cast import collision_filters, tilt_rays, phantom_contacts
+    result["roundRays"] = list(round_rays(native))
+    from native_foot_cast import collision_filters, tilt_rays, phantom_contacts, mixed_casts
     result["collisionFilters"] = list(collision_filters(native))
     result["tiltRays"] = list(tilt_rays(native))
+    result["mixedTilt"] = list(tilt_rays(native, mixed=True))
+    result["mixedFoot"] = list(mixed_casts(native))
     result["phantomContacts"] = list(phantom_contacts(native))
     from native_sweep import sweeps, cancel_pairs, refresh
     result["sweeps"] = list(sweeps(native))

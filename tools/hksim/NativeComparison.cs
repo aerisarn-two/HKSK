@@ -7940,8 +7940,11 @@ internal static class NativeComparison
         FootCastCases(data.GetProperty("rigidFootCast"), Check);
         FootCastCases(data.GetProperty("fallbackFootCast"), Check);
         BoxRayCases(data.GetProperty("boxRays"), Check);
+        RoundRayCases(data.GetProperty("roundRays"), Check);
         CollisionFilterCases(data.GetProperty("collisionFilters"), Check);
         TiltRayCases(data.GetProperty("tiltRays"), Check);
+        TiltRayCases(data.GetProperty("mixedTilt"), Check);
+        FootCastCases(data.GetProperty("mixedFoot"), Check);
         PhantomContactCases(data.GetProperty("phantomContacts"), Check);
         SweepCases(data.GetProperty("sweeps"), Check);
         SweepPairCases(data.GetProperty("sweepPairs"), Check);
@@ -7975,7 +7978,7 @@ internal static class NativeComparison
         Console.WriteLine($"PE {data.GetProperty("sha256")}");
         foreach (var (key, stat) in stats)
             Console.WriteLine($"{key}: {stat.Count} comparisons, peak error {stat.Peak:G6}");
-        return stats.Count == (stock ? 741 : 719) && stats.All(s => s.Value.Count > 0 &&
+        return stats.Count == (stock ? 745 : 723) && stats.All(s => s.Value.Count > 0 &&
             s.Value.Peak < (s.Key == "composed clocks" ? 1e-5 : 2e-6)) ? 0 : 1;
     }
 
@@ -8665,7 +8668,8 @@ internal static class NativeComparison
                 return scene.LocalTiltFraction(a, b);
             });
             VerifyCasts(visits, row.GetProperty("calls"), index++);
-            check("10CA760 tilt height", z, row.GetProperty("end")[2].GetSingle(), 0);
+            check(row.GetProperty("scene").TryGetProperty("mixed", out _) ? "10CA760 mixed tilt" : "10CA760 tilt height",
+                z, row.GetProperty("end")[2].GetSingle(), 0);
         }
     }
 
@@ -8697,6 +8701,29 @@ internal static class NativeComparison
         }
     }
 
+    private static void RoundRayCases(JsonElement cases, Action<string, double, double, double> check)
+    {
+        int index = 0;
+        foreach (var row in cases.EnumerateArray())
+        {
+            var shape = row[0];
+            bool capsule = shape.GetArrayLength() == 7;
+            FootRay ray = new(SweepVector(row[1]), SweepVector(row[2]), null);
+            float limit = row[3].GetSingle();
+            int feature = -1;
+            var actual = capsule
+                ? ProxyRay.Capsule(ray, new(SweepVector(shape), SweepVector(shape,3), shape[6].GetSingle()), out feature, limit)
+                : ProxyRay.Sphere(ray, shape[0].GetSingle(), limit);
+            FootRayHit? expected = row[4].ValueKind == JsonValueKind.Null ? null :
+                new(row[4][3].GetSingle(), SweepVector(row[4]));
+            if (actual != expected || feature != (expected.HasValue ? row[4][4].GetInt32() : -1))
+                throw new InvalidDataException($"Round ray {index}: {actual}, feature {feature} vs {row}");
+            check(capsule ? "B3B8F0 capsule rays" : "B3A9F0 sphere rays",
+                actual?.Fraction ?? -1, expected?.Fraction ?? -1, 0);
+            index++;
+        }
+    }
+
     private static void BoxRayCases(JsonElement cases, Action<string, double, double, double> check)
     {
         static Vector3 Point(JsonElement v) => new(v[0].GetSingle(), v[1].GetSingle(), v[2].GetSingle());
@@ -8721,16 +8748,22 @@ internal static class NativeComparison
             Matrix4x4 transform = new(m[0], m[1], m[2], 0, m[3], m[4], m[5], 0,
                 m[6], m[7], m[8], 0, m[9], m[10], m[11], 1);
             uint filter = s[0].GetUInt32();
-            FootRayShape? box = null;
+            FootRayShape? shape = null;
             if (row.TryGetProperty("boxes", out var boxes) && boxes.GetBoolean())
             {
                 var b = s[2].Deserialize<float[]>()!;
-                box = FootRayShape.Box(filter, new(transform, new Vector3(b), b[3]));
+                shape = b.Length switch
+                {
+                    1 => FootRayShape.Sphere(filter, transform, b[0]),
+                    4 => FootRayShape.Box(filter, new(transform, new Vector3(b), b[3])),
+                    7 => FootRayShape.Capsule(filter, transform, new(new Vector3(b), new Vector3(b.AsSpan(3)), b[6])),
+                    _ => throw new InvalidDataException("Unknown ray geometry.")
+                };
             }
             return new FootRayShape(filter, transform, ray =>
             {
                 visit(i, ray);
-                return box == null ? Hit(s[2]) : box.Cast(ray);
+                return shape == null ? Hit(s[2]) : shape.Cast(ray);
             });
         }).ToArray();
         FootRigidContacts? rigid = null;
@@ -8792,7 +8825,8 @@ internal static class NativeComparison
             FootRayHit? expected = result.ValueKind == JsonValueKind.Null ? null : new(result[0].GetSingle(), V(result, 1));
             if (hit != expected || visits + (caster.LastQuery.HasValue ? 1 : 0) != trace.GetArrayLength())
                 throw new InvalidDataException($"Foot cast {index} {hit} vs {expected}: {trace}.");
-            check("54AF00 cached ray", caster.AnyHit ? 1 : 0, row.GetProperty("latched").GetInt32(), 0);
+            check(row.TryGetProperty("mixed", out _) ? "54AF00 mixed ray" : "54AF00 cached ray",
+                caster.AnyHit ? 1 : 0, row.GetProperty("latched").GetInt32(), 0);
             if (++index % 4 == 0) caster.ClearHits();
         }
     }

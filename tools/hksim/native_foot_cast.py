@@ -88,13 +88,13 @@ def provider(native, characters=(CHARACTER,), physical=None):
                 put(actor+0x28, "I", read(actor+0x28, "I")[0]+1 if physical else 2)
                 put(rdx, "Q", 0 if current.get("source") == "missing" else actor)
             elif r in (0x1096df3, 0x1054529):
-                index = (rcx-objects)//256
+                index = (rcx-objects)//(288 if current.get("mixed") else 256)
                 ray = u.reg_read(x.UC_X86_REG_R8)
                 hit = current["shapes"][index][2]
                 trace.append((index, read(ray, "3f4x3f4xI")))
                 if current.get("boxes"):
-                    assert read(rcx, "Q")[0] == base+0x19e6e00
-                    return  # run B37200, including misses and edge normals
+                    assert read(rcx, "Q")[0] == base+{1: 0x19e7178, 4: 0x19e6e00, 7: 0x19e7248}[len(hit)]
+                    return  # actual shape virtual, including misses
                 put(rdx, "B", hit is not None)
                 if hit:
                     put(u.reg_read(x.UC_X86_REG_R9), "5f", *hit[1], 0, hit[0])
@@ -185,7 +185,8 @@ def provider(native, characters=(CHARACTER,), physical=None):
                 put(body+0x160, "B", spec["motion"])
                 put(body+0x90, "QI", contacts, len(spec["shapes"]))
             for j, (mask, transform, data) in enumerate(spec["shapes"]):
-                shape = objects+256*j
+                # The capsule's second endpoint extends beyond a box slot.
+                shape = objects+(288 if spec.get("mixed") else 256)*j
                 put(contacts+8+16*j, "Q", shape+32)
                 if "motion" in spec:
                     agent = arena+0x8500+64*j
@@ -194,7 +195,11 @@ def provider(native, characters=(CHARACTER,), physical=None):
                     put(agent+24, "QQ", *(pair if j%2 else pair[::-1]))
                     put(shape+32+0x24, "I", spec["keys"][j])
                 geometry = shape+192
-                if spec.get("boxes"):
+                if spec.get("mixed") and len(data) == 7:
+                    put(geometry, "Q16xI4xf12x3f4x3f", base+0x19e7248, 5, data[6], *data[:6])
+                elif spec.get("mixed") and len(data) == 1:
+                    put(geometry, "Q16xI4xf", base+0x19e7178, 1, data[0])
+                elif spec.get("boxes"):
                     put(geometry, "Q16xI4xf12x3f", base+0x19e6e00, 4, data[3], *data[:3])
                 else:
                     put(geometry, "Q", tables)
@@ -331,7 +336,27 @@ def tilt_scene(k, rigid):
     return spec
 
 
-def tilt_rays(native):
+def mixed_scene(k, rigid, tilt=False):
+    spec = tilt_scene(k, rigid) if tilt else box_scene(k, rigid)
+    spec["mixed"] = True
+    for j, (mask, frame, data) in enumerate(spec["shapes"]):
+        radius = (.125, .225, .3125)[(k//3+j)%3]
+        kind = (k+j)%3
+        if kind == 0:
+            data = (radius,)
+        elif kind == 1:
+            axis = ((0,0,.25), (0,.25,0), (.25,0,0), (.125,-.25,.1875))[k//7%4]
+            data = (*axis, *(-v for v in axis), radius)
+        spec["shapes"][j] = (mask, frame, data)
+    return spec
+
+
+def mixed_casts(native):
+    for rigid in (False, True):
+        yield from casts(native, lambda k: mixed_scene(k, rigid))
+
+
+def tilt_rays(native, mixed=False):
     """10CA760 with bit 18 set, including the actual controller getter,
     local route and height reconstruction on a miss."""
     for rigid in (False, True):
@@ -342,7 +367,7 @@ def tilt_rays(native):
             put = native.movement.put
             put(controller+0x218, "I", 1 << 18)
             for k in range(480):
-                spec = tilt_scene(k, rigid)
+                spec = mixed_scene(k, rigid, True) if mixed else tilt_scene(k, rigid)
                 prepare(spec)
                 mask = (0, 2, 1 << 30)[k//3 % 3]
                 put(group+0x3d0, "Q", mask)
@@ -466,6 +491,53 @@ def box_rays(native):
         u.mem_unmap(box, 4096)
 
 
+def round_rays(native):
+    """Local shape calls sharing the B3AF00 sphere and capsule cap test."""
+    import random
+    u, put = native.u, native.movement.put
+    shape = 0x1e00000
+    result, ray, output = shape+96, shape+128, shape+256
+    rng = random.Random(0xb3b8f0)
+    u.mem_map(shape, 4096)
+    try:
+        for capsule in (False, True):
+            for i in range(8192):
+                radius = (.25, .5, .125, 1)[i//16%4]
+                a = (0, 0, -.75)
+                b = (0, 0, .75)
+                limit = (1, .5, .875, 1)[i//64%4]
+                z = (-1, -.75, -.25, 0, .75, .875, 1, 1.5)[i//256%8]
+                if i < 2048:
+                    start = ((radius,0,z), (0,0,z), (2,0,z), (2,radius,z))[i%4]
+                    end = ((-2,0,z), start, (0,0,0), (0,0,-2))[i//4%4]
+                else:
+                    def vector(scale):
+                        return tuple(rng.uniform(-scale, scale) for _ in range(3))
+                    start = vector((2, 4, 25, 250)[i%4])
+                    end = vector(1) if i%5 == 0 else tuple(-v+e for v,e in zip(start, vector(radius)))
+                    if capsule:
+                        a, b = vector(.75), vector(.75)
+                        if i%8 == 1:  # exactly parallel to the shaft
+                            start = (a[0], a[1], a[2]+2)
+                            end = tuple(v+2*(w-x) for v,w,x in zip(start,b,a))
+                if capsule:
+                    put(ray, "8f", *a, 0, *b, 0)
+                    native.call(0xb3b6e0, shape, ray, ray+16, xmm3=radius)
+                else:
+                    native.call(0xb3a8f0, shape, xmm1=radius)
+                put(ray, "8f", *start, 0, *end, 0)
+                put(output+16, "fi8xI", limit, -1, 123)
+                put(output+64, "I", 0)
+                native.call(0xb3b8f0 if capsule else 0xb3a9f0, shape, result, ray, output)
+                hit = None
+                if u.mem_read(result, 1)[0]:
+                    hit = struct.unpack("<3f4xfi", u.mem_read(output, 24))
+                    assert u.mem_read(output+32, 4) == b"\xff"*4
+                yield [(*a, *b, radius) if capsule else [radius], start, end, limit, hit]
+    finally:
+        u.mem_unmap(shape, 4096)
+
+
 def fallback_scene(k):
     spec = scene(k)
     a, b = [0x12340001, []], [0x8abc0002, []]
@@ -486,7 +558,10 @@ def casts(native, cases=scene):
             prepare(spec)
             native.call(0x54ac90, db, CHARACTER)
             assert u.reg_read(x.UC_X86_REG_RAX) == cached
-            put(ptr, "8f", k*.35, 41, 28, 0, -k*.123, 42, -18, 0)
+            if spec.get("mixed"):
+                put(ptr, "8f", k%33-16, k%27-13, 35, 0, 7-k%15, 13-k%27, -32, 0)
+            else:
+                put(ptr, "8f", k*.35, 41, 28, 0, -k*.123, 42, -18, 0)
             mask = (None, 34, 0x80000003)[k%3]
             if mask is None:
                 put(native.stack+40, "QQ", ptr+48, ptr+64)

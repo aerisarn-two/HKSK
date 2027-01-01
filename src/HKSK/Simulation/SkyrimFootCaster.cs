@@ -7,6 +7,18 @@ namespace HKSK.Simulation;
 /// Havok-space segment and returns a shape-local normal.</summary>
 public sealed record FootRayShape(uint Filter, Matrix4x4 Transform, Func<FootRay, FootRayHit?> Cast)
 {
+    public static FootRayShape Sphere(uint filter, Matrix4x4 frame, float radius)
+    {
+        ProxyStep.CheckFrame(frame);
+        return new(filter, frame, ray => ProxyRay.Sphere(ray, radius));
+    }
+
+    public static FootRayShape Capsule(uint filter, Matrix4x4 frame, ProxyCapsule capsule)
+    {
+        ProxyStep.CheckFrame(frame);
+        return new(filter, frame, ray => ProxyRay.Capsule(ray, capsule, out _));
+    }
+
     /// <summary>B37200: an unkeyed hkpBoxShape. Half extents exclude the
     /// convex radius. Frame and dimensions use Havok units.</summary>
     public static FootRayShape Box(uint filter, ProxyBox box)
