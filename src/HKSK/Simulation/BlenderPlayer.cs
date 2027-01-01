@@ -1282,7 +1282,9 @@ public sealed partial class BlenderPlayer
         if (node is MachineArm machine)
         {
             var player = machine.Live!.Player;
-            var other = TransfersControls ? active.OfType<Leaf>().Select(l => l.Clip) : Clips;
+            // A dormant descriptor can refer to a sibling's active clip.
+            // Check for simultaneous ownership only after reconciliation.
+            var other = active.OfType<Leaf>().Select(l => l.Clip);
             if (player.Rig != rig || player.ActiveLeaves.Intersect(other).Any())
                 throw new NotSupportedException($"Expected disjoint blender arms on the same rig: {root.Name}.");
             var frame = player.Snapshot();

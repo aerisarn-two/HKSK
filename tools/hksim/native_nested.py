@@ -487,6 +487,14 @@ def install(native, graph, states, spec, tracks):
             put(descriptor+0x30, "Q", arm)
         if parallel:
             config = spec["parallel"]
+            if "innerWeight" in config:
+                from native_tree import blender_node
+                inner = 0x13b800
+                native.u.mem_write(inner, bytes(704))
+                blender_node(native, inner, [CHILD, states[4]], 0, [1, 0])
+                put(inner+384+64, "f", 1)
+                put(inner+512+64, "f", config["innerWeight"])
+                put(descriptor+48, "Q", inner)
             if not mixed and "directions" not in config:
                 machine(native, GRAND, states[3:5], 97, config["event"], 64, config["fade"])
             put(child+16, "Q", 0)
@@ -1594,7 +1602,7 @@ def split_machines(native, unwrap=False):
 
 
 def parallel_arms(native, shared=False, switch=False, default_turn=False, mixed=False, latch=False, direct=False,
-                  hands=False):
+                  hands=False, inner=False):
     """A machine with a second machine or clip under a fixed blender or bone switch."""
     for master, dt, markers, seconds, mode, fade, simultaneous in itertools.product(
             (-1, 0), (.0625, 1/30), (0, 2), (0, .25), (1, 2, 3), (False, True), (False, True)):
@@ -1605,6 +1613,10 @@ def parallel_arms(native, shared=False, switch=False, default_turn=False, mixed=
                     wrapper=None, timers=None, arm=True, parallel=dict(master=master, event=2 if simultaneous else 16, fade=fade),
                     machineWords=dict(fields=["isActive", "currentStateId"], mode=0))
         spec["parallel"]["masks"] = [.25, .75] if simultaneous else [1, 0] if markers else [0, 1]
+        if inner:
+            if master != -1:
+                continue
+            spec["parallel"]["innerWeight"] = .375 if mixed else 0
         if switch:
             tree["blendFlags"] = 0
             spec["parallel"].update(master=-1, switch=0 if master == -1 else .25)

@@ -99,10 +99,22 @@ public static class ActiveGenerators
     // edge. Only the machine's own weight needs to stay positive.
     internal static IEnumerable<hkbStateMachine> FixedMachines(hkbGenerator node, BehaviorLinks? links)
     {
-        if (node is not hkbBlenderGenerator b || !IndependentSlots(b)) yield break;
-        foreach (var child in b.m_children)
-            if (FixedSlot(child) && BehaviorLinks.Machine(child.m_generator, links) is { } machine)
-                yield return machine;
+        // A fixed edge can pass through more independent groups. Preserve
+        // descriptor order for the last-machine lookup at AD03A0.
+        Stack<hkbGenerator?> pending = new();
+        HashSet<hkbBlenderGenerator> seen = new(ReferenceEqualityComparer.Instance);
+        pending.Push(node);
+        while (pending.TryPop(out var next))
+        {
+            var child = Unwrap(next);
+            if (child is hkbBlenderGenerator b && IndependentSlots(b))
+            {
+                if (!seen.Add(b)) continue;
+                for (int i = b.m_children.Count - 1; i >= 0; i--)
+                    if (FixedSlot(b.m_children[i])) pending.Push(b.m_children[i].m_generator);
+            }
+            else if (BehaviorLinks.Machine(child, links) is { } machine) yield return machine;
+        }
     }
 
     // The same attack contributes directly and as the first child of a

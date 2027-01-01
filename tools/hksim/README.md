@@ -594,6 +594,15 @@ changes the forced array index in `Magic_Equip_Behavior` from 2 to 4
 and `fMagicForceEquipBlendValue` from −1 to +1. This 103-step case ends
 before the transition to the ready stance.
 
+An independent blender can contain further independent blenders on fixed
+positive descriptors. Walk these edges in descriptor order for the nested
+state lookup, even through modifier wrappers. A dormant slot may refer
+to a clip active in a sibling machine. Test for overlapping playback
+after membership reconciliation. `native_nested.parallel_arms(inner=True)`
+covers 112 schedules, 2,800 frames, 7,319 clocks, 7,119 event deliveries
+and 6,024 machine updates with a second machine or a direct clip beside
+the inner blender.
+
 Both kinds of parallel parents may also point directly to the **same
 child machine**. The first path owns the child and its visitor entry.
 The second consumes its output without another update, dispatch or
