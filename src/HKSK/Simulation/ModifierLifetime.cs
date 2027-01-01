@@ -9,6 +9,12 @@ internal sealed class ModifierContext(Properties properties, bool cloneModifiers
 {
     public RagdollContacts Contacts { get; } = new(bodyMap, ragdollBones);
     public bool Cloned => cloneModifiers;
+    public List<MachineWrite> MachineWrites { get; } = [];
+    public List<StateManager> StateManagers { get; } = [];
+    public void EnterState(hkbStateMachine machine, int descriptor, int target)
+    {
+        foreach (var manager in StateManagers) manager.Enter(machine, descriptor, target);
+    }
     public Properties Properties { get; } = properties;
     public List<ModifierSignal> Signals { get; } = [];
     public List<ModifierEdge> Edges { get; } = [];

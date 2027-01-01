@@ -413,6 +413,9 @@ def install(native, graph, states, spec, tracks):
     put = native.movement.put
     put(SM + 0x7c, "i", -1)
     machine(native, CHILD, states[1:3], 98, 2, 60, spec["childFade"])
+    if "stateManager" in spec:
+        from native_istate import Manager
+        return Manager(native, graph, states, CHILD, spec["stateManager"])
     deep = "grand" in spec
     if deep:
         g = spec["grand"]

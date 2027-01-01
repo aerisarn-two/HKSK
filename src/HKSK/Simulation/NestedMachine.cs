@@ -71,7 +71,7 @@ internal sealed class NestedMachine
         List<NestedLifetime> lifetimes, List<NestedUpdate> updates,
         Action<MotionClip, bool> activation, Func<hkbGenerator?, MotionPlayer, StateModifiers?> activate,
         hkbStateMachine[] ancestors, HashSet<hkbStateMachine>? pendingChanges, BehaviorLinks? links,
-        List<MachineWrite> writes, NestedMachine? sibling = null, ForcedEntry? below = null)
+        ModifierContext context, NestedMachine? sibling = null, ForcedEntry? below = null)
     {
         if (ancestors.Any(a => ReferenceEquals(a, machine)))
             throw new NotSupportedException($"Recursive state machine {machine.m_name}.");
@@ -80,7 +80,7 @@ internal sealed class NestedMachine
         Events = new(queue, scope);
         Referenced = scope != null && !ReferenceEquals(scope, links!.Of(ancestors[^1]));
         create = (child, start, peer, path) => new(child, start, words, clip, tree, mode, queue, lifetimes, updates,
-            activation, activate, [.. ancestors, machine], pendingChanges, links, writes, peer, path);
+            activation, activate, [.. ancestors, machine], pendingChanges, links, context, peer, path);
         this.pendingChanges = pendingChanges;
         this.machine = machine;
         this.clip = clip;
@@ -89,7 +89,7 @@ internal sealed class NestedMachine
         this.updates = updates;
         this.activate = activate;
         Runtime = new(machine, scope?.Words ?? words, graphClocks: true, entryId: entry, allowNested: true,
-            writes: writes, links: links);
+            writes: context.MachineWrites, links: links, onEntry: context.EnterState);
         if (pendingChanges?.Remove(machine) == true) Runtime.RestoreChange();
         // AF7339 stores the array index; AF8D6A consumes it once to recover the ID.
         lifetimes.Add(new(machine.m_name, true, entry == null ? null :

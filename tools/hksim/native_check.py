@@ -292,6 +292,9 @@ class Native:
             for slot, function in ((0x17, generate), (0x19, sync)):
                 if pe.qword(base + table + 8 * slot) != base + function:
                     raise ValueError((tag, slot))
+        if (base+0x1a03168 not in pe.rtti_vftables("BSIStateManagerModifier") or
+                pe.qword(base+0x1a03168+12*8) != base+0xbb2b10 or pe.qword(base+0x1a000b8) != base+0xbb2d00):
+            raise ValueError("BSIStateManagerModifier clone or listener")
         for tag, table, function in (("hkbModifierList", 0x19e0e00, 0xb137c0),
                                      ("hkbKeyframeBonesModifier", 0x19e1648, 0xb166c0),
                                      ("hkbGetUpModifier", 0x19e0830, 0xb10090),
@@ -540,6 +543,8 @@ class Native:
                            (0xbb3ce2, 0xbb44d0), (0xbb3ddd, 0xbb44d0), (0xbb442c, 0xb1bab0),
                            (0xce09d2, 0x15a97f2), (0xce0bf1, 0x15a97f2),
                            (0xc44e14, 0xbafcf0), (0xc44eb3, 0xaf3bd0), (0xc44eca, 0xaf3b90),
+                           (0xbe538f, 0xaf4a30), (0xbe53ab, 0xaf3bd0), (0xbb2d28, 0xace3b0),
+                           (0xbb2d41, 0xbb2d60), (0xbb2dd0, 0xace660),
                            (0xc44d23, 0xbca490), (0xc44d53, 0xbca620), (0xbca5f5, 0xbd69e0),
                            (0xbca77e, 0xbd69e0), (0xaf9548, 0xaf3f80), (0xaf9598, 0xaf4120),
                            (0xb01e17, 0xb21d20), (0xb22765, 0xb236f0), (0xb22b54, 0xb23790),
@@ -1165,7 +1170,8 @@ class Native:
                        (0xb0f000, 0xb11000), (0x17ea000, 0x17eb000),
                        (0xab1000, 0xab2000), (0x19da000, 0x19db000), (0x19ca000, 0x19cd000),
                        (0x19c5000, 0x19c6000), (0x19c7000, 0x19c9000), (0x19ce000, 0x19cf000),
-                       (0x19fb000, 0x1a00000), (0x20c1000, 0x20c2000), (0x20c5000, 0x20c6000),
+                       (0x19fb000, 0x1a01000), (0x20c1000, 0x20c2000), (0x20c5000, 0x20c6000),
+                       (0xbe5000, 0xbe6000),
                        (0xaf0000, 0xafa000), (0xad2000, 0xad4000), (0x19c0000, 0x19c2000),
                        (0xae8000, 0xaeb000), (0xb1d000, 0xb20000), (0xbf0000, 0xbf1000),
                        (0x53f000, 0x541000), (0x20cf000, 0x20d0000), (0x331c000, 0x331d000),
@@ -1719,6 +1725,8 @@ def collect(native, args, output):
     result["machines"].extend(native_random.vectors(native, args.stock))
     import native_tags
     result["stateTags"] = list(native_tags.vectors(native))
+    import native_istate
+    result["stateManagers"] = list(native_istate.vectors(native))
     import native_annotations
     result["annotations"] = list(native_annotations.vectors(native))
     for duration in (.5, 1.7):

@@ -108,7 +108,6 @@ public sealed class MachinePlayer
     private readonly List<ClipSeek> seeks = [];
     private readonly List<TimerUpdate> timers = [];
     private readonly List<ModifierWrite> writes = [];
-    private readonly List<MachineWrite> machineWrites = [];
     private readonly List<ModifierEvent> modifierEvents = [];
     private readonly List<ModifierEnable> enables = [];
     private readonly ModifierContext modifierContext;
@@ -196,7 +195,8 @@ public sealed class MachinePlayer
         this.defaultEvents = defaultEvents;
         states = machine.m_states.ToDictionary(s => s.m_stateId);
         RegisterGlobals(new(machine, null, -1), new(ReferenceEqualityComparer.Instance) { machine });
-        Runtime = new(machine, variables, graphClocks: true, allowNested: true, writes: machineWrites, links: links);
+        Runtime = new(machine, variables, graphClocks: true, allowNested: true, writes: modifierContext.MachineWrites,
+            links: links, onEntry: modifierContext.EnterState);
         EnqueueNotifications();
         var first = MachineRuntime.Playback(Runtime.Current) ?? throw new NotSupportedException("Missing initial generator.");
         InitialGenerator = first.m_name;
@@ -219,7 +219,7 @@ public sealed class MachinePlayer
         player.DestinationModifiers = Activate(first);
         InitialWrites = writes.ToArray();
         InitialExpressions = expressions.ToArray();
-        InitialMachineWrites = machineWrites.ToArray();
+        InitialMachineWrites = modifierContext.MachineWrites.ToArray();
         InitialEnables = enables.ToArray();
         InitialSignals = modifierContext.Signals.ToArray();
         InitialSpeedWrites = modifierContext.SpeedWrites.ToArray();
@@ -284,7 +284,7 @@ public sealed class MachinePlayer
         // its layer before AF8D6A consumes it. AF7339 may overwrite it.
         if (deferredEntries.Remove(machine, out int saved)) entry ??= saved;
         return new(machine, entry, variables, Clip, Tree, defaultEvents, queue, lifetimes, nestedUpdates, Activation, Activate,
-            [root], pendingChanges, links, machineWrites, sibling, below);
+            [root], pendingChanges, links, modifierContext, sibling, below);
     }
 
     /// <summary>Published leaf clocks in native active-record order, newest destination first.</summary>
@@ -667,7 +667,7 @@ public sealed class MachinePlayer
         seeks.Clear();
         timers.Clear();
         writes.Clear();
-        machineWrites.Clear();
+        modifierContext.MachineWrites.Clear();
         modifierEvents.Clear();
         modifierContext.Signals.Clear();
         modifierContext.Edges.Clear();
@@ -752,7 +752,7 @@ public sealed class MachinePlayer
             WrapperPasses = passes, DiscardedEvents = discarded,
             ClipUpdates = updates.ToArray(), EffectSteps = effectSteps, Seeks = seeks.ToArray(),
             Timers = timers.ToArray(), Writes = writes.ToArray(), ModifierEvents = modifierEvents.ToArray(),
-            MachineWrites = machineWrites.ToArray(),
+            MachineWrites = modifierContext.MachineWrites.ToArray(),
             Expressions = expressions.ToArray(), Signals = modifierContext.Signals.ToArray(),
             Edges = modifierContext.Edges.ToArray(),
             SpeedWrites = modifierContext.SpeedWrites.ToArray(),

@@ -2393,6 +2393,66 @@ internal static class NativeComparison
         }
     }
 
+    private static void StateManagers(JsonElement cases, Action<string,double,double,double> check)
+    {
+        static hkbStateMachine Machine(string name, int first, int count, int trigger, bool fade) => new()
+        {
+            m_name = name, m_startStateId = first, m_syncVariableIndex = -1, m_maxSimultaneousTransitions = 3,
+            m_returnToPreviousStateEventId = -1, m_randomTransitionEventId = -1,
+            m_transitionToNextHigherStateEventId = -1, m_transitionToNextLowerStateEventId = -1,
+            m_eventToSendWhenStateOrTransitionChanges = new() { m_id = -1 },
+            m_states = Enumerable.Range(0,count).Select(i => new hkbStateMachineStateInfo
+            {
+                m_enable = true, m_stateId = first+i*(first == 0 ? 1 : 10),
+                m_generator = new hkbClipGenerator { m_name = $"{name}{i}" },
+                m_transitions = new() { m_transitions = [new()
+                {
+                    m_eventId = trigger, m_toStateId = first+(i+1)%count*(first == 0 ? 1 : 10),
+                    m_transition = fade ? new hkbBlendingTransitionEffect { m_duration = .125f } : null
+                }] }
+            }).ToArray()
+        };
+        var rig = new Skeleton { Name = "state", Bones = [new Bone("root", -1, BoneTransform.Identity)] };
+        foreach (var spec in cases.EnumerateArray())
+        {
+            int[] ids = spec.GetProperty("ids").Deserialize<int[]>()!;
+            var root = Machine("root",0,4,1,true);
+            var child = Machine("child",22,2,2,spec.GetProperty("fade").GetBoolean());
+            var manager = new BSIStateManagerModifier
+            {
+                m_name = "manager", m_enable = true, m_iStateVar = 13,
+                m_stateData = ids.Select((id,i) => new BSIStateManagerModifierBSiStateData
+                    { m_pStateMachine = child, m_StateID = id, m_iStateToSetAs = -30-i }).ToArray(),
+                m_variableBindingSet = new() { m_indexOfBindingToEnable = -1,
+                    m_bindings = Enumerable.Range(0,ids.Length+1).Select(i => new hkbVariableBindingSetBinding
+                    {
+                        m_bitIndex = -1, m_variableIndex = i,
+                        m_memberPath = i == 0 ? "iStateVar" : $"stateData:{i-1}/iStateToSetAs"
+                    }).ToArray() }
+            };
+            root.m_states[1].m_generator = new hkbModifierGenerator { m_modifier = manager, m_generator = child };
+            var words = Variables.Of(new hkbBehaviorGraph
+                { m_data = new() { m_stringData = new() { m_variableNames = ["iState", "a", "b"] } } });
+            words.Set(0,-7);
+            var player = new MachinePlayer(root,words,c => new(c.m_name,rig,new()
+            {
+                Duration = 1, TrackCount = 1, FrameCount = 2, FrameDuration = 1,
+                Transforms = [BoneTransform.Identity,BoneTransform.Identity]
+            }),int.Parse);
+            int step = 0;
+            foreach (var frame in spec.GetProperty("frames").EnumerateArray())
+            {
+                var row = spec.GetProperty("rows")[step++];
+                for (int j = 0; j < ids.Length; j++) words.Set(j+1,frame[2][j].GetInt32());
+                var result = player.Step(frame[1].GetSingle(),frame[0].Deserialize<int[]>()!);
+                check("BB2D60 iState word",words.Int(0),row[0].GetInt32(),0);
+                check("BB2DB4 iState stores",result.MachineWrites.Length,row[1].GetArrayLength(),0);
+                for (int j = 0; j < result.MachineWrites.Length; j++)
+                    check("ADBA30 iState store",result.MachineWrites[j].Value,row[1][j].GetInt32(),0);
+            }
+        }
+    }
+
     private static void StateTags(JsonElement cases, Func<hkbClipGenerator, MotionClip> resolve,
         Action<string, double, double, double> check)
     {
@@ -14636,6 +14696,7 @@ internal static class NativeComparison
             FrameDuration = (float)duration, Transforms = [BoneTransform.Identity, BoneTransform.Identity]
         }, points: points);
         StateTags(data.GetProperty("stateTags"), c => Clip(c.m_name, 1, []), Check);
+        StateManagers(data.GetProperty("stateManagers"), Check);
         foreach (var row in data.GetProperty("curves").EnumerateArray())
         {
             var fade = new Fade(1, Curve: (BlendCurve)row[0].GetInt32());
@@ -15737,7 +15798,7 @@ internal static class NativeComparison
         Console.WriteLine($"PE {data.GetProperty("sha256")}");
         foreach (var (key, stat) in stats)
             Console.WriteLine($"{key}: {stat.Count} comparisons, peak error {stat.Peak:G6}");
-        return stats.Count == (stock ? 1239 : 1217) && stats.All(s => s.Value.Count > 0 &&
+        return stats.Count == (stock ? 1242 : 1220) && stats.All(s => s.Value.Count > 0 &&
             s.Value.Peak < (s.Key == "composed clocks" ? 1e-5 : 2e-6)) ? 0 : 1;
     }
 

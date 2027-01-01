@@ -69,6 +69,7 @@ public sealed class MachineRuntime
     private readonly Variables variables;
     private readonly List<(int Index, string Member)> outputs = [];
     private readonly List<MachineWrite>? writes;
+    private readonly Action<hkbStateMachine,int,int>? onEntry;
     private readonly Dictionary<int, State> states;
     private readonly Dictionary<int, Candidate[]> local;
     private readonly Candidate[] wild;
@@ -111,12 +112,14 @@ public sealed class MachineRuntime
     public MachineRuntime(hkbStateMachine machine, Variables variables) : this(machine, variables, false) { }
 
     internal MachineRuntime(hkbStateMachine machine, Variables variables, bool graphClocks,
-        int? entryId = null, bool allowNested = false, List<MachineWrite>? writes = null, BehaviorLinks? links = null)
+        int? entryId = null, bool allowNested = false, List<MachineWrite>? writes = null, BehaviorLinks? links = null,
+        Action<hkbStateMachine,int,int>? onEntry = null)
     {
         this.machine = machine;
         notifications = new(new(), links?.Of(machine));
         this.variables = variables;
         this.writes = writes;
+        this.onEntry = onEntry;
         // AF7C0F only consults selfTransitionMode after AF3790 marks a
         // machine for generator re-entry. Ordinary edges never set that byte.
         if (machine.m_startStateMode is not (0 or 1 or 2) || machine.m_selfTransitionMode is < 0 or > 2 ||
@@ -342,6 +345,7 @@ public sealed class MachineRuntime
         var events = new GraphEvents(output, notifications.Scope);
         foreach (var e in Current.m_enterNotifyEvents?.m_events ?? [])
             events.Notify(e);
+        onEntry?.Invoke(machine, Current.m_stateId, active.Count == 0 ? Current.m_stateId : active[^1].Edge.m_toStateId);
         Tag(true);
         entered = true;
     }

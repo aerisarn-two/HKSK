@@ -238,6 +238,9 @@ internal sealed class StateModifiers
             }
             switch (node)
             {
+                case BSIStateManagerModifier manager when !bound && node.m_enable && context?.Cloned == true:
+                    actions = new StateManager(manager, words, context, Binding).Run;
+                    break;
                 case BSRagdollContactListenerModifier listener when !bound && node.m_enable && context?.Cloned == true:
                     actions = context.Contacts.Bind(listener, events);
                     break;

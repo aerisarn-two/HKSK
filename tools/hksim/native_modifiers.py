@@ -48,6 +48,7 @@ def member_roles(native, pe):
                   for i, name in enumerate(("source", "target", "result", "gain")))
     fields.extend([(0x19cf110, "errorOutTranslation", 144, 12, 1),
                    (0x19cf138, "alignWithGroundRotation", 160, 13, 1)])
+    fields.extend([(0x19feac0, "iStateVar", 80, 7, 1), (0x19fc610, "iStateToSetAs", 12, 7, 0)])
     fields.extend((0x19c42b0 + 40*i, name, 4*i, 11, 0) for i, name in enumerate((
         "onOffGain", "groundAscendingGain", "groundDescendingGain", "footPlantedGain", "footRaisedGain",
         "footUnlockGain", "worldFromModelFeedbackGain", "errorUpDownBias", "alignWorldFromModelGain",
@@ -175,7 +176,7 @@ class Probe:
         if self.restore:
             assert self.clones
 
-    def clone_nodes(self, graph, nodes, targets, flags, *, reuse=False):
+    def clone_nodes(self, graph, nodes, targets, flags, *, reuse=False, dynamic_skip=False):
         """Leave selected modifiers for AF1183 to clone. Other objects are fixture-owned."""
         u, put = self.native.u, self.native.movement.put
         # 63847 calls 58340. Transplant the two native empty clone maps
@@ -228,7 +229,7 @@ class Probe:
         self.hooks.append(u.hook_add(UC_HOOK_CODE, cloned, begin=at, end=at))
         def skipped(u, address, size, data):
             node = u.reg_read(x.UC_X86_REG_RDI)
-            if node in targets:
+            if node in targets and not dynamic_skip:
                 assert node in self.clones and u.mem_read(node+0x30, 1)[0] & 1 == expected(sources[node]) & 1
         at = self.native.base + 0xacbf23
         self.hooks.append(u.hook_add(UC_HOOK_CODE, skipped, begin=at, end=at))
