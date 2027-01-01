@@ -38,10 +38,12 @@ public sealed class RagdollRigidDrive
     internal bool Matches(RagdollMapper mapper, RagdollMotors joints) =>
         ReferenceEquals(forward, mapper) && ReferenceEquals(motors, joints);
 
-    internal void Suspend()
+    // AC7830 sets C5 without clearing C9. A passive AC8590 step
+    // clears C9 too, so only that route restarts the blend clock.
+    internal void Suspend(bool release)
     {
         ResetPending = true;
-        previous = false;
+        if (!release) previous = false;
     }
 
     public RagdollRigidDrive(RagdollMapper forward, RagdollMotors motors)

@@ -168,6 +168,9 @@ def run(native, arena, frame, dt, config, passes, steps, events, updates, child_
             if "rigid" in config:
                 from native_registration import RigidRegistration
                 cls = RigidRegistration
+            if "release" in config:
+                from native_registration import ReleaseRegistration
+                cls = ReleaseRegistration
             physics = cls(native, wrappers, get, stack, config["registration"],
                           **({"hinges": True} if config.get("hinges") else {}))
             stack.callback(physics.close)
@@ -269,6 +272,8 @@ def run(native, arena, frame, dt, config, passes, steps, events, updates, child_
                 extra["distance"] = step % 9 in (3, 4, 5)
                 extra["force"] = step in (11, 23, 36) and config["carry"]
                 extra["eye"] = (900, 675, 300, 450, 675.125)[step//3 % 5]
+                if "release" in config:
+                    extra.update(limit=config["bones"], distance=False)
                 if "writers" in config and config["feet"] >= 8:
                     extra["distance"] = True
                     extra["eye"] = 670

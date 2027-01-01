@@ -13,6 +13,9 @@ def wrap_powered(native, clips, modes, forces, rigid=None):
     put = native.movement.put
     states = []
     for i, (clip, mode) in enumerate(zip(clips, modes, strict=True)):
+        if rigid and rigid[i] == "release":
+            states.append(clip)
+            continue
         node = 0x134010+0x300*i
         control = node+0x100
         # Foot writers use the same arena; gains overlap both optional

@@ -240,7 +240,7 @@ class LiveRegistration:
             # branch without substituting a fake motor solve.
             if not self.motors and any(get(get(get(self.wrappers[i]+0x228)[0])[0]+0x78, "f")[0] <= 0 for i in pending):
                 dt = 0
-            extra.update(delta=dt, initialCache=[[get(s+0x500+48*j, "12f") for j in range(4)] for s in self.states],
+            extra.update(delta=dt, initialCache=self.caches(),
                          controls=[[self.controls(get(out)[0]) for out in get(w+0x220, "QQ")] for w in self.wrappers])
         dispatch(self.native, world, 0x104b11e, 0x104b173, dt)
         if self.motors:
@@ -256,9 +256,12 @@ class LiveRegistration:
             extra.update(flags=[get(w+0x86c7, "5B") for w in self.wrappers],
                          fractions=[get(w+0x86b4, "ff") for w in self.wrappers])
         return dict(**extra, pending=pending, calls=self.calls.copy(), tracks=self.tracks.copy(), events=events[a:], writes=writes[b:],
-                    cache=[[get(s+0x500+48*j, "12f") for j in range(4)] for s in self.states],
+                    cache=self.caches(),
                     locals=[[get(w+0xa00+48*j, "12f") for j in range(bones)] for w in self.wrappers],
                     worlds=[get(w+0x900, "12f") for w in self.wrappers])
+
+    def caches(self):
+        return [[self.get(s+0x500+48*j, "12f") for j in range(4)] for s in self.states]
 
     def close(self):
         if self.get(self.world+0xc530)[0]:
@@ -452,3 +455,60 @@ class RigidRegistration(MotorRegistration):
                  history=[get(s+0x4300+64*j, "3f4x4f3f4x3f") for j in range(4)],
                  velocities=[get(s+0x1230+0x300*j, "3f4x3f") for j in range(4)])
             for w, s in zip(self.wrappers, self.states)])
+
+
+class ReleaseRegistration(RigidRegistration):
+    """Keep A0, A8 and the physical cache alive across full-pose graph cuts."""
+    def __init__(self, native, wrappers, get, stack, seed, hinges):
+        super().__init__(native, wrappers, get, stack, seed, hinges)
+        from native_machine import STUB
+        u, base, put = native.u, native.base, native.movement.put
+        self.refresh = []
+        stack.callback(u.mem_write, 0x121090, bytes(u.mem_read(0x121090, 8)))
+        put(0x121090, "Q", STUB+8)
+        put(self.physics+0xf8, "I", 1)
+        for w in wrappers:
+            put(w+0x8610, "f", (.03125, .0625, .25, .5)[seed%4])
+
+        def watch(u, at, size, _):
+            op, body = get(u.reg_read(x.UC_X86_REG_RDX), "B7xQ")
+            assert op == 23 and u.reg_read(x.UC_X86_REG_RCX) == self.physics
+            self.refresh.append(next((i,j) for i,s in enumerate(self.states) for j in range(4)
+                                     if body == s+0x1000+0x300*j))
+            u.reg_write(x.UC_X86_REG_RIP, STUB+8)
+        stack.callback(u.hook_del, u.hook_add(UC_HOOK_CODE, watch, begin=base+0xb5c280, end=base+0xb5c280))
+
+    def prepare(self, step, links):
+        self.refresh.clear()
+        caches = [self.get(w+0x8690)[0] for w in self.wrappers]
+        rows = super().prepare(step, links)
+        for row, w, cache in zip(rows, self.wrappers, caches):
+            if not step and self.seed%4 == 0:
+                # The short release is already at its deadline on entry.
+                # Start with storage so the preceding capture can blend in.
+                cache = self.get(w+0x8690)[0]
+                self.native.movement.put(cache-8, "I", 4*48)
+            self.native.movement.put(w+0x8690, "Q", cache)
+            row["cache"] = bool(cache)
+        return rows
+
+    def pose(self, p):
+        return [self.get(p+48*j, "12f") for j in range(4)] if p else None
+
+    def caches(self):
+        return [self.pose(self.get(w+0x8690)[0]) for w in self.wrappers]
+
+    def snapshot(self):
+        result = super().snapshot()
+        for w, s, row in zip(self.wrappers, self.states, result["rigid"]):
+            saved, size = self.get(w+0x86a8, "QI")
+            assert not saved or size == 4
+            row.update(saved=self.pose(saved), frame=self.get(w+0x8620, "12f") if saved else None,
+                       reset=self.get(w+0x86c4, "B")[0], release=self.get(w+0x86c0, "f")[0],
+                       bodies=[self.get(s+0x1170+0x300*j, "36f") for j in range(4)])
+        return dict(**result, refresh=self.refresh.copy())
+
+    def finish(self, bones, events, writes):
+        result = super().finish(bones, events, writes)
+        result["snapshot"] = [self.pose(self.get(w+0x86a0)[0]) for w in self.wrappers]
+        return result

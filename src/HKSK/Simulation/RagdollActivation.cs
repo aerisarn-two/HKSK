@@ -23,20 +23,34 @@ public sealed class RagdollActivation
         float characterScale, float delta, ReadOnlySpan<SweptBody> sweeps, RagdollRelease? release = null)
     {
         ArgumentNullException.ThrowIfNull(instance);
-        if (sweeps.Length != forward.TargetCount || reference.Length != forward.SourceCount ||
-            output.Locals.Length > reference.Length || characterLocals.Length != reference.Length ||
-            release != null && release.Locals.Length != reference.Length)
-            throw new ArgumentException("Expected full character, reference and physical body arrays.");
-        var animation = reference.ToArray();
+        if (reference.Length != forward.SourceCount || output.Locals.Length > reference.Length ||
+            characterLocals.Length != reference.Length)
+            throw new ArgumentException("Expected full character and reference poses.");
+        var animation = release == null ? reference.ToArray() : characterLocals.ToArray();
         if (release == null) output.Locals.CopyTo(animation, 0);
-        else characterLocals.CopyTo(animation);
+        bool create = !ReferenceEquals(instance, Instance);
+        var start = Position(forward, output.World, animation, characterScale, delta, sweeps, release);
+        if (create)
+        {
+            Controller = RagdollHierarchy.Create(forward.TargetParents, Enumerable.Range(0, sweeps.Length).ToArray(), start.Bodies);
+            Instance = instance;
+        }
+        return start with { Created = create };
+    }
+
+    internal static RagdollStart Position(RagdollMapper forward, BoneTransform world, ReadOnlySpan<BoneTransform> animation,
+        float characterScale, float delta, ReadOnlySpan<SweptBody> sweeps, RagdollRelease? release)
+    {
+        if (sweeps.Length != forward.TargetCount || animation.Length != forward.SourceCount ||
+            release != null && release.Locals.Length != animation.Length)
+            throw new ArgumentException("Expected full animation and physical body arrays.");
         var mapped = Physical(forward.Map(animation), characterScale);
         var previous = release != null && delta > 0 ? Physical(forward.Map(release.Locals), 1) : null;
         var frames = new RagdollBodyFrame[sweeps.Length];
         var bodies = new HierarchyBody[sweeps.Length];
         for (int i = 0; i < frames.Length; i++)
         {
-            var pose = Place(output.World, mapped[i]);
+            var pose = Place(world, mapped[i]);
             var m = ControllerRotation.Basis(pose.Rotation);
             m.Translation = pose.Translation;
             var offset = sweeps[i].LocalCenter;
@@ -54,13 +68,7 @@ public sealed class RagdollActivation
             }
             bodies[i] = new(pose.Translation, offset, new(center, pose.Rotation, linear, angular));
         }
-        bool create = !ReferenceEquals(instance, Instance);
-        if (create)
-        {
-            Controller = RagdollHierarchy.Create(forward.TargetParents, Enumerable.Range(0, bodies.Length).ToArray(), bodies);
-            Instance = instance;
-        }
-        return new(mapped, previous, frames, bodies, create);
+        return new(mapped, previous, frames, bodies, false);
     }
 
     private static BoneTransform[] Physical(BoneTransform[] model, float scale)

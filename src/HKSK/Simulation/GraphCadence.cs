@@ -60,6 +60,7 @@ public sealed record GraphPublication(float? Update, int Requested, int Buffer, 
     /// <summary>Prediction tracks 4–9, before physics route selection.</summary>
     public RagdollControls? BufferedDrives { get; init; }
     public RagdollControls? OlderDrives { get; init; }
+    public bool OlderPoseActive { get; init; }
     /// <summary>Temporary track consumed by AD2300 and the resulting private solve.</summary>
     public FootControlTrack? DriverInput { get; init; }
     public FootFrame? FootResult { get; init; }
@@ -192,13 +193,16 @@ public sealed class GraphCadence
             Weights = weights, RegisterRagdoll = register, CharacterLocals = locals,
             BufferedRoot = (next.World, next.Extracted), BufferedLocals = next.Local, Feet = feet,
             BufferedDrives = output.Drives?.CopyFor(""), OlderDrives = previous?.Drives?.CopyFor(""),
+            OlderPoseActive = previous != null,
             BufferedFoot = Copy(output.Foot), DriverInput = driverInput, FootResult = solve
         };
     }
 
-    internal RagdollDrivePlan DrivePlan(float fraction)
+    internal RagdollDrivePlan DrivePlan(float fraction, int? boneCount = null)
     {
-        var drives = current?.Drives ?? throw new InvalidOperationException("Expected live ragdoll controls.");
+        if (current == null) throw new InvalidOperationException("Missing graph output.");
+        var drives = current.Drives ?? new RagdollControls("", boneCount ??
+            throw new InvalidOperationException("Expected live controls or a ragdoll bone count."));
         // Both output objects are allocated. Clearing the older pose
         // leaves an empty track table for BDA2C0, not a null pointer.
         return RagdollDrivePlan.Select(drives, older?.Drives ?? new("", drives.BoneCount),

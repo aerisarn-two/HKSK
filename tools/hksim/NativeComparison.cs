@@ -4485,6 +4485,8 @@ internal static class NativeComparison
                 if (manager!.Value.TryGetProperty("rigid", out var rigid) &&
                     rigid[state.m_stateId].ValueKind != JsonValueKind.Null)
                 {
+                    if (rigid[state.m_stateId].ValueKind == JsonValueKind.String &&
+                        rigid[state.m_stateId].GetString() == "release") continue;
                     var writer = DriveSample.Writer(rigid[state.m_stateId]);
                     writer.m_enable = true;
                     state.m_generator = new hkbModifierGenerator
@@ -6852,7 +6854,10 @@ internal static class NativeComparison
             {
                 if (physics) rigs = row.GetProperty("bodies");
                 if (powered) recovery = rigs.EnumerateArray().Select(b =>
-                    new RagdollRecovery(ReadMapper(b.GetProperty("reverse")), ReadMapper(b.GetProperty("forward")))).ToArray();
+                    new RagdollRecovery(ReadMapper(b.GetProperty("reverse")), ReadMapper(b.GetProperty("forward")))
+                    {
+                        ReleaseDuration = row.TryGetProperty("release", out var duration) ? duration.GetSingle() : 0
+                    }).ToArray();
                 if (row.TryGetProperty("forces", out _))
                     motors = rigs.EnumerateArray().Select(b => new RagdollMotors(b.GetProperty("mapping").Deserialize<int[]>()!,
                         b.GetProperty("axes").EnumerateArray().Select((a, j) =>
@@ -7031,14 +7036,21 @@ internal static class NativeComparison
                         var pair = post.GetProperty("controls")[i];
                         var pub = frame.Publications[i];
                         Controls(pair[0], pub.BufferedDrives, true);
-                        Controls(pair[1], pub.OlderDrives, pub.OlderDrives != null);
+                        Controls(pair[1], pub.OlderDrives, pub.OlderPoseActive);
                     }
-                    var cache = post.GetProperty(powered ? "initialCache" : "cache")[i].EnumerateArray().Select(Read).ToArray();
+                    var raw = post.GetProperty(powered ? "initialCache" : "cache")[i];
+                    if (raw.ValueKind == JsonValueKind.Null)
+                    {
+                        if (capture != null) throw new InvalidDataException($"Stale initial cache {index}:{i}.");
+                        continue;
+                    }
+                    var cache = raw.EnumerateArray().Select(Read).ToArray();
                     if (!(capture?.World ?? new BoneTransform[cache.Length]).SequenceEqual(cache))
                         throw new InvalidDataException($"Live cache {index}:{i}.");
                     check("ACA000 live cache", capture?.World[0].Translation.Z ?? 0, cache[0].Translation.Z, 0);
                 }
                 int tracks = 0, events = 0, samples = 0;
+                List<(int,int)> refresh = [];
                 void VerifyPose(RagdollPose pose, int i, string group)
                 {
                     var expected = post.GetProperty("tracks")[tracks++];
@@ -7064,9 +7076,15 @@ internal static class NativeComparison
                                     new(sweep.End, sweep.To, SweepVector(speeds[j]), SweepVector(speeds[j], 3)));
                             }).ToArray();
                         var drive = graph.Drive(t, dt, new(0, 1, 2, (sbyte)bodies[i].ModelMode), new(0, 1, 2, 1),
-                            motors?[i], recovery[i], motions);
+                            motors?[i], recovery[i], motions, locals[i]);
                         calls.Add((drive.Plan.Full ? 0xac6fb0 : 0xac8590, i));
                         VerifyPose(drive.Pose, i, "BCA840 powered input");
+                        if (drive.Reactivation is { } start)
+                        {
+                            motions = start.Bodies.ToArray();
+                            bodies[i] = bodies[i] with { Bodies = start.Frames.Select(b => (RagdollBodyFrame?)b).ToArray() };
+                            for (int j = 0; j < motions.Length; j++) refresh.Add((i,j));
+                        }
                         if (drive.Targets is { } targets)
                         {
                             var sample = post.GetProperty("motors").GetProperty("samples")[samples++];
@@ -7090,6 +7108,17 @@ internal static class NativeComparison
                         {
                             var expected = post.GetProperty("motors").GetProperty("rigid")[i];
                             var controller = graph.RigidController;
+                            if (expected.TryGetProperty("saved", out var saved))
+                            {
+                                if (graph.NeedsPlacement != (expected.GetProperty("reset").GetInt32() != 0) ||
+                                    (graph.SavedCharacter == null) != (saved.ValueKind == JsonValueKind.Null) ||
+                                    graph.SavedCharacter is { } priorPose &&
+                                    (priorPose.Character != Read(expected.GetProperty("frame")) ||
+                                     !priorPose.Locals.SequenceEqual(saved.EnumerateArray().Select(Read))) ||
+                                    !bodies[i].Bodies.SequenceEqual(expected.GetProperty("bodies").EnumerateArray().Select(ReadBody)))
+                                    throw new InvalidDataException($"Live release state {index}:{i}.");
+                                check("AC776A live release clock", graph.ReleaseElapsed, expected.GetProperty("release").GetSingle(), 0);
+                            }
                             if ((controller?.ResetPending ?? true) != (expected.GetProperty("pending").GetInt32() != 0))
                                 throw new InvalidDataException($"Live rigid reset {index}:{i}.");
                             check("AC807C live rigid clock", controller?.Elapsed ?? 0, expected.GetProperty("elapsed").GetSingle(), 0);
@@ -7114,6 +7143,12 @@ internal static class NativeComparison
                 if (motors != null)
                 {
                     var observed = post.GetProperty("motors");
+                    if (observed.TryGetProperty("refresh", out var requests))
+                    {
+                        if (!refresh.SequenceEqual(requests.EnumerateArray().Select(Pair)))
+                            throw new InvalidDataException($"Live reactivation requests {index}.");
+                        check("BF45A0 live refresh", refresh.Count, requests.GetArrayLength(), 0);
+                    }
                     if (samples != observed.GetProperty("samples").GetArrayLength())
                         throw new InvalidDataException($"Missing target samples {index}.");
                     for (int i = 0; i < motors.Length; i++)
@@ -7150,12 +7185,23 @@ internal static class NativeComparison
                     RagdollPublication output;
                     if (powered)
                     {
-                        calls.Add((0xaca000, i));
+                        if (!graph.NeedsPlacement) calls.Add((0xaca000, i));
                         output = graph.PublishDriven(bodies[i], recovery[i], out var animation);
                         VerifyPose(animation, i, "AC8B80 post-step pose");
+                        if (post.TryGetProperty("snapshot", out var snapshots))
+                        {
+                            var snapshot = recovery[i].Snapshot;
+                            if ((snapshot == null) != (snapshots[i].ValueKind == JsonValueKind.Null) ||
+                                snapshot != null && !snapshot.SequenceEqual(snapshots[i].EnumerateArray().Select(Read)))
+                                throw new InvalidDataException($"Live release snapshot {index}:{i}.");
+                            if (snapshot != null)
+                                check("AC9DD0 live release snapshot", snapshot[0].Translation.Z, Read(snapshots[i][0]).Translation.Z, 0);
+                        }
+                        var cache = post.GetProperty("cache")[i];
                         if (graph.State != DriveState(post.GetProperty("flags")[i]) ||
                             recovery[i].Fractions != new Vector2(post.GetProperty("fractions")[i].Deserialize<float[]>()!) ||
-                            !graph.LastCapture!.World.SequenceEqual(post.GetProperty("cache")[i].EnumerateArray().Select(Read)))
+                            (graph.LastCapture == null) != (cache.ValueKind == JsonValueKind.Null) ||
+                            graph.LastCapture != null && !graph.LastCapture.World.SequenceEqual(cache.EnumerateArray().Select(Read)))
                             throw new InvalidDataException($"Live insertion {index}:{i}.");
                     }
                     else
@@ -9125,6 +9171,7 @@ internal static class NativeComparison
         ReactivationCases(data.GetProperty("reactivate"), Check);
         RigidDriveCases(data.GetProperty("mixedDrive"), Check);
         RagdollManagerCases(data.GetProperty("rigidLive"), Check);
+        RagdollManagerCases(data.GetProperty("releaseLive"), Check);
         FeedbackCases(data.GetProperty("feedback"), Check);
         FeedbackCases(data.GetProperty("actionFeedback"), Check);
         FeedbackCases(data.GetProperty("preparedFeedback"), Check);
@@ -9556,7 +9603,7 @@ internal static class NativeComparison
         Console.WriteLine($"PE {data.GetProperty("sha256")}");
         foreach (var (key, stat) in stats)
             Console.WriteLine($"{key}: {stat.Count} comparisons, peak error {stat.Peak:G6}");
-        return stats.Count == (stock ? 840 : 818) && stats.All(s => s.Value.Count > 0 &&
+        return stats.Count == (stock ? 843 : 821) && stats.All(s => s.Value.Count > 0 &&
             s.Value.Peak < (s.Key == "composed clocks" ? 1e-5 : 2e-6)) ? 0 : 1;
     }
 

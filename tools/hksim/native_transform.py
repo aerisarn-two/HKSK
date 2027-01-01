@@ -471,13 +471,22 @@ def ragdoll_manager(native, actor, process, middle, high, stubs, gates, feet, re
                 config.update(registration=k, loop=False)
             if powered:
                 config.update(powered=[(k+i)%5 for i in range(4)])
-                if powered in ("motors", "hinges", "rigid"):
+                if powered in ("motors", "hinges", "rigid", "release"):
                     config.update(forces=[(0, 7.3, 21, 40)[(k+i)%4] for i in range(4)])
-                    config["hinges"] = powered in ("hinges", "rigid")
-                if powered == "rigid":
+                    config["hinges"] = powered in ("hinges", "rigid", "release")
+                if powered in ("rigid", "release"):
                     config["rigid"] = [dict(kind="rigid", indices=None,
                         values=[.17, .05*i, .4, .3, .11, 1.4, 1.8, .2, 1, .5, .03, .1, (.125, 0, .04, .5)[i]])
                         if k%3 == 0 or (k+i)%2 == 0 else None for i in range(4)]
+                if powered == "release":
+                    config.update(release=(.03125, .0625, .25, .5)[k%4], mute=False)
+                    config["rigid"][1] = "release"
+                    config["rigid"][3] = "release"
+                    # Longer than the first active interval. With a retained
+                    # cache C9 keeps +BC running across the release.
+                    if config["rigid"][0]:
+                        config["rigid"][0]["values"][-1] = 1.25
+                    config["forces"] = [7.3]*4
             elif feet or registration and k%4 >= 2:
                 from native_scene_foot import live_config
                 config.update(live_config(k, True), feet=k, boxes=True)
@@ -495,6 +504,8 @@ def ragdoll_manager(native, actor, process, middle, high, stubs, gates, feet, re
                         # Exercise each missing link separately and keep the
                         # complete chain across both updates and buffer reuse.
                         links = [[j != (step//2+3*i+k) % 10 for j in range(5)] for i in range(2)]
+                        if "release" in config:
+                            links = [[True]*5 for _ in range(2)]
                         config["gates"] = links
                         ragdolls = config["ragdolls"] = sum(1 << i for i, g in enumerate(links) if g[1] and g[2])
                     life, blocked = (3 if step%7 else 0), step%5 == 2
@@ -520,6 +531,8 @@ def ragdoll_manager(native, actor, process, middle, high, stubs, gates, feet, re
                                 extra.update(forces=config["forces"])
                             if "rigid" in config:
                                 extra.update(rigid=config["rigid"])
+                            if "release" in config:
+                                extra.update(release=config["release"])
                         extra.update(bodies=row["bodies"], post=row["post"])
                         slots.extend(i for addr, i in row["post"]["calls"] if addr == 0xac8b80 and sources & (1 << i))
                     assert [d["slot"] for d in deliveries] == slots

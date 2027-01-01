@@ -2193,6 +2193,17 @@ For an enabled powered or all-bone rigid writer on a direct clip state:
   temporary input to `AC8B80`; the returned pose includes insertion.
   An empty direct pose skips the control copy at `BCAC41`. An empty
   **interpolated** pose can still carry powered controls.
+* To release into a bare clip, set `recovery.ReleaseDuration` and pass
+  the full current `characterLocals` to `Drive` through reactivation.
+  `OlderPoseActive` distinguishes an older pose without controls from
+  a cleared buffer. Each inactive step refreshes `SavedCharacter` (+A8)
+  and sets `NeedsPlacement`. The post-step local `Snapshot` (+A0) is
+  taken once. Only an actual fade discards the world cache.
+* On re-entry to the same attached instance, replace the incoming body
+  frames and velocities with `Reactivation.Frames` and `Reactivation.Bodies`
+  before applying drive writes. Release resets controller history on the
+  next rigid step but preserves C9 and the blend clock. The placement
+  refreshes are requests in a locked world; automatic removal is disabled.
 
 The live comparisons keep the bodies in the same world through both
 callbacks and supply the `BD72C0` temporary pool and body snapshots.
@@ -3887,6 +3898,7 @@ in memory for comparisons that use several groups together.
 | `AC90E0`, `AC9310`, `B64C60`, `B65880` | [Hinge and ragdoll motors](native_motors.py): 576 updates, 2,883 active joint visits, 5,515 motor visits, 1,387 enables and 1,377 disables. All 6,912 joint states and 11,040 motor records exact. |
 | `AC6FB0`, `AC9350`, `BF07E0` | [Positive powered steps](native_registration.py): 429 full steps (218 interpolated, 67 empty prefixes), 75 passive steps, 1,716 physical locals, 3,840 joint bases and 11,520 motor records exact. Includes 42 still-enabled joints on the passive path. |
 | `BCF187`, `AC6FB0`, `AC8055`, `AC8B80` | [Live rigid writers](native_registration.py): 960 paired frames, 504 positive full steps, 345 hierarchy calls, 189 cache blends, 48 resets, 2,016 body motions and histories, 5,760 joint snapshots, 429 late scene writes and 1,124 Actor placements exact. |
+| `AC776A`, `AC9DD0`, `ACA320`, `BF45A0` | [Live release and re-entry](native_registration.py): 960 paired frames, 648 inactive steps, 318 fades, 72 placements (18 with the world cache retained), 288 ordered refresh requests and 1,920 late scene writes exact. The saved character persisted through 744 active steps. |
 | `BF0897`, `AA4D50`, `AA4A50` | [Limited hinges](native_motors.py): 4,096 exact relative rotations, swings and signed angles, including 538 parallel and 278 opposite cases. [Mixed live joints](native_registration.py): 1,920 hinge and 1,920 ragdoll snapshots exact; 122 disabled hinge snapshots retained nonzero angles. |
 | `AC81F5`, `B9A9C0`, `B4F5D0`, `B4F5F0` | [Hard keyframes](native_motors.py): 4,096 isolated velocity pairs and 512 full steps. 827 explicit and 409 reconstructed targets, all 2,048 body velocity pairs and 42 fully keyframed flags exact. |
 | `AC7942`, `B4D3F0`, `B56FD0`, `AC8140` | [Locked drive](native_motors.py): 512 steps, 645 queued motion changes, 239 filter refreshes, 269 constraint changes and 1,023 velocity writes exact. 752 writes used a different body and bone index; 125 steps wrote a body more than once. |

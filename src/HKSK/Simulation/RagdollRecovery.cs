@@ -19,6 +19,8 @@ public sealed class RagdollRecovery(RagdollMapper mapper, RagdollMapper? animati
     public RagdollCapture? Cache { get; set; }
     public Vector2 Fractions { get; set; }
     public BoneTransform[]? Snapshot { get; private set; }
+    /// <summary>Driver +10 in seconds, compared strictly against +C0.</summary>
+    public float ReleaseDuration { get; init; }
 
     internal RagdollMapper Forward(RagdollMotors motors)
     {
