@@ -6797,6 +6797,7 @@ internal static class NativeComparison
         LinearCastCases(data.GetProperty("capsuleBoxCasts"), Check);
         LinearCastCases(data.GetProperty("coreCasts"), Check);
         LinearCastCases(data.GetProperty("staticCasts"), Check);
+        CastBoundaries(data.GetProperty("castBoundaries"), Check);
         StrideCases(data.GetProperty("jumpStride"), Check);
         AirActions(data.GetProperty("airActions"), Check);
         StrideCases(data.GetProperty("actorStride"), Check);
@@ -7972,7 +7973,7 @@ internal static class NativeComparison
         Console.WriteLine($"PE {data.GetProperty("sha256")}");
         foreach (var (key, stat) in stats)
             Console.WriteLine($"{key}: {stat.Count} comparisons, peak error {stat.Peak:G6}");
-        return stats.Count == (stock ? 737 : 715) && stats.All(s => s.Value.Count > 0 &&
+        return stats.Count == (stock ? 740 : 718) && stats.All(s => s.Value.Count > 0 &&
             s.Value.Peak < (s.Key == "composed clocks" ? 1e-5 : 2e-6)) ? 0 : 1;
     }
 
@@ -8397,6 +8398,63 @@ internal static class NativeComparison
         }
     }
 
+    private static int CastDeliveries(JsonElement row, int index, ProxyCastHit? hit)
+    {
+        var emitted = row.GetProperty("emitted");
+        int calls = 0;
+        void Match(int kind, Vector3 position, Vector3 normal, float value)
+        {
+            if (calls >= emitted.GetArrayLength()) throw new InvalidDataException($"Extra cast hit {index}: {hit}, {row}");
+            var target = emitted[calls++];
+            var p = target[1];
+            if (target[0].GetInt32() != kind || position != SweepVector(p) || normal != SweepVector(p, 3) ||
+                value != p[6].GetSingle()) throw new InvalidDataException($"Cast {index}: {hit}, {row}");
+        }
+        if (hit is { } h)
+        {
+            if (h.Hits.Separation is { } d) Match(0, h.Position, h.Normal, d);
+            if (h.Hits.Fraction is { } f) Match(1, h.SweptPosition!.Value, h.SweptNormal!.Value, f);
+        }
+        return calls;
+    }
+
+    private static void CastBoundaries(JsonElement cases, Action<string, double, double, double> check)
+    {
+        int index = 0;
+        foreach (var row in cases.EnumerateArray())
+        {
+            var origin = new Vector3(1,2,3);
+            var path = new Vector3(-2,0,0);
+            var samples = row.GetProperty("samples");
+            int count = 0;
+            ProxyClosestPoint? Sample(Matrix4x4 frame, float range)
+            {
+                var sample = samples[count++];
+                if (frame.Translation != SweepVector(sample[0])) throw new InvalidDataException($"Cast frame {index}: {row}");
+                check("B3B650 supplied closest", range, sample[1].GetSingle(), 0);
+                var p = sample[2];
+                return p.ValueKind == JsonValueKind.Null ? null :
+                    new ProxyClosestPoint(SweepVector(p), SweepVector(p, 3), p[6].GetSingle())
+                        { UnweldedNormal = SweepVector(p, 7) };
+            }
+            ProxyLinearCast cast = new(Matrix4x4.CreateTranslation(origin),
+                new(origin, origin+path, true), .5f, .01f, path, 2)
+            {
+                WeldNormal = row.GetProperty("weld").GetBoolean(),
+                ScratchNormal = SweepVector(row.GetProperty("scratch"))
+            };
+            bool dispatcher = row.GetProperty("static").GetBoolean();
+            int budget = row.GetProperty("budget").GetInt32();
+            ProxyBody body = new(default, default, default, 5);
+            var hit = dispatcher ? cast.IterateStatic(0, body, Sample, .0625f, budget)
+                : cast.Iterate(0, body, Sample, .0625f, budget);
+            if (count != samples.GetArrayLength()) throw new InvalidDataException($"Cast boundary {index}: {row}");
+            check(dispatcher ? "CC2466 static normal" : "CC2089 instance normal",
+                CastDeliveries(row, index, hit), row.GetProperty("emitted").GetArrayLength(), 0);
+            index++;
+        }
+    }
+
     private static void LinearCastCases(JsonElement cases, Action<string, double, double, double> check)
     {
         int index = 0;
@@ -8475,24 +8533,10 @@ internal static class NativeComparison
             ProxyBody body = new(default, default, default, 5);
             var hit = dispatcher ? cast.IterateStatic(0, body, Sample, F("epsilon"), budget, F("early"))
                 : cast.Iterate(0, body, Sample, F("epsilon"), budget, F("early"));
-            var emitted = row.GetProperty("emitted");
-            int calls = 0;
-            void Match(int kind, Vector3 position, Vector3 normal, float value)
-            {
-                var target = emitted[calls++];
-                var p = target[1];
-                if (target[0].GetInt32() != kind || position != SweepVector(p) || normal != SweepVector(p, 3) ||
-                    value != p[6].GetSingle()) throw new InvalidDataException($"Cast {index}: {hit}, {row}");
-            }
-            if (hit is { } h)
-            {
-                if (h.Hits.Separation is { } d) Match(0, h.Position, h.Normal, d);
-                if (h.Hits.Fraction is { } f) Match(1, h.SweptPosition!.Value, h.SweptNormal!.Value, f);
-            }
             if (count != samples.GetArrayLength()) throw new InvalidDataException($"Cast {index} sample count: {row}");
             check(dispatcher ? "CC2120 static cast" :
                 row.TryGetProperty("penetration", out _) ? "CC1D30 core cast" : "CC1D30 iterative cast",
-                calls, emitted.GetArrayLength(), 0);
+                CastDeliveries(row, index, hit), row.GetProperty("emitted").GetArrayLength(), 0);
             index++;
         }
     }

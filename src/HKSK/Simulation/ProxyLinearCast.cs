@@ -7,6 +7,11 @@ namespace HKSK.Simulation;
 /// separation, in Havok units. Normal points toward the moving shape.</summary>
 public readonly record struct ProxyClosestPoint(Vector3 Position, Vector3 Normal, float Distance)
 {
+    /// <summary>Separate geometric normal for the cast's closing tests.
+    /// If omitted, the reported contact normal also serves this purpose.</summary>
+    public Vector3? UnweldedNormal { get; init; }
+    internal Vector3 Geometric => UnweldedNormal ?? Normal;
+
     /// <summary>CC2B00. Static dispatch seeds a fresh simplex at every
     /// sampled frame and transforms the contact through box space.</summary>
     public static ProxyClosestPoint? CapsuleBox(ProxyCapsule capsule, Matrix4x4 frame, ProxyBox box, float tolerance)
@@ -80,6 +85,12 @@ public readonly record struct ProxyLinearCast(Matrix4x4 Frame, ProxySweep Query,
     /// FootPhantomWorld.CreateCapsuleBox. Use its Closest callback in Iterate.</summary>
     public CapsuleBoxAgent? CapsuleBox { get; internal init; }
 
+    /// <summary>Collision input +8 selects the reported normal after refinement.</summary>
+    public bool WeldNormal { get; init; }
+    /// <summary>Contents of the intermediate collector's untouched normal
+    /// slot. Required only for welded, zero-budget refinement.</summary>
+    public Vector3? ScratchNormal { get; init; }
+
     /// <summary>CC1D30, instance path. The closest-point callback receives
     /// the moving transform and expanded tolerance. Supply the world's
     /// iteration threshold and budget and the collector's fraction limit.</summary>
@@ -96,16 +107,17 @@ public readonly record struct ProxyLinearCast(Matrix4x4 Frame, ProxySweep Query,
     private ProxyCastHit? Cast(int surfaceId, ProxyBody body, Func<Matrix4x4, float, ProxyClosestPoint?> closest,
         float threshold, int iterations, float fractionLimit, int layer, bool dispatcher)
     {
-        if (iterations < 1 || !(threshold >= 0 && fractionLimit >= 0 && Tolerance >= 0 &&
+        if (iterations < 0 || !(threshold >= 0 && fractionLimit >= 0 && Tolerance >= 0 &&
             Length >= 0 && MaxExtraPenetration >= 0) || !float.IsFinite(threshold + Length + Tolerance + MaxExtraPenetration)
             || !float.IsFinite(Path.LengthSquared()) || !float.IsFinite(fractionLimit))
             throw new InvalidDataException("Invalid iterative cast.");
         float range = Tolerance + Length;
         if (closest(Frame, range) is not { } first) return null;
         float gap = first.Distance;
+        var normal = dispatcher ? first.Normal : first.Geometric;
         ProxyCastHit? start = Query.CollectStart && gap < Tolerance
-            ? new(surfaceId, first.Position, first.Normal, body, new(gap, null), layer) : null;
-        float projection = Dot(Path, first.Normal);
+            ? new(surfaceId, first.Position, normal, body, new(gap, null), layer) : null;
+        float projection = Dot(Path, first.Geometric);
         float end = gap + projection;
         if (end > 0 || projection + MaxExtraPenetration >= 0) return start;
         var point = first;
@@ -119,19 +131,26 @@ public readonly record struct ProxyLinearCast(Matrix4x4 Frame, ProxySweep Query,
             }
             else if (fraction > fractionLimit) return start;
         }
+        else if (iterations == 0)
+        {
+            // CC238B skips the write of the sampled fraction. CC1F5C
+            // already stored it. Both can read an unwritten normal slot.
+            if (dispatcher) fraction = gap;
+            if (WeldNormal) normal = ScratchNormal ??
+                throw new NotSupportedException("Zero-budget welded cast needs the collector scratch normal.");
+        }
         else
         {
             var frame = Frame;
             for (int i = 0; i < iterations; i++)
             {
                 frame.Translation = Frame.Translation + Path * fraction;
-                if (closest(frame, range) is not { } sample)
-                {
-                    if (dispatcher) return start;
-                    throw new NotSupportedException("Missing intermediate closest point in an instance cast.");
-                }
+                // CC23DE tests the collector directly. CC2036 rejects
+                // the initialized maximum distance on an empty result.
+                if (closest(frame, range) is not { } sample) return start;
                 point = sample;
-                float closing = -Dot(Path, point.Normal);
+                normal = WeldNormal ? point.Normal : point.Geometric;
+                float closing = -Dot(Path, point.Geometric);
                 if (closing <= 0 || fraction * closing + point.Distance > closing) return start;
                 if (dispatcher && point.Distance <= threshold) break;
                 // CC2056 refines even the last sample, including negative
@@ -143,8 +162,8 @@ public readonly record struct ProxyLinearCast(Matrix4x4 Frame, ProxySweep Query,
                 if (point.Distance <= threshold) break;
             }
         }
-        var contact = start ?? new ProxyCastHit(surfaceId, point.Position, point.Normal, body, default, layer);
+        var contact = start ?? new ProxyCastHit(surfaceId, point.Position, normal, body, default, layer);
         return contact with { Hits = new(contact.Hits.Separation, fraction), SweptPosition = point.Position,
-            SweptNormal = point.Normal };
+            SweptNormal = normal };
     }
 }

@@ -1204,7 +1204,22 @@ zero for an accepted initial gap within the threshold. During refinement
 they publish the sampled fraction, before the next correction. If the
 residual already meets the threshold, they skip the fraction-limit test.
 In 969 of 20,480 calls the collector received a fraction above its limit.
-These comparisons use matching geometric and reported normals.
+The geometry fixtures use matching geometric and reported normals.
+
+When they differ, set `ProxyClosestPoint.Normal` to the reported normal
+and `UnweldedNormal` to the geometric one. Both routes use the geometric
+normal to test closing motion. The initial and immediate contacts use
+the geometric normal on the instance path and the reported one on the
+static path. After a refinement sample `ProxyLinearCast.WeldNormal`
+selects the reported normal. A missing intermediate sample cancels the
+sweep but preserves a delivered start contact.
+
+For zero iterations with a gap above threshold, the instance passes
+the first estimated fraction; the static route passes the gap itself.
+Neither samples another position. With welding enabled the native code
+reads the untouched temporary normal; supply `ScratchNormal` explicitly
+to replay this case. The boundary fixture supplies both normals to
+the real closest collector; it does not generate triangle welding.
 
 With a capsule against a box, use `ProxyClosestPoint.CapsuleBox` as the
 static callback. `CC2B00` starts each query with fresh support IDs,
@@ -3306,6 +3321,7 @@ when `/tmp` is a RAM filesystem.
 | `CC2EF0`, `CC1D30`, `CC29A0` | [Capsule-box casts](native_linear.py): 4,096 casts with separated cores, including 602 initial surface overlaps. All 7,872 closest queries, 1,302 intermediate cache changes, 917 initial and 2,697 swept contacts exact. |
 | `CC1D30`, `C97D30` | [Penetrating casts](native_linear.py): 4,096 casts starting with the capsule midpoint inside the box. One closest query each, 3,277 initial contacts and 2,688 zero-fraction swept contacts exact. |
 | `CC2120`, `C86DA0`, `C84590`, `C81FF0`, `CC2B00` | [Static casts](native_linear.py): 20,480 calls on the same inputs as the five instance groups. All 32,329 samples, 8,574 initial and 12,561 swept contacts exact. The emitted records differed from the instance route in 8,222 calls. |
+| `B3B650`, `CC2089`, `CC2466` | [Cast boundaries](native_linear.py): 1,536 calls with distinct supplied geometric and reported normals, 384 zero budgets and 192 intermediate misses. All 2,064 sample requests, 864 initial and 960 swept deliveries exact. |
 | `C84390`, `C948D0`, `C01870` | [Capsule pairs](native_linear.py): 4,096 casts, 6,773 segment pairs including 395 zero distances and all nine endpoint masks. 1,522 start and 2,010 swept contacts exact. |
 | `C81C70`, `C01AC0` | [Sphere-capsule](native_linear.py): 4,096 casts, 6,996 projections including 2,998 clamped endpoints. 1,280 start and 1,901 swept contacts exact. |
 | `689370`, `6BE2F0`, `11E3A50`, `11E2320`, `1098800` | [NPC controller dispatch](native_distant.py): 1,024 calls, 578 ordinary and 121 alternate controller inputs, 351 triangle lookups, 26 misses, 325 placements including 271 orientation updates and 26 stationary commands. All 16,415 comparisons exact. |

@@ -239,6 +239,84 @@ def capsule_box_seeds(native, contacts=False, *, ties=False):
             yield row
 
 
+def cast_boundaries(native):
+    """Supply closest results at the two cast ABIs; keep both native collectors."""
+    u, base, put = native.u, native.base, native.movement.put
+    arena = 0x1e50000
+    agent, a, b, sphere, box, fa, fb, inputs, config, sweep, start, point = (
+        arena+j*256 for j in range(12))
+
+    def read(at, fmt):
+        return struct.unpack("<"+fmt, u.mem_read(at, struct.calcsize("<"+fmt)))
+
+    def watch(u, at, size, _):
+        if at == base+0xb3b650:
+            target = u.reg_read(x.UC_X86_REG_RCX)
+            if target in (start, sweep):
+                p = u.reg_read(x.UC_X86_REG_RDX)
+                assert read(p+48, "QQ") == (a, b)
+                emitted.append((int(target == sweep), read(p, "3f4x4f")))
+            return
+        if at in (base+0xcc238b, base+0xcc1f95):
+            # With no iterations, +8 can select the untouched temporary normal.
+            put(u.reg_read(x.UC_X86_REG_RBP)-(0x40 if static else 0x30), "3f", *scratch)
+            return
+        body = u.reg_read(x.UC_X86_REG_RCX if static else x.UC_X86_REG_RDX)
+        query = u.reg_read(x.UC_X86_REG_R8 if static else x.UC_X86_REG_R9)
+        collector = u.reg_read(x.UC_X86_REG_R9) if static else read(u.reg_read(x.UC_X86_REG_RSP)+40, "Q")[0]
+        assert read(query+8, "II") == (weld, 1)
+        j = len(samples)
+        samples.append([read(read(body+16, "Q")[0]+48, "3f"), read(query+16, "f")[0], None])
+        if j == missing:
+            # Vary the unused normal; the initialized distance still rejects the miss.
+            put(collector+0x50, "3f", *scratch)
+            u.reg_write(x.UC_X86_REG_RIP, arena+0xf00)
+            return
+        distance = gap if j == 0 else (.125 if j == 1 and repeat else -.015625)
+        geometric = (1,0,0) if not j else (.8,.6,0)
+        reported = (0,0,1) if not j else (0,1,0)
+        put(point, "12fQQ", j,2,3,0, *reported,distance, *geometric,distance, body,b)
+        samples[-1][2] = read(point, "3f4x7f")
+        u.reg_write(x.UC_X86_REG_RCX, collector)
+        u.reg_write(x.UC_X86_REG_RDX, point)
+        u.reg_write(x.UC_X86_REG_RIP, base+0xb3b650)
+
+    with ExitStack() as stack:
+        u.mem_map(arena, 4096)
+        stack.callback(u.mem_unmap, arena, 4096)
+        u.mem_write(arena+0xf00, b"\xc3")
+        put(inputs, "Q", dispatcher(native, stack))
+        put(agent, "Q", base+0x1a1a708)
+        put(a, "Q8xQ", sphere, fa)
+        put(b, "Q8xQ", box, fb)
+        put(sphere+24, "I", 1)
+        put(box+24, "I", 4)
+        put(fa, "16f", 1,0,0,0, 0,1,0,0, 0,0,1,0, 1,2,3,0)
+        put(inputs+0x60, "6fQ", -2,0,0,0, .01,2,config)
+        for r in (0xc86a90, 0xc86da0, 0xb3b650, 0xcc238b, 0xcc1f95):
+            stack.callback(u.hook_del, u.hook_add(UC_HOOK_CODE, watch, begin=base+r, end=base+r))
+        for i in range(1536):
+            static, weld, repeat = bool(i&1), bool(i&2), bool(i&4)
+            budget = (0,1,2,3)[i//8%4]
+            gap = (-.0625,.03125,.25,1.25)[i//32%4]
+            missing = (-1,0,1,2)[i//128%4]
+            scratch = ((0,0,-1),(-1,0,0),(1,0,0))[i//512]
+            put(inputs+8, "I4xf", weld, .5)
+            put(config, "fi", .0625, budget)
+            for ptr in (start,sweep):
+                put(ptr, "Qf", base+0x19568f0, 1)
+                put(ptr+48, "Q", 0)
+            samples, emitted = [], []
+            if static:
+                put(native.stack+40, "Q", start)
+                native.call(0xcc2120, a, b, inputs, sweep)
+            else:
+                put(native.stack+40, "QQ", sweep, start)
+                native.call(0xcc1d30, agent, a, b, inputs)
+            yield dict(static=static, weld=weld, budget=budget, scratch=scratch,
+                       samples=samples, emitted=emitted)
+
+
 def static_casts(native):
     for pair in ("sphereBox", "capsules", "sphereCapsule", "capsuleBox"):
         yield from linear_casts(native, pair, static=True)
