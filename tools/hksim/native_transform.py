@@ -465,7 +465,8 @@ def ragdoll_manager(native, actor, process, middle, high, stubs, gates, feet, re
         limited = powered == "limited"
         callbacks = limited or powered == "callbacks"
         impacts = powered == "impacts"
-        capsules = impacts or powered == "capsules"
+        edits = powered == "edits"
+        capsules = impacts or edits or powered == "capsules"
         articulated = capsules or powered == "articulated"
         cluster = articulated or powered == "cluster"
         discover = cluster or powered == "discovery"
@@ -513,6 +514,7 @@ def ragdoll_manager(native, actor, process, middle, high, stubs, gates, feet, re
                         config["articulated"] = articulated
                         config["capsules"] = capsules
                         config["impacts"] = impacts
+                        config["edits"] = edits
                     config["rigid"][1] = "release"
                     config["rigid"][3] = "release"
                     # Longer than the first active interval. With a retained

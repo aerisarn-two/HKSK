@@ -167,6 +167,9 @@ public sealed class RigidAgents<T>(SkyrimCollisionFilter filter, bool continuous
     private readonly Dictionary<T, List<RigidAgent<T>>> constraints = new(ReferenceEqualityComparer.Instance);
     private readonly Dictionary<object, List<RigidAgent<T>>> tracks = new(ReferenceEqualityComparer.Instance);
     private readonly Dictionary<T, Dictionary<T,RagdollPatch>> supports = new(ReferenceEqualityComparer.Instance);
+    /// <summary>Provide the shared world and body lists for each newly
+    /// created automatic support manager, in manager order.</summary>
+    public Func<T,T,ContactListeners?>? Listeners { get; init; }
 
     public void Register(T handle, RigidCollidable body)
     {
@@ -245,21 +248,40 @@ public sealed class RigidAgents<T>(SkyrimCollisionFilter filter, bool continuous
                         island.ContactBody(patch.Body),default,false,fast);
                     if (manager.Points.Count == 0) Detach(island,e);
                 }
-                else
-                {
-                    var point = manager.Points[manager.Slots[id]];
-                    point.Geometry = point.Geometry with { Position = p.Position, Normal = p.Normal, Distance = p.Distance };
-                }
             }
             if (manager.Points.Count == 0) continue;
             // B7D840 counts nonempty outputs only. A narrowphase miss
             // preserves the countdown; destroying the agent discards it.
-            if (e.ProcessCountdown == 0)
+            bool process = e.ProcessCountdown == 0;
+            ContactOutput[]? output = null;
+            if (process)
             {
+                if (manager.Listeners is { } listeners)
+                {
+                    output = new ContactOutput[manager.Points.Count];
+                    int j = 0;
+                    for (int k = 0; k < e.Features.Length; k++)
+                    {
+                        ushort id = e.Features[k];
+                        if (id != ushort.MaxValue)
+                            output[j++] = new(manager.Points[manager.Slots[id]],hits[k]!.Value);
+                    }
+                    listeners.Process(output);
+                }
                 patch.RequestFullManifold = true;
                 manager.ProcessCountdown = Math.Min(a.ProcessDelay,b.ProcessDelay);
             }
             else manager.ProcessCountdown--;
+            // B7D9C8 copies geometry after listener edits, in output order.
+            int index = 0;
+            for (int k = 0; k < e.Features.Length; k++)
+            {
+                ushort id = e.Features[k];
+                if (id == ushort.MaxValue) continue;
+                var point = manager.Points[manager.Slots[id]];
+                var p = output == null ? hits[k]!.Value : output[index++].Hit;
+                point.Geometry = point.Geometry with { Position = p.Position, Normal = p.Normal, Distance = p.Distance };
+            }
         }
     }
 
@@ -336,7 +358,8 @@ public sealed class RigidAgents<T>(SkyrimCollisionFilter filter, bool continuous
                     route is not { Slot: 1, Quality: 1 } ||
                     ma.KeyCount != 0 || mb.KeyCount != 0)
                     throw new NotSupportedException("Expected ordinary, unkeyed sphere or capsule-pair support.");
-                support = new(body,1,new ContactManifold(ma,mb)) { ObstacleId = second.EntityId };
+                var manager = new ContactManifold(ma,mb) { Listeners = Listeners?.Invoke(a,b) };
+                support = new(body,1,manager) { ObstacleId = second.EntityId };
             }
             if (route.Flip) (a,b) = (b,a);
             var track = tracks[first.Island];

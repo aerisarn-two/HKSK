@@ -30,22 +30,51 @@ public sealed class ContactEdit(ContactManifold manager, ManifoldPoint point, fl
     public int Source { get; internal set; }
 }
 
+/// <summary>One output record in feature order. Properties refer to the
+/// persistent slot; Hit is copied into that slot only after all callbacks.</summary>
+public sealed class ContactOutput(ManifoldPoint properties, ProxyClosestPoint hit)
+{
+    public ManifoldPoint Properties { get; } = properties;
+    public ProxyClosestPoint Hit { get; set; } = hit;
+}
+
+/// <summary>Discovery and processing virtuals of one listener. A
+/// process-only listener still inhibits fast initialization on a body.</summary>
+public sealed record ContactListener(Action<ContactEdit>? Edit = null,
+    Action<IReadOnlyList<ContactOutput>>? Process = null);
+
 /// <summary>Share the corresponding lists among managers in the same
 /// world or on the same body. Do not edit membership during dispatch.</summary>
 public sealed class ContactListeners
 {
-    public List<Action<ContactEdit>?> World { get; init; } = [];
-    public List<Action<ContactEdit>?> First { get; init; } = [];
-    public List<Action<ContactEdit>?> Second { get; init; } = [];
+    public List<ContactListener?> World { get; init; } = [];
+    public List<ContactListener?> First { get; init; } = [];
+    public List<ContactListener?> Second { get; init; } = [];
+
+    private static void Notify<T>(List<ContactListener?> list, T value, Action<ContactListener,T> deliver)
+    {
+        for (int i = list.Count-1; i >= 0; i--)
+            if (list[i] is { } listener) deliver(listener,value);
+        list.RemoveAll(listener => listener == null);
+    }
 
     internal void Dispatch(ContactEdit edit, bool flipped)
     {
+        static void Send(ContactListener listener, ContactEdit e) => listener.Edit?.Invoke(e);
         edit.Source = 2;
-        JointReports.Notify(World,edit);
+        Notify(World,edit,Send);
         edit.Source = flipped ? 1 : 0;
-        JointReports.Notify(flipped ? Second : First,edit);
+        Notify(flipped ? Second : First,edit,Send);
         edit.Source = flipped ? 0 : 1;
-        JointReports.Notify(flipped ? First : Second,edit);
+        Notify(flipped ? First : Second,edit,Send);
+    }
+
+    internal void Process(ContactOutput[] output)
+    {
+        static void Send(ContactListener listener, ContactOutput[] points) => listener.Process?.Invoke(points);
+        Notify(World,output,Send);
+        Notify(First,output,Send);
+        Notify(Second,output,Send);
     }
 }
 

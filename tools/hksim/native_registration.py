@@ -1300,6 +1300,71 @@ class CapsuleRegistration(ArticulatedRegistration):
     capsules = True
 
 
+class ListenerRegistration(CapsuleRegistration):
+    """Mutable hkpContactListener callbacks during actual agent visits."""
+    def __init__(self,native,wrappers,get,stack,seed,hinges):
+        super().__init__(native,wrappers,get,stack,seed,hinges)
+        u, put, world = native.u, native.movement.put, self.physics
+        bodies = [s+0x1000+0x300*j for s in self.states for j in range(4)]
+        bodies += [self.obstacle(s,h) for h in range(self.obstacles) for s in self.states]
+        vt = world+0x3300
+        solve, added, removed, process = range(vt+64,vt+128,16)
+        put(vt,"Q24x3Q",solve,added,removed,process)
+        u.mem_write(solve,b"\xc3")
+        for index,body in enumerate(bodies+[world]):
+            ptr = world+0x3400+16*index
+            put(ptr,"2Q",vt,ptr)
+            if body == world:
+                put(body+0x258,"QI",ptr+8,1)
+            else:
+                put(body+0x290,"QH",ptr+8,1)
+        self.specs[0]["sweep"]["edits"] = True
+        offer = 0
+        def watch(u,at,size,_):
+            nonlocal offer
+            arg = u.reg_read(x.UC_X86_REG_RDX)
+            observer = (u.reg_read(x.UC_X86_REG_RCX)-world-0x3400)//16
+            events = self.passes[-1].setdefault("edits",[])
+            if at == process:
+                a,b,source,out = get(arg,"4Q")
+                a,b = bodies.index(a-32),bodies.index(b-32)
+                assert source == (0 if observer == len(bodies) else bodies[observer])
+                mgr = get(arg+0x820)[0]
+                atom = get(mgr+0x68)[0]
+                props = atom+48+32*get(atom+6,"H")[0]
+                row = [2,a,b,observer]
+                for j,p in enumerate(range(out+16,get(out)[0],48)):
+                    prop = get(arg+32+8*j)[0]
+                    ident = get(p+32,"I")[0]
+                    slot = get(get(mgr+64)[0]+ident,"B")[0]
+                    assert prop == props+32*slot
+                    distance = get(p+28,"f")[0]
+                    row.extend([ident,*get(prop+16,"BB"),distance,get(atom+48+32*slot+28,"f")[0]])
+                    if observer == a:
+                        put(prop+16,"B",34+j)
+                        put(p+28,"f",distance-.00390625*(j+1))
+                events.append(row)
+                return
+            mgr = get(arg+64 if at == added else arg+40)[0]
+            a,b = [bodies.index(body) for body in get(mgr+0xa0,"QQ")]
+            if at == added:
+                ident,delay = get(arg+88,"HH")
+                prop = get(arg+48)[0]
+                events.append([0,a,b,observer,ident,*get(prop+16,"BB"),delay,get(arg+60,"I")[0]])
+                if observer == len(bodies):
+                    offer += 1
+                    put(arg+60,"I",int(offer%4 == 0))
+                    put(arg+90,"H",offer%3)
+                    put(prop+16,"BB",24+offer%16,16 if offer%2 else 0)
+                elif observer == b and offer%7 == 0:
+                    put(arg+60,"I",0)
+            else:
+                events.append([1,a,b,observer,get(arg,"H")[0],*get(get(arg+8)[0]+16,"BB")])
+        for at in (added,removed,process):
+            u.mem_write(at,b"\xc3")
+            stack.callback(u.hook_del,u.hook_add(UC_HOOK_CODE,watch,begin=at,end=at))
+
+
 class ImpactRegistration(CapsuleRegistration):
     """Execute the pre-Jacobian impact response on fresh capsule points."""
     def __init__(self,native,wrappers,get,stack,seed,hinges):

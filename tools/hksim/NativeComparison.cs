@@ -7531,13 +7531,13 @@ internal static class NativeComparison
             int step = -1, notice = 0;
             bool reject = false;
             JsonElement notices = default;
-            List<Action<ContactEdit>?> Register(JsonElement list,int side)
+            List<ContactListener?> Register(JsonElement list,int side)
             {
-                List<Action<ContactEdit>?> result = [];
+                List<ContactListener?> result = [];
                 foreach (var item in list.EnumerateArray())
                 {
                     int index = item.GetInt32();
-                    result.Add(index < 0 ? null : edit =>
+                    result.Add(index < 0 ? null : new ContactListener(edit =>
                     {
                         var p = edit.Point;
                         var expected = notices[notice++];
@@ -7567,7 +7567,7 @@ internal static class NativeComparison
                             p.Restitution = 32;
                         }
                         if (index == 3 && step%7 == 0) edit.Reject = true;
-                    });
+                    }));
                 }
                 return result;
             }
@@ -7813,6 +7813,50 @@ internal static class NativeComparison
         private readonly bool fast;
         private readonly float? tolerance;
         public readonly int[][] Keys;
+        private readonly List<float[]> edits = [];
+        private int offer;
+
+        private ContactListeners PairListeners(object moving, object obstacle)
+        {
+            int a = Array.IndexOf(handles,moving), b = Array.IndexOf(handles,obstacle);
+            ContactListener Listener(int observer) => new(edit =>
+            {
+                var p = edit.Point;
+                byte friction = HavokByte.Encode(p.Geometry.Coefficient);
+                if (edit.Removing)
+                {
+                    edits.Add([1,a,b,observer,p.Id,friction,p.Restitution]);
+                    return;
+                }
+                edits.Add([0,a,b,observer,p.Id,friction,p.Restitution,edit.Delay,edit.Reject ? 1 : 0]);
+                if (observer == handles.Length)
+                {
+                    offer++;
+                    edit.Reject = offer%4 == 0;
+                    edit.Delay = (ushort)(offer%3);
+                    p.Geometry = p.Geometry with { Coefficient = HavokByte.Decode((byte)(24+offer%16)) };
+                    p.Restitution = (byte)(offer%2 == 0 ? 0 : 16);
+                }
+                else if (observer == b && offer%7 == 0) edit.Reject = false;
+            }, output =>
+            {
+                List<float> row = [2,a,b,observer];
+                for (int j = 0; j < output.Count; j++)
+                {
+                    var item = output[j];
+                    var p = item.Properties;
+                    row.AddRange([p.Id,HavokByte.Encode(p.Geometry.Coefficient),p.Restitution,
+                        item.Hit.Distance,p.Geometry.Distance]);
+                    if (observer == a)
+                    {
+                        p.Geometry = p.Geometry with { Coefficient = HavokByte.Decode((byte)(34+j)) };
+                        item.Hit = item.Hit with { Distance = item.Hit.Distance - .00390625f*(j+1) };
+                    }
+                }
+                edits.Add(row.ToArray());
+            });
+            return new() { World = [Listener(handles.Length)], First = [Listener(a)], Second = [Listener(b)] };
+        }
 
         public LiveBodySweep(JsonElement spec, JsonElement rigs, RagdollIsland[] islands, Action<string, double, double, double> check)
         {
@@ -7831,7 +7875,8 @@ internal static class NativeComparison
                     filter.SetLayer(4,1UL << 6);
                     filter.SetLayer(5,1UL << 7);
                 }
-                agents = new(filter,spec.GetProperty("continuous").GetBoolean());
+                agents = new(filter,spec.GetProperty("continuous").GetBoolean())
+                    { Listeners = spec.TryGetProperty("edits",out _) ? PairListeners : null };
                 for (int k = 0; k < 100; k++)
                     check("B35320 pair quality",RigidAgentRoute.PairQuality(k/10,k%10),matrix[k].GetByte(),0);
             }
@@ -7875,6 +7920,7 @@ internal static class NativeComparison
 
         public void Update(JsonElement pass, Action<string, double, double, double> check)
         {
+            edits.Clear();
             int j = 0, listeners = 0, merges = 0, lifetimes = 0;
             int Id(object body) => Array.IndexOf(handles,body);
             static int[] State(RigidAgent<object> e)
@@ -7996,6 +8042,14 @@ internal static class NativeComparison
                     continue;
                 }
                 CheckContact(track.Single(),record,check);
+            }
+            if (edits.Count != Count("edits")) throw new InvalidDataException($"Listener count {edits.Count} vs {Count("edits")}.");
+            for (int k = 0; k < edits.Count; k++)
+            {
+                var expected = pass.GetProperty("edits")[k];
+                if (!edits[k].SequenceEqual(expected.EnumerateArray().Select(v => v.GetSingle())))
+                    throw new InvalidDataException($"Contact listener {k}: {string.Join(',',edits[k])} vs {expected}.");
+                check("B7D840 live listeners",edits[k][0],expected[0].GetInt32(),0);
             }
         }
 
@@ -10741,6 +10795,7 @@ internal static class NativeComparison
         RagdollManagerCases(data.GetProperty("supportCluster"), Check);
         RagdollManagerCases(data.GetProperty("articulatedSupport"), Check);
         RagdollManagerCases(data.GetProperty("capsuleSupport"), Check);
+        RagdollManagerCases(data.GetProperty("listenerSupport"), Check);
         ImpactCases(data.GetProperty("impactSupport"), Check);
         ImpactLimitCases(data.GetProperty("impactLimits"), Check);
         RagdollManagerCases(data.GetProperty("impactSupport"), Check);
@@ -11175,7 +11230,7 @@ internal static class NativeComparison
         Console.WriteLine($"PE {data.GetProperty("sha256")}");
         foreach (var (key, stat) in stats)
             Console.WriteLine($"{key}: {stat.Count} comparisons, peak error {stat.Peak:G6}");
-        return stats.Count == (stock ? 945 : 923) && stats.All(s => s.Value.Count > 0 &&
+        return stats.Count == (stock ? 946 : 924) && stats.All(s => s.Value.Count > 0 &&
             s.Value.Peak < (s.Key == "composed clocks" ? 1e-5 : 2e-6)) ? 0 : 1;
     }
 
