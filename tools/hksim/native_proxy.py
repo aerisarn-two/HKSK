@@ -552,7 +552,7 @@ def integration(native, multiple=False, rotating=False, quad=False, solid=False)
     from native_machine import STUB
     from native_movement import bits
     u, base, put = native.u, native.base, native.movement.put
-    with proxy_scene(native, quad) as ctx, ExitStack() as stack:
+    with proxy_scene(native, quad) as ctx, ExitStack() as shared, ExitStack() as stack:
         arena, controller, proxy, phantom = ctx.arena, ctx.controller, ctx.proxy, ctx.phantom
         orient, body, stub, hooks, read = ctx.orient, ctx.body, ctx.stub, ctx.hooks, ctx.read
         def surface(at):
@@ -645,8 +645,9 @@ def integration(native, multiple=False, rotating=False, quad=False, solid=False)
             else:
                 outputs.append(read(u.reg_read(x.UC_X86_REG_RBP)+0x30, "3f4x3f4xf"))
         if solid:
-            from native_linear import sphere_world
+            from native_linear import dispatcher, sphere_world
             assert multiple and not rotating and not quad
+            table = dispatcher(native, shared)
             seed = 0
             def trace(u, at, size, _):
                 dst = u.reg_read(x.UC_X86_REG_RDX)
@@ -742,8 +743,7 @@ def integration(native, multiple=False, rotating=False, quad=False, solid=False)
                 if not frame:
                     stack.close()
                     put(controller+0x350+0x228, "QI4xI", arena+0x5000, 4, 0)
-                    spec = sphere_world(native, ctx, stack, seed, origin, surfaces)
-                    heap, = read(STUB+32, "Q")
+                    spec = sphere_world(native, ctx, stack, seed, origin, surfaces, table)
                     seed += 1
             if quad:
                 notices, rays, step_rays, lookups = [], [], [], []
@@ -760,6 +760,9 @@ def integration(native, multiple=False, rotating=False, quad=False, solid=False)
                 before = read(controller+0x24c, "3f")
                 native.call(0x10c9ca0, orient, controller)
             native.call(0x1098c90, controller, limit=500000)
+            if solid:
+                # Agent objects created by this frame remain live in the cache.
+                heap, = read(STUB+32, "Q")
             assert u.reg_read(x.UC_X86_REG_RAX) & 255 and read(proxy+0xe0, "i")[0] == 10
             assert len(inputs) == len(outputs) == len(advances)
             if multiple:

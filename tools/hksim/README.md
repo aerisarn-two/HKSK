@@ -1218,10 +1218,21 @@ at half the world tolerance. Pass `q => broadphase.CastSphere(scene,
 radius, settings.KeepDistance, q)` to `ProxyIntegration.Step`, then
 call `broadphase.StoreSphere(scene, radius, settings.KeepDistance,
 result.Position)`. Keep the same cache between frames. `solidCorners`
-uses geometry for every movement contact, including recasts. It supplies
-agent creation, collector history storage, body velocities and the steep
-step decision. The native box constructor (`B36FE0`) writes shape type
+uses geometry for every movement contact, including recasts. Native
+registration and cache membership drive agent creation and retirement.
+The fixture supplies collector history storage, body velocities and the
+steep step decision. The native box constructor (`B36FE0`) writes shape type
 4; type 3 would take the triangle branch in `10DD570`.
+
+The standard dispatcher with the world extension (`104AB4E`, `104D647`)
+uses 18 alternate types and 47 slots with optional hooks absent. The
+`B66850` phantom reads `+2B0[32*A+B]` and calls the factory at
+`+AB0 + 40*slot` with a null contact manager. Sphere-box uses slot 35,
+sphere-capsule 31 and capsule-capsule 36. Capsule-box inherits convex
+slot 27, so `C79A50` creates an `hkpGskBaseAgent`. `CapsuleBoxCache.Create`
+computes its initial vertex IDs. A capsule support tie selects the second
+endpoint (byte offset 16). The box takes all three sign bits, including
+negative zero. The initial IDs alone do not determine a contact.
 
 ### Finding overlapping world volumes
 
@@ -3207,6 +3218,7 @@ when `/tmp` is a RAM filesystem.
 | `1098AE4`, `B9E824`, `B9F101`, `B661D0`, `B9F66A` | [Attached stride](native_stride.py): 2,880 frames, 3,000 substeps, 11,030 bounds, 5,150 casts (2,107 recasts, 408 empty), 35,418 ordered agent calls, 3,759 tilt rays, 22,905 box calls and 19,162 final cache slots. Exact through actor publication. |
 | `CC1D30`, `C86A90`, `B3B650` | [Sphere-box casts](native_linear.py): 4,096 calls, 6,589 closest-point evaluations, 1,578 start contacts and 2,272 swept hits. Both collectors fired in 1,002 cases, including 91 with different normals. All sample positions, distances, normals and fractions exact. |
 | `1098C90`, `B661D0`, `CC1D30`, `10DD570` | [Solid corners](native_proxy.py): 512 worlds, 1,536 frames, 5,405 bounds, 3,869 casts, 8,701 agent calls, 2,954 start contacts and 2,002 swept hits. All 1,939 solver advances and final publications exact, including 372 new recast contacts. |
+| `B34430`, `C2E590`, `C7B460`, `B66850`, `CC2EF0`, `C95760` | [Agent registration and GSK seeds](native_linear.py): 2,048 capsule-box creations, all 16 initial vertex combinations and 18 box directions with negative zero. Relative frames, directions and IDs exact. Native creation (1,620 calls) and removal (917 calls) reproduced the supplied-factory solid-corner vectors byte for byte. |
 | `C84390`, `C948D0`, `C01870` | [Capsule pairs](native_linear.py): 4,096 casts, 6,773 segment pairs including 395 zero distances and all nine endpoint masks. 1,522 start and 2,010 swept contacts exact. |
 | `C81C70`, `C01AC0` | [Sphere-capsule](native_linear.py): 4,096 casts, 6,996 projections including 2,998 clamped endpoints. 1,280 start and 1,901 swept contacts exact. |
 | `689370`, `6BE2F0`, `11E3A50`, `11E2320`, `1098800` | [NPC controller dispatch](native_distant.py): 1,024 calls, 578 ordinary and 121 alternate controller inputs, 351 triangle lookups, 26 misses, 325 placements including 271 orientation updates and 26 stationary commands. All 16,415 comparisons exact. |

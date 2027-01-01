@@ -6714,6 +6714,7 @@ internal static class NativeComparison
         CornerCases(data.GetProperty("solidCorners"), Check);
         LinearCastCases(data.GetProperty("capsulePairs"), Check);
         LinearCastCases(data.GetProperty("sphereCapsules"), Check);
+        CapsuleBoxSeeds(data.GetProperty("capsuleBoxSeeds"), Check);
         StrideCases(data.GetProperty("jumpStride"), Check);
         AirActions(data.GetProperty("airActions"), Check);
         StrideCases(data.GetProperty("actorStride"), Check);
@@ -7889,7 +7890,7 @@ internal static class NativeComparison
         Console.WriteLine($"PE {data.GetProperty("sha256")}");
         foreach (var (key, stat) in stats)
             Console.WriteLine($"{key}: {stat.Count} comparisons, peak error {stat.Peak:G6}");
-        return stats.Count == (stock ? 713 : 691) && stats.All(s => s.Value.Count > 0 &&
+        return stats.Count == (stock ? 715 : 693) && stats.All(s => s.Value.Count > 0 &&
             s.Value.Peak < (s.Key == "composed clocks" ? 1e-5 : 2e-6)) ? 0 : 1;
     }
 
@@ -8169,14 +8170,39 @@ internal static class NativeComparison
         }
     }
 
+    private static Matrix4x4 CollisionFrame(JsonElement value)
+    {
+        var m = value.Deserialize<float[]>()!;
+        return new(m[0],m[1],m[2],0, m[3],m[4],m[5],0, m[6],m[7],m[8],0, m[9],m[10],m[11],1);
+    }
+
+    private static void CapsuleBoxSeeds(JsonElement cases, Action<string, double, double, double> check)
+    {
+        foreach (var row in cases.EnumerateArray())
+        {
+            var a = CollisionFrame(row.GetProperty("a"));
+            var b = CollisionFrame(row.GetProperty("b"));
+            ProxyCapsule capsule = new(SweepVector(row.GetProperty("start")), SweepVector(row.GetProperty("end")), .25f);
+            ProxyBox box = new(b, SweepVector(row.GetProperty("half")), .025f);
+            var seed = CapsuleBoxCache.Create(capsule, a, box, out var u, out var v);
+            var directions = row.GetProperty("directions");
+            var native = row.GetProperty("seed").Deserialize<int[]>()!;
+            if (CapsuleBoxCache.Relative(a,b) != CollisionFrame(row.GetProperty("relative")) ||
+                u != SweepVector(directions[0]) || v != SweepVector(directions[1]) ||
+                native is not [_, _, 0, 0, 1, 1, 0xf2, 0])
+                throw new InvalidDataException($"Capsule-box seed {seed}: {u}, {v}, {row}");
+            check("B3B730 capsule support", seed.CapsuleId, native[0], 0);
+            check("B37060 box support", seed.BoxId, native[1], 0);
+        }
+    }
+
     private static void LinearCastCases(JsonElement cases, Action<string, double, double, double> check)
     {
         int index = 0;
         foreach (var row in cases.EnumerateArray())
         {
             float F(string key) => row.GetProperty(key).GetSingle();
-            var m = row.GetProperty("frame").Deserialize<float[]>()!;
-            Matrix4x4 basis = new(m[0],m[1],m[2],0, m[3],m[4],m[5],0, m[6],m[7],m[8],0, m[9],m[10],m[11],1);
+            var basis = CollisionFrame(row.GetProperty("frame"));
             bool capsules = row.TryGetProperty("a", out var first);
             bool targetCapsule = row.TryGetProperty("moving", out var moving);
             var samples = row.GetProperty("samples");

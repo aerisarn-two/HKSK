@@ -120,6 +120,12 @@ class Native:
                                             ("hkpBoxShape", 0x19e6e00, 7, 0xb37190),
                                             ("hkpBoxShape", 0x19e6e00, 8, 0xb37200),
                                             ("hkpCapsuleShape", 0x19e7248, 7, 0xb3b840),
+                                            ("hkpCapsuleShape", 0x19e7248, 14, 0xb3b730),
+                                            ("hkpCapsuleShape", 0x19e7248, 15, 0xb3b7a0),
+                                            ("hkpBoxShape", 0x19e6e00, 14, 0xb37060),
+                                            ("hkpBoxShape", 0x19e6e00, 15, 0xb370a0),
+                                            ("hkpGskBaseAgent", 0x1a1ee58, 4, 0xcc29a0),
+                                            ("hkpGskBaseAgent", 0x1a1ee58, 5, 0xcc1d30),
                                             ("hkpPhantomBroadPhaseListener", 0x19f4f98, 1, 0xb7b360),
                                             ("hkpPhantomBroadPhaseListener", 0x19f4f98, 2, 0xb7b3e0),
                                             ("hkpCachingShapePhantom", 0x19f4688, 6, 0xb661c0),
@@ -356,6 +362,10 @@ class Native:
                            (0xcc1f62, 0xcc24f0), (0xc86b10, 0xaa7200),
                            (0xc844e1, 0xc948d0), (0xc9491a, 0xc01870),
                            (0xc81d69, 0xc01ac0),
+                           (0x104ab4e, 0xc2e590), (0x104d647, 0xc2e590), (0x104d653, 0xc7b460),
+                           (0xc2e599, 0xb3c790), (0xc2e5ed, 0xc2e680), (0xc2e689, 0xc79460),
+                           (0xc794a9, 0xb34770), (0xb3482a, 0xb35ed0), (0xc79aea, 0xcc2ef0),
+                           (0xcc2f3b, 0xaa4460), (0xcc2f5c, 0xc95760),
                            (0xb6fbb4, 0xc042b0), (0xb6fbe1, 0xc04200), (0xb6fc0a, 0xb6fdb0),
                            (0xc03f0b, 0xaa6930), (0xc03fd7, 0xaa6700), (0xc040bb, 0xaa6bf0),
                            (0x68a05a, 0x1a53d0), (0x1a5490, 0x1a3a00), (0x1a3a50, 0x227120),
@@ -721,7 +731,11 @@ class Native:
                        (0xb6f000, 0xb70000), (0xb7b000, 0xb7c000),
                        (0xcc1000, 0xcc3000), (0xc86000, 0xc87000),
                        (0xc84000, 0xc85000), (0xc94000, 0xc95000), (0xc01000, 0xc02000),
-                       (0xc81000, 0xc82000),
+                       (0xc81000, 0xc83000), (0xc95000, 0xc96000), (0x1a1e000, 0x1a1f000),
+                       (0xb34000, 0xb36000), (0xb3c000, 0xb3d000), (0xc2f000, 0xc32000),
+                       (0xc33000, 0xc35000), (0xc79000, 0xc7c000), (0xc7e000, 0xc7f000),
+                       (0xc80000, 0xc81000), (0xc83000, 0xc84000), (0xc87000, 0xc8c000),
+                       (0xc8d000, 0xc8f000), (0x3262000, 0x3263000),
                        (0x1956000, 0x1957000), (0x1a1a000, 0x1a1b000),
                        (0xb4f000, 0xb50000),
                        (0xb57000, 0xb58000), (0xb5d000, 0xb5e000), (0x104f000, 0x1050000),
@@ -1120,11 +1134,12 @@ def collect(native, args, output):
     import native_stride
     result["stride"] = list(native_stride.stride(native))
     result["attachedStride"] = list(native_stride.stride(native, jumping=True, attached=True))
-    from native_linear import linear_casts
+    from native_linear import linear_casts, capsule_box_seeds
     result["sphereBoxes"] = list(linear_casts(native))
     result["solidCorners"] = list(native_proxy.integration(native, multiple=True, solid=True))
     result["capsulePairs"] = list(linear_casts(native, "capsules"))
     result["sphereCapsules"] = list(linear_casts(native, "sphereCapsule"))
+    result["capsuleBoxSeeds"] = list(capsule_box_seeds(native))
     result["jumpStride"] = list(native_stride.stride(native, jumping=True))
     import native_actor
     result["airActions"] = list(native_actor.actions(native))

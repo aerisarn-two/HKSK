@@ -7,17 +7,46 @@ from unicorn import UC_HOOK_CODE
 from unicorn import x86_const as x
 
 
-def sphere_world(native, scene, stack, seed, origin, surfaces):
+def dispatcher(native, stack):
+    """104AB4E and 104D647: standard agents followed by the world extension.
+    No optional application hooks. Supply storage for the alternate types."""
+    from native_machine import STUB
+    u, base, put = native.u, native.base, native.movement.put
+    # C87403 frees the retired sphere-box agent through the TLS router.
+    stack.callback(u.mem_write, 0x121090, bytes(u.mem_read(0x121090, 8)))
+    put(0x121090, "Q", STUB+8)
+    table = 0x1e60000
+    u.mem_map(table, 0x4000)
+    stack.callback(u.mem_unmap, table, 0x4000)
+    assert u.mem_read(base+0x3262a50, 24) == bytes(24)
+    # C336FD sets the collection-agent registration flag.
+    u.mem_map(base+0x3271000, 4096)
+    stack.callback(u.mem_unmap, base+0x3271000, 4096)
+    native.call(0xb34430, table, limit=500000)
+    put(table+0x2958, "Qii", table+0x3000, 0, 64)
+    native.call(0xc2e590, table, limit=6000000)
+    native.call(0xc7b460, table, limit=6000000)
+    assert struct.unpack("<I", u.mem_read(table+0x2a0, 4)) == (47,)
+    assert struct.unpack("<I", u.mem_read(table+0x2960, 4)) == (18,)
+    for first, second, slot, create in ((1,4,35,0xc87280), (1,5,31,0xc82560),
+                                        (5,5,36,0xc84a40), (5,4,27,0xc79a50)):
+        assert u.mem_read(table+0x2b0+32*first+second, 1)[0] == slot
+        assert struct.unpack("<Q", u.mem_read(table+0xab0+40*slot, 8)) == (base+create,)
+    return table
+
+
+def sphere_world(native, scene, stack, seed, origin, surfaces, table):
     """Attach the sphere proxy and two to four oriented boxes. Use the
     native sphere-box linear cast slot for every cached agent."""
     from native_stride import attach_cache
-    spec, a, world, inputs, agent = attach_cache(native, scene, stack, seed)
+    spec, a, world, inputs, _ = attach_cache(native, scene, stack, seed)
     base, put = native.base, native.movement.put
     read, phantom = scene.read, scene.phantom
     spec.update(epsilon=(.001, .01, .05)[seed%3], iterations=(1, 4, 8)[seed//3%3])
     put(inputs+0x90, "Q", inputs+0x100)
     put(inputs+0x100, "fi", spec["epsilon"], spec["iterations"])
-    put(agent+8+0x20, "QQ", base+0xc86a90, base+0xcc1d30)
+    put(inputs, "Q", table)
+    put(world+0xd8, "Q", table)
     for j in range(-1, len(surfaces)):
         if j == -1:
             obj, shape, frame = phantom, scene.arena+0x2a00, phantom+0xf0
@@ -45,6 +74,65 @@ def sphere_world(native, scene, stack, seed, origin, surfaces):
         native.call(0xc08250, a, obj+0x44, a+0x200, a+0x3000)
     native.call(0xb57710, world, phantom, 1, limit=200000)
     return spec
+
+
+def capsule_box_seeds(native):
+    """Actual B66850 pair creation, including the first GSK support pair."""
+    from native_machine import STUB
+    u, base, put = native.u, native.base, native.movement.put
+    arena = 0x1e50000
+    phantom, body, capsule, box, fa, fb, inputs, world, cache = (
+        arena+j*512 for j in range(9))
+    rng = random.Random(0xc95760)
+
+    def read(at, fmt):
+        return struct.unpack("<"+fmt, u.mem_read(at, struct.calcsize("<"+fmt)))
+
+    def observe(u, at, size, _):
+        if at == base+0xc95760:
+            relative.append(read(u.reg_read(x.UC_X86_REG_R9), "3f4x3f4x3f4x3f"))
+        else:
+            directions.append(read(u.reg_read(x.UC_X86_REG_RDX), "3f"))
+
+    with ExitStack() as stack:
+        table = dispatcher(native, stack)
+        u.mem_map(arena, 8192)
+        stack.callback(u.mem_unmap, arena, 8192)
+        stack.callback(u.mem_write, STUB+32, bytes(u.mem_read(STUB+32, 8)))
+        for r in (0xc95760, 0xb3b730, 0xb37060):
+            stack.callback(u.hook_del, u.hook_add(UC_HOOK_CODE, observe, begin=base+r, end=base+r))
+        put(world+0xc8, "Q8xQ", inputs, table)
+        put(inputs, "Q", table)
+        put(phantom, "Q8xQ", base+0x19f4688, world)
+        put(phantom+32, "QI4xQ", capsule, 0xffffffff, fa)
+        put(body+32, "QI4xQ", box, 0xffffffff, fb)
+        put(phantom+0x88, "f", .125)
+        put(body+0x88, "f", .25)
+        bases = [(1,0,0,0, 0,1,0,0, 0,0,1,0), (0,1,0,0, -1,0,0,0, 0,0,1,0),
+                 (.6,.8,0,0, -.64,.48,.6,0, .48,-.36,.8,0), (1,0,0,0, 0,.8,.6,0, 0,-.6,.8,0)]
+        for i in range(2048):
+            put(STUB+32, "Q", native.machine_scratch)
+            put(phantom+0x1a0, "QiiB", cache, 0, 4, 0)
+            start = ((0,.5,.25), (0,0,.625), (.25,.25,.25), (.21,-.37,.65))[i//16%4]
+            end = tuple(-v for v in start)
+            half = ((.5,.5,.5), (.25,.75,.375), (.525,.35,.245))[i//64%3]
+            origin = (0,0,0) if i < 256 else (2.125,-.625,1.25)
+            target = ((0,0,0), (-.5,-.5,-.5), (0,1,0), (-.25,0,.25))[i//64] if i < 256 else \
+                tuple(v+rng.uniform(-2,2) for v in origin)
+            put(fa, "16f", *bases[i%4], *origin, 0)
+            put(fb, "16f", *bases[i//4%4], *target, 0)
+            put(cache+128, "12f", *start, 0, *end, 0, *half, 0)
+            native.call(0xb3b6e0, capsule, cache+128, cache+144, xmm3=.25)
+            native.call(0xb36fe0, box, cache+160, xmm2=.025)
+            relative, directions = [], []
+            native.call(0xb66850, phantom, body+32)
+            agent, candidate = read(cache, "QQ")
+            assert candidate == body+32 and read(agent, "Q") == (base+0x1a1ee58,)
+            assert read(agent+0x24, "4f")[:2] == (-1, .125)
+            assert len(relative) == 1 and len(directions) == 2
+            yield dict(a=read(fa, "3f4x3f4x3f4x3f"), b=read(fb, "3f4x3f4x3f4x3f"),
+                       start=start, end=end, half=half, relative=relative[0], directions=directions,
+                       seed=read(agent+0x18, "4H4B"))
 
 
 def linear_casts(native, pair="sphereBox"):
