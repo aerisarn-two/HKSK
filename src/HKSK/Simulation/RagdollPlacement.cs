@@ -4,7 +4,7 @@ using HKFBX.Model;
 namespace HKSK.Simulation;
 
 /// <summary>One non-null manager slot at transform-event delivery. HasRagdoll
-/// is BD3660 (behavior +88), independent of BCAE00's publication gate.</summary>
+/// is BD3660 (ragdoll driver +88), independent of BCAE00's publication gate.</summary>
 public readonly record struct RagdollWrapper(BoneTransform Character, bool HasRagdoll);
 
 /// <summary>6B1AB0 on a loaded unmounted NPC. The process delta is stored

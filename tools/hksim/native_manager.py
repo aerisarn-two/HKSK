@@ -167,13 +167,22 @@ def run(native, arena, frame, dt, config, passes, steps, events, updates, child_
             strings = []
             for seq in (passes, steps, events, updates, trace, sent, jobs_seen, requested):
                 seq.clear()
-            selected = (config["first"]+step//7) % 3
+            selected = (config["first"]+step//7) % (2 if "ragdolls" in config else 3)
             mask = (step//4+config["mask"]) % 4
             muted = (step//5)%4 if config["mute"] else 0
             if config.get("loop"):
                 muted = 3
             inputs = []
+            if "ragdolls" in config:
+                put(manager+8, "I", 17)
+                put(config["middle"]+0x1a8, "Q", manager)
             for i, w in enumerate(wrappers):
+                if "ragdolls" in config:
+                    # Supplied ragdoll driver and instance, independent of
+                    # the live machine at +208. No world at +238.
+                    put(w, "Q", base+0x1a07d78)
+                    put(w+0xf0, "Q", w+0x7800)
+                    put(w+0x7888, "Q", w+0x7900 if config["ragdolls"] & (1 << i) else 0)
                 if "actor" in config:
                     put(w+0x10, "Q8xI", w+0x5b00, (config["sources"] >> i) & 1)
                     put(w+0x5b00, "Q", config["actor"]+0xd0)
@@ -246,6 +255,8 @@ def run(native, arena, frame, dt, config, passes, steps, events, updates, child_
                     continue
             else:
                 native.call(0xbc0680, manager, frame, limit=600000)
+            if "ragdolls" in config:
+                assert get(manager+8, "I") == (17,)
             assert trace == [[r, i] for r in (0xbcf570, 0xbcedb0, 0xbcf360, 0xbcf480)
                              for i in range(2) if r != 0xbcf360 or mask & (1 << i)]
             assert len(events) == 2

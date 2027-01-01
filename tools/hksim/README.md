@@ -1990,7 +1990,8 @@ For the ragdoll branch use `RagdollPlacement.Receive` **instead of** the
 single-event `SyncedMotion.Receive`. It stores the ordinary delta first,
 then executes the independent `6B1D94` check even if process `+137` blocked
 the store. Supply the live wrapper slots in manager order. `6B7C40` visits
-non-null slots until `BD3660` finds a non-null behavior `+88`. This is a
+non-null slots until `BD3660` finds a ragdoll driver (`wrapper +F0`)
+with a non-null instance (`driver +88`). This is a
 weaker predicate than the `BCAE00` publication gate. When `687C20` also
 inhibits the actor, `6B1E48` reads the **selected** wrapper's absolute
 character frame, regardless of which wrapper passed the predicate. A null
@@ -2004,7 +2005,7 @@ The controller receives absolute pitch and roll. `2F0E20` sets wrapped
 yaw directly, bypassing normal life/knock restrictions; `2F0EF0` sets
 the actor position even without a controller. Retain `Next`, `Position`
 and `Proxy` between events. `Next.Motion.TiltPending` tracks bit 6. The
-test supplies behavior pointers and an unlocked world; it does not solve
+test supplies ragdoll pointers and an unlocked world; it does not solve
 ragdoll bodies or model a manager changing between the two acquisitions.
 
 `WorldPublication.Publish(previous, worldFromModel)` models the source
@@ -2038,6 +2039,19 @@ by the first. With neither source attached, the prior process values persist.
 The integrated fixture runs `BC0680` with actual `BDA400` subscriptions to
 one NPC, then calls `67C380` with `bIsSynced` supplied true. This exercises
 the chosen update order, not the game's outer scheduling policy.
+
+When a subscriber needs another wrapper's live character, use
+`GraphInput.TransformSink` during `GraphManager.Step` instead of replaying
+the finished frame. The callback runs synchronously on each subscribed
+publication, including reuse. Read `manager.Character(i)` inside it.
+Earlier wrappers and the sender already have their new transforms;
+later wrappers still have their input overrides or previous transforms.
+Do not re-enter the manager or replay the same event again after `Step`.
+In `ragdollManager`, 264 of 276 placements from wrapper 0 with wrapper 1
+selected read a different position than wrapper 1's eventual output.
+On 12 of these frames only wrapper 0 was subscribed, so this affected the
+final actor position too. The fixture supplies driver instance pointers
+with no attached ragdoll world.
 
 For two dense outputs use `PosePublication.Publish`. Pass the buffers in
 older/current order (`+228`, `+220`), the two scheduled time offsets
@@ -3587,6 +3601,7 @@ when `/tmp` is a RAM filesystem.
 | `1232870`, `1231B0B`, `1231E27`, `12327EF` | 192 frames each with zero, two and three registered tweeners. 960 ordered visits and 35,136 exact comparisons including independent transforms, handler bypass and tiny summed rotations. |
 | `6B1AB0`, `67C58D`, `67C7F6`, `67CE22`, `67D142` | 252 synchronized NPC sequences, 1,764 deliveries and 2,016 movement updates. 52,920 exact components, 568 tilt requests consumed, 360 nonzero displacements without a fresh event, 244 nonzero displacements at zero process speed. |
 | `6B1D94`, `6B7C40`, `555F30`, `BD3660`, `6B1E70`, `6B1F55` | [Ragdoll event placement](native_transform.py): 1,024 deliveries, 1,361 predicates, 443 actor writes (93 with blocked delta storage), 380 proxy placements, 4,713 ordered cache entries. 132 selected characters lacked the triggering pointer; 11 null selections used identity. |
+| `BC0680` → `BCF480` → `BDA400` → `6B1E70` | [Live placement order](native_transform.py): 24 paired schedules, 960 frames, 1,320 graph updates, 1,728 subscribed events and 1,122 placements. Exact selected frames, process deltas, tilt, proxy and actor positions at each delivery. |
 | `BC0680` → `BDA400` → `6B1AB0`, then `67C380` | 28 paired-graph sequences, 1,120 actor updates, 1,652 graph updates and 1,120 sink deliveries. All 23,520 components exact. 108 nonzero actor displacements with only the reusing wrapper subscribed, six with no subscription. |
 | `AE8881`, `ACDE1C`, `BC0999` | 16 paired schedules × 40 frames, repeated with job generation. 880 updates, 400 reuses, 25,600 buffered root components and 15,360 transform event components exact. |
 | `AE8881` → `6B1AB0` → `6B61C0` → `67C380` | Embedded motion with a live attached `bIsSynced` slot, independently absent movement manager. 1,540 graph updates, 646 synchronized, 114 missing-manager decisions and 360 bypasses; all 23,520 actor components exact. |

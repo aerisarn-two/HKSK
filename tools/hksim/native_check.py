@@ -1162,6 +1162,7 @@ def collect(native, args, output):
     result["actorUpdate"] = list(update_data(native))
     result["selection"] = list(synced(native, selection=True))
     result["ragdollEvents"] = list(synced(native, ragdoll=True))
+    result["ragdollManager"] = list(synced(native, ragdoll=True, managed=True))
     from native_channels import channels
     result["channels"] = list(channels(native))
     from native_channels import bindings

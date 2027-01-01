@@ -6088,6 +6088,69 @@ internal static class NativeComparison
         }
     }
 
+    private static void RagdollManagerCases(JsonElement cases, Action<string, double, double, double> check)
+    {
+        GraphManager manager = null!;
+        NpcJobState job = default;
+        QuadrupedProxy proxy = null!;
+        Vector3 position = default;
+        int index = 0;
+        foreach (var row in cases.EnumerateArray())
+        {
+            if (row.TryGetProperty("references", out _))
+            {
+                manager = new(Enumerable.Range(0, 2).Select(i => new GraphBinding(
+                    WrapperPlayer(false, .35f, row, i), [])).ToArray());
+                job = new(new(.125f,.25f,1.5f), new(-.4f,.1f), default, new(new(-.5f,.25f,.75f), new(.125f,-.2f,.4f)));
+                proxy = StrideProxy(row) with { Tilt = new(job.Tilt.X,job.Tilt.Y,0) };
+                position = new(12,21,33);
+            }
+            int selected = row.GetProperty("selected").GetInt32(), seen = 0;
+            int mask = row.GetProperty("ragdolls").GetInt32();
+            int sources = row.GetProperty("sources").GetInt32();
+            var deliveries = row.GetProperty("deliveries");
+            uint flags = row.GetProperty("flags").GetUInt32();
+            if (job.Motion.TiltPending != ((flags & 64) != 0))
+                throw new InvalidDataException($"Lost tilt request at {index}.");
+            void Receive(int slot, WorldPublication world)
+            {
+                var delivery = deliveries[seen++];
+                if (slot != delivery.GetProperty("slot").GetInt32() || world.Event != ReadNode(delivery.GetProperty("event")).Rigid)
+                    throw new InvalidDataException($"Live ragdoll event {index}:{slot}.");
+                var graphs = new RagdollWrapper?[] { new(manager.Character(0), (mask & 1) != 0),
+                    new(manager.Character(1), (mask & 2) != 0) };
+                var placement = RagdollPlacement.Receive(job, position, world.Event, graphs, selected,
+                    new(Life: row.GetProperty("life").GetInt32()), proxy, flags, row.GetProperty("blocked").GetBoolean());
+                if (delivery.TryGetProperty("read", out var read) != placement.Source.HasValue ||
+                    placement.Source.HasValue && Read(read) != manager.Character(selected))
+                    throw new InvalidDataException($"Live selected character {index}:{slot}.");
+                job = placement.Next;
+                position = placement.Position;
+                proxy = placement.Proxy!;
+                if (job.Motion.TiltPending) flags |= 64;
+                Vector3 V(string key, int i = 0) => SweepVector(delivery.GetProperty(key), i);
+                if (job.Angles != V("actor") || position != V("actor",3) || proxy.Phantom.Translation != V("phantom") ||
+                    job.Tilt != new Vector2(delivery.GetProperty("tilt").Deserialize<float[]>()!) ||
+                    job.Motion.Translation != V("stored") || job.Motion.Rotation != V("stored",3) ||
+                    flags != delivery.GetProperty("flags").GetUInt32())
+                    throw new InvalidDataException($"Live ragdoll placement {index}:{slot}: {job}, {position} vs {delivery}");
+                check("6B1F8F live placement", position.Z, V("actor",3).Z, 0);
+            }
+            GraphInput Input(int i) => ManagerInput(row, i) with
+            {
+                TransformSink = (sources & (1 << i)) != 0 ? world => Receive(i, world) : null
+            };
+            var frame = manager.Step(selected, Input(0), Input(1));
+            if (seen != deliveries.GetArrayLength() ||
+                !frame.Publications.Where(p => p.Update.HasValue).Select(p => p.Update!.Value)
+                    .SequenceEqual(row.GetProperty("updates").Deserialize<float[]>()!) ||
+                !frame.Publications.Select(p => p.Output.World.Character).SequenceEqual(row.GetProperty("worlds").EnumerateArray().Select(Read)))
+                throw new InvalidDataException($"Ragdoll manager publication {index}.");
+            check("BCF480 live subscribers", seen, deliveries.GetArrayLength(), 0);
+            index++;
+        }
+    }
+
     private static void RagdollEventCases(JsonElement cases, Action<string, double, double, double> check)
     {
         AttachedStride attached = null!;
@@ -8032,6 +8095,7 @@ internal static class NativeComparison
         SyncedCases(data.GetProperty("managedActors"), Check);
         SyncedCases(data.GetProperty("embeddedActors"), Check);
         RagdollEventCases(data.GetProperty("ragdollEvents"), Check);
+        RagdollManagerCases(data.GetProperty("ragdollManager"), Check);
         FeedbackCases(data.GetProperty("feedback"), Check);
         FeedbackCases(data.GetProperty("actionFeedback"), Check);
         FeedbackCases(data.GetProperty("preparedFeedback"), Check);
@@ -8463,7 +8527,7 @@ internal static class NativeComparison
         Console.WriteLine($"PE {data.GetProperty("sha256")}");
         foreach (var (key, stat) in stats)
             Console.WriteLine($"{key}: {stat.Count} comparisons, peak error {stat.Peak:G6}");
-        return stats.Count == (stock ? 777 : 755) && stats.All(s => s.Value.Count > 0 &&
+        return stats.Count == (stock ? 779 : 757) && stats.All(s => s.Value.Count > 0 &&
             s.Value.Peak < (s.Key == "composed clocks" ? 1e-5 : 2e-6)) ? 0 : 1;
     }
 

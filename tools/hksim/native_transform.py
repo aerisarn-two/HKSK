@@ -126,6 +126,9 @@ def synced(native, publish=False, managed=False, selection=False, embedded=False
         # Isolated synchronized branch, irrespective of actor policy.
         hooks.append(u.hook_add(UC_HOOK_CODE, service, begin=base+0x687c20, end=base+0x687c20))
     try:
+        if ragdoll and managed:
+            yield from ragdoll_manager(native, actor, process, middle, high, stubs)
+            return
         if ragdoll:
             yield from ragdoll_events(native, actor, process, middle, high, event, stubs)
             return
@@ -428,6 +431,59 @@ def ragdoll_events(native, actor, process, middle, high, event, stubs):
                        actor=get(actor+0x48, "6f"), tilt=get(c+0x24c, "ff"), stored=get(high+0x418, "6f"),
                        phantom=get(phantom+0x120, "3f"), order=order, velocity=get(p+0x60, "3f"),
                        previous=get(p+0x70, "3f"), contacts=get(p+0x28, "I")[0], fall=get(c+0x240, "ff"))
+
+
+def ragdoll_manager(native, actor, process, middle, high, stubs):
+    """Observe the selected character inside each live transform subscriber."""
+    from contextlib import closing
+    from native_manager import references, schedule
+    from native_proxy import proxy_scene
+    u, base, put = native.u, native.base, native.movement.put
+    put(actor+0x38, "Q", base+0x191bec0)
+    with proxy_scene(native, True) as scene:
+        c, phantom, get = scene.controller, scene.phantom, scene.read
+        put(c+0xc0, "4f", .125, -.25, .375, 0)
+        put(scene.table+0x138, "Q", stubs+16)
+        put(middle+0x250, "Q", c)
+
+        def watch(u, at, size, _):
+            if at == base+0xbd3000:
+                wrapper = u.reg_read(x.UC_X86_REG_RCX)
+                deliveries[-1]["read"] = get(get(wrapper+0x148, "Q")[0], "12f")
+            elif at == base+0x6b1ab0:
+                slot = (u.reg_read(x.UC_X86_REG_R8)-0x1850010)//0x10000
+                deliveries.append(dict(slot=slot, event=get(u.reg_read(x.UC_X86_REG_RDX), "12f")))
+            else:
+                deliveries[-1].update(actor=get(actor+0x48, "6f"), tilt=get(c+0x24c, "ff"),
+                                      phantom=get(phantom+0x120, "3f"), stored=get(high+0x418, "6f"),
+                                      flags=get(c+0x218, "I")[0])
+        for r in (0x6b1ab0, 0xbd3000, 0x6b1f8f):
+            scene.hooks.append(u.hook_add(UC_HOOK_CODE, watch, begin=base+r, end=base+r))
+        for k in range(24):
+            config = dict(actor=actor, middle=middle, first=k%2, mask=k%4, mute=False, jobs=bool(k%2),
+                          shared=False, limits=[100, 100], payloads=None, references=references(4+k%12),
+                          carry=bool(k & 2), loop=bool(k & 1))
+            put(actor+0x48, "6f", .125, .25, 1.5, 12, 21, 33)
+            put(high+0x418, "6f", -.5, .25, .75, .125, -.2, .4)
+            put(c+0x24c, "ff", -.4, .1)
+            put(c+0x218, "I", 129)
+            put(phantom+0x120, "4f", 0, 0, 1.25, 0)
+            with closing(schedule(native, 900, .03125, .35, False, False, config)) as frames:
+                for step in range(40):
+                    deliveries = []
+                    sources = config["sources"] = (step+k)%4 if step%5 == 0 else 3
+                    ragdolls = config["ragdolls"] = (step//3+k)%4
+                    life, blocked = (3 if step%7 else 0), step%5 == 2
+                    put(actor+0xc8, "I", life << 21)
+                    put(process+0x137, "B", blocked)
+                    flags = get(c+0x218, "I")[0] & ~0x20000 | ((step%3 == 2) << 17)
+                    put(c+0x218, "I", flags)
+                    row = next(frames)
+                    assert [d["slot"] for d in deliveries] == [i for i in range(2) if sources & (1 << i)]
+                    extra = dict(references=config["references"]) if not step else {}
+                    yield dict(**extra, sources=sources, ragdolls=ragdolls, life=life, blocked=blocked,
+                               flags=flags, deliveries=deliveries, **{key: row[key] for key in
+                               ("inputs", "selected", "mask", "muted", "worlds", "updates")})
 
 
 def interpolated(native, scaled=False):

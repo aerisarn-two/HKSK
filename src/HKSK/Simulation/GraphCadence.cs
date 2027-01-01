@@ -58,7 +58,6 @@ public sealed class GraphCadence
     private readonly BoneLod[] levels;
     internal sealed record Buffered(GeneratorPose Pose, FootControlTrack? Foot);
     private Buffered? older, current;
-    private BoneTransform character;
     private Vector2 offsets = new(float.MinValue);
     private Vector2 weights;
     private int buffer;
@@ -69,7 +68,7 @@ public sealed class GraphCadence
             levels.Any(l => !(l.DistanceSquared >= 0 && float.IsFinite(l.DistanceSquared)) ||
                 l.Count <= 0 || l.Count > bones))
             throw new ArgumentException("Invalid graph bone levels.");
-        this.character = character;
+        Character = character;
         this.bones = bones;
         this.levels = levels.ToArray();
     }
@@ -80,12 +79,12 @@ public sealed class GraphCadence
     public GraphPublication Step(GraphFrame frame, float deadline, Func<float, int, GeneratorPose> generate)
     {
         var plan = Schedule(frame, deadline);
-        return Publish(plan, plan.Update is float dt ? generate(dt, plan.Count) : null, character);
+        return Publish(plan, plan.Update is float dt ? generate(dt, plan.Count) : null, Character);
     }
 
     internal readonly record struct Plan(float? Update, int Count, Vector2 Offsets, Buffered? Previous,
         SceneFootPass? Feet);
-    internal BoneTransform Character => character;
+    internal BoneTransform Character { get; set; }
 
     internal Plan Schedule(GraphFrame frame, float deadline)
     {
@@ -163,7 +162,7 @@ public sealed class GraphCadence
         if (update.HasValue) buffer ^= 1;
         offsets = times;
         weights = result.Weights;
-        character = result.World.Character;
+        Character = result.World.Character;
         return new(update, count, buffer, times, result)
         {
             BufferedRoot = (next.World, next.Extracted), BufferedLocals = next.Local, Feet = feet,

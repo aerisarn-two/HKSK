@@ -15,7 +15,13 @@ public sealed record GraphBinding(MachinePlayer Player, IReadOnlyList<string> Ev
 /// <summary>Character overrides the absolute frame before update and publication.
 /// A null value retains the previous publication (initially identity).</summary>
 public readonly record struct GraphInput(GraphFrame Frame, BoneTransform? Character = null,
-    bool Subscribed = true, bool SuppressEvents = false);
+    bool Subscribed = true, bool SuppressEvents = false)
+{
+    /// <summary>Optional synchronous BDA400 subscriber. Runs after this
+    /// character is written and before the next wrapper publishes, including
+    /// on pose reuse. Independent of Subscribed (animation events only).</summary>
+    public Action<WorldPublication>? TransformSink { get; init; }
+}
 
 /// <summary>BCF360 uses the selected wrapper's strings but the recipient's
 /// actor and event source. Absent string payloads become empty strings.</summary>
@@ -54,8 +60,9 @@ public sealed class GraphManager
         cadence = graphs.Select(g => new GraphCadence(BoneTransform.Identity, g.Player.BoneCount, [.. g.BoneLevels])).ToArray();
     }
 
-    /// <summary>Current absolute character frame for a scene update. Use
-    /// this to replace only the translation in a GraphInput override.</summary>
+    /// <summary>Absolute character frame. During a transform callback this
+    /// is the current publication for wrappers already visited and the
+    /// incoming scene frame for wrappers still waiting to publish.</summary>
     public BoneTransform Character(int wrapper) => cadence[wrapper].Character;
 
     /// <summary>BC0B20, fresh registry. Offer the twelve standard channels
@@ -172,6 +179,7 @@ public sealed class GraphManager
         var updates = new MachineFrame?[graphs.Length];
         for (int i = 0; i < graphs.Length; i++)
         {
+            if (inputs[i].Character is { } input) cadence[i].Character = input;
             var player = graphs[i].Player;
             plans[i] = cadence[i].Schedule(inputs[i].Frame, player.Deadline());
         }
@@ -196,7 +204,7 @@ public sealed class GraphManager
         var publications = new GraphPublication[graphs.Length];
         for (int i = 0; i < graphs.Length; i++)
         {
-            var character = inputs[i].Character ?? cadence[i].Character;
+            var character = cadence[i].Character;
             GeneratorPose? generated = null;
             if (updates[i] is { } update)
             {
@@ -207,6 +215,7 @@ public sealed class GraphManager
             }
             publications[i] = cadence[i].Publish(plans[i], generated, character,
                 updates[i]?.FinalFootTrack, graphs[i].SceneFeet);
+            inputs[i].TransformSink?.Invoke(publications[i].Output.World);
         }
         return new(updates, deliveries.ToArray(), publications) { MovementVisits = visits.ToArray() };
     }
