@@ -93,8 +93,8 @@ public sealed class ActorChannels
             if (input.Freeze) return speed / Scale;
             if (commit)
             {
-                if (speed < 5 && p.Speed >= 5) actions.Add(97);
-                if (speed >= 5 && p.Speed < 5 && !input.InhibitStop) actions.Add(98);
+                if (speed < 5 && p.Speed >= 5) actions.Add((int)ChannelAction.MoveStart);
+                if (speed >= 5 && p.Speed < 5 && !input.InhibitStop) actions.Add((int)ChannelAction.MoveStop);
                 speed = p.Speed;
             }
             return p.Speed / Scale;
@@ -107,8 +107,10 @@ public sealed class ActorChannels
             {
                 static bool Forward(float v) => v < .25f || v >= .75f;
                 static bool Right(float v) => v > 0 && v <= .5f;
-                if (Forward(direction) != Forward(next)) actions.Add(Forward(next) ? 102 : 103);
-                if (Right(direction) != Right(next)) actions.Add(Right(next) ? 105 : 104);
+                if (Forward(direction) != Forward(next))
+                    actions.Add((int)(Forward(next) ? ChannelAction.MoveForward : ChannelAction.MoveBackward));
+                if (Right(direction) != Right(next))
+                    actions.Add((int)(Right(next) ? ChannelAction.StrafeRight : ChannelAction.StrafeLeft));
                 direction = next;
             }
             return next;
@@ -121,7 +123,8 @@ public sealed class ActorChannels
             {
                 bool was = Math.Abs(turn) * radians >= radians;
                 bool now = Math.Abs(next) * radians >= radians;
-                if (was != now) actions.Add(!now ? 101 : next > 0 ? 100 : 99);
+                if (was != now) actions.Add((int)(!now ? ChannelAction.TurnStop :
+                    next > 0 ? ChannelAction.TurnLeft : ChannelAction.TurnRight));
                 turn = next;
             }
             return next;

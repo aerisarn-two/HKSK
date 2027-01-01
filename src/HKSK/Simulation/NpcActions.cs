@@ -1,5 +1,13 @@
 namespace HKSK.Simulation;
 
+/// <summary>Default-form IDs emitted by the actor movement channels.
+/// These are independent of project event IDs and BGSAction indices.</summary>
+public enum ChannelAction
+{
+    MoveStart = 97, MoveStop = 98, TurnRight = 99, TurnLeft = 100, TurnStop = 101,
+    MoveForward = 102, MoveBackward = 103, StrafeLeft = 104, StrafeRight = 105
+}
+
 /// <summary>Ordinary IDLE, with children already in runtime order. Identity
 /// matters for actor exclusions, even for two nodes with the same event.</summary>
 public sealed class ActionIdle(string? name, ushort delay = 0, params ActionIdle?[] children)
@@ -38,7 +46,7 @@ public sealed class NpcActions(IReadOnlyDictionary<string, IReadOnlyList<ActionI
     {
         foreach (int action in actions)
         {
-            if (action is < 97 or > 105) throw new NotSupportedException($"Unsupported channel action {action}.");
+            if (!Enum.IsDefined((ChannelAction)action)) throw new NotSupportedException($"Unsupported channel action {action}.");
             pending.Add(action);
         }
     }
@@ -78,12 +86,17 @@ public sealed class NpcActions(IReadOnlyDictionary<string, IReadOnlyList<ActionI
     {
         if (actor.Manager is not { } manager) return new(id, null, 0, 0, null);
         actor.State.Validate(allowKnockSix: true);
-        GraphChannel? sync = id switch
+        GraphChannel? sync = (ChannelAction)id switch
         {
-            97 or 98 => new("iSyncIdleLocomotion", 98-id),
-            99 or 100 or 101 => new("iSyncTurnState", id == 99 ? 0 : id == 100 ? 2 : 1),
-            102 or 103 => new("iSyncForwardState", id-102),
-            104 or 105 => new("iSyncStrafeState", 105-id),
+            ChannelAction.MoveStart => new("iSyncIdleLocomotion", 1),
+            ChannelAction.MoveStop => new("iSyncIdleLocomotion", 0),
+            ChannelAction.TurnRight => new("iSyncTurnState", 0),
+            ChannelAction.TurnLeft => new("iSyncTurnState", 2),
+            ChannelAction.TurnStop => new("iSyncTurnState", 1),
+            ChannelAction.MoveForward => new("iSyncForwardState", 0),
+            ChannelAction.MoveBackward => new("iSyncForwardState", 1),
+            ChannelAction.StrafeLeft => new("iSyncStrafeState", 1),
+            ChannelAction.StrafeRight => new("iSyncStrafeState", 0),
             _ => null
         };
         // 6E1D52 completes early, but 6DFC33 still resolves the IDLE and

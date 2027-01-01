@@ -1365,7 +1365,7 @@ public sealed class MotionPlayer
             if (layer.OwnModifiers is { } group)
                 step = group.MapStep(step, layers.Count == 1 && beforeRestart.HasValue ?
                     beforeRestart.Value : layer.Published(null), layer.SeekClocks, zeroGraphStep);
-            if (layer.Nested is { Referenced: true } nested)
+            if (!zeroGraphStep && layer.Nested is { Referenced: true } nested)
             {
                 var info = nested.Player.PublishedClock;
                 step = info.ChildStep(info, info.ChildStep(info, step));
@@ -1549,6 +1549,8 @@ public sealed class MotionPlayer
     {
         (BoneTransform, BoneTransform) Tracks(Layer layer)
         {
+            if (layer.Modifiers?.GeneratedWorld != null)
+                throw new NotSupportedException("Absolute publication requires a character-relative modifier track.");
             if (layer.Nested != null) return layer.Nested.Player.WrapperTracks(character);
             if (layer.Tree != null) return layer.Tree.WrapperRoot(character);
             var motion = layer.Clock!.Extracted;

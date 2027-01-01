@@ -614,50 +614,16 @@ public sealed class MachinePlayer
         ReadOnlySpan<BoneTransform> characterPose = default, IReadOnlyList<LegFeedback>? footDriver = null)
         => StepCore(dt, external, predictionOffset, generateModifiers, contacts, characterPose, footDriver, false);
 
-    private static bool LoopingArm(hkbGenerator? node) =>
-        node is hkbClipGenerator { m_mode: 1 } clip &&
-        clip.m_variableBindingSet?.m_bindings.All(b => b.m_memberPath == "playbackSpeed") != false;
-
-    private static bool WrapperPair(hkbGenerator? node) =>
-        node is hkbBlenderGenerator { m_flags: 17, m_indexOfSyncMasterChild: -1,
-            m_subtractLastChild: false, m_referencePoseWeightThreshold: 0, m_children.Count: 2 } pair &&
-        pair.m_variableBindingSet?.m_bindings.All(b => b.m_memberPath == "blendParameter") != false &&
-        pair.m_children.All(c => c.m_variableBindingSet == null && c.m_boneWeights == null && LoopingArm(c.m_generator));
-
-    private static bool WrapperEdges(hkbStateMachineStateInfo state) =>
-        state.m_transitions?.m_transitions.All(t => t.m_flags == 0 &&
-            (t.m_transition == null || t.m_transition is hkbBlendingTransitionEffect
-                { m_flags: 0 or 1 or 2 or 3 or 4 or 6, m_endMode: 0, m_variableBindingSet: null,
-                  m_toGeneratorStartTimeFraction: 0, m_selfTransitionMode: 0, m_duration: > 0 })) != false;
-
-    private static bool WrapperChild(hkbGenerator? node) =>
-        node is hkbStateMachine child && !(child.m_wildcardTransitions?.m_transitions.Count > 0) &&
-        child.m_states.All(s => LoopingArm(MachineRuntime.Playback(s)) && WrapperEdges(s));
-
-    private void CheckWrapper()
-    {
-        if (links != null || root.m_wildcardTransitions?.m_transitions.Count > 0)
-            throw new NotSupportedException("Wrapper replay requires local state transitions.");
-        bool fades = states.Values.Any(s =>
-            s.m_transitions?.m_transitions.Any(t => t.m_transition != null) == true);
-        foreach (var state in states.Values)
-        {
-            var node = MachineRuntime.Playback(state);
-            bool supported = fades ? LoopingArm(node) || WrapperPair(node) || WrapperChild(node) : WrapperClip(node);
-            if (!supported || !WrapperEdges(state))
-                throw new NotSupportedException("Expected wrapper cuts or looping clip, pair or child-machine fades.");
-        }
-    }
-
     /// <summary>Current FIFO, including notifications raised by immediate
     /// external dispatch since the last wrapper update.</summary>
     public GraphEvent[] PendingEvents => queue.ToArray();
 
-    internal bool NotifyWrapper(int id)
+    /// <summary>Immediate ACC300 delivery in the graph event namespace.
+    /// Child deliveries carry their own local IDs. The FIFO stays pending.</summary>
+    public DispatchResult Notify(int id)
     {
-        CheckWrapper();
-        var result = DispatchBatch(new(id))[0];
-        return result.TargetState.HasValue || result.Child?.Transitioned == true;
+        ArgumentOutOfRangeException.ThrowIfNegative(id);
+        return DispatchBatch(new(id))[0];
     }
 
     /// <summary>BCEDB0 synchronous graph update followed by BCCEA0 and
@@ -665,10 +631,15 @@ public sealed class MachinePlayer
     /// +243 clears the queue instead of running the wrapper pump.</summary>
     public MachineFrame StepWrapper(float dt, bool suppressEvents = false) => StepWrapper(dt, suppressEvents, null);
 
+    /// <summary>Observe active states and clocks at the return from
+    /// ACBC60, before BCCEA0 drains events. Do not mutate or reenter the
+    /// player from the observer. Generation may see a different tree.</summary>
+    public MachineFrame StepWrapper(float dt, Action beforePump) =>
+        StepWrapper(dt, false, beforePump ?? throw new ArgumentNullException(nameof(beforePump)));
+
     internal MachineFrame StepWrapper(float dt, bool suppressEvents, Action? beforePump,
         IReadOnlyList<LegFeedback>? footDriver = null)
     {
-        CheckWrapper();
         return StepCore(dt, [], null, true, null, default, footDriver, true, suppressEvents, beforePump);
     }
 

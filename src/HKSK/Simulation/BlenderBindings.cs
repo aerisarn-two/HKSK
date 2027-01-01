@@ -130,8 +130,10 @@ public sealed class BlenderBindings
             float value = variables.Real(index);
             if (path == "playbackSpeed")
             {
-                if (!(MathF.Abs(value) >= .001f && float.IsFinite(value)))
-                    throw new NotSupportedException($"Expected a bound playback speed of magnitude >= .001 for child {slot}.");
+                // Activation sees the raw word. Only AE82BD, on update,
+                // applies the signed minimum (including zero -> -.001).
+                if (!float.IsFinite(value))
+                    throw new NotSupportedException($"Nonfinite bound playback speed for child {slot}.");
                 rate = value;
             }
             else if (path == "userControlledTimeFraction") fraction = value;

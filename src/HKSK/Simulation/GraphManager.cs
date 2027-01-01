@@ -89,7 +89,9 @@ public sealed class GraphManager
             for (int id = 0; id < names.Count; id++)
                 if (names[id] == name)
                 {
-                    if (player.NotifyWrapper(id)) accepted++;
+                    var result = player.Notify(id);
+                    if (result.TargetState.HasValue || result.Child?.Transitioned == true || result.Global != null)
+                        accepted++;
                     break;
                 }
         return accepted;

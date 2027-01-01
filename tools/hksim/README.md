@@ -57,7 +57,10 @@ local-transition guard rejected all 23 activated roots before the first
 update. This is a startup regression baseline, not a native comparison.
 
 After linking the root quad store, all 23 activated actors complete direct
-playback, including Bear, Deer, Goat, Horker and Skeever.
+playback, including Bear, Deer, Goat, Horker and Skeever. After replacing
+the wrapper topology check with the same live graph execution used for
+direct steps, those 23 also complete wrapper playback. The other 26 still
+stop at activation. Neither probe requests absolute scene publication.
 
 | Scope | Evidence | What a pass does not establish |
 |---|---|---|
@@ -154,7 +157,7 @@ Independent and synchronized effects can
 interrupt one another. Unsupported active paths stop the run before
 report creation. `machine.destinationElapsed` is null for a tree.
 
-Direct state clips accept graph REAL `playbackSpeed` (magnitude at least .001)
+Direct state clips accept finite graph REAL `playbackSpeed`
 and `startTime` (within the clip). The initial values are copied at
 activation. Updating `startTime` moves the synchronization origin without
 restarting the clip. Use distinct generators for fades to bound clips.
@@ -5722,6 +5725,14 @@ empty sets, update and sync. It selects the initialized rebuild branch,
 uses an identity event map and has no world listeners. The separate
 game-side drain at `BCCF26` has its own [wrapper fixture](native_pump.py).
 
+`BSAnimationGraphManager` iterates its `+40` graph list at `BC0680`.
+Each `BShkbAnimationGraph` has a character at `+C0`, behavior at `+208`,
+actor at `+210` and two output buffers at `+220`. A behavior reference
+can change the event namespace within the same instance. Neither that
+reference nor an HKX modifier generator adds another manager entry.
+`GraphCadence` schedules the update. `BCF27F` loads `+208`, `BCF292`
+calls slot 5 (`ACBC60`) and `BCF2B3` calls the event pump.
+
 `MachinePlayer.StepWrapper` follows the synchronous `BCEDB0` branch. It
 updates the active graph **before** dispatching any queued notifications.
 `BCCEA0` then runs up to five nonempty FIFO passes. Each pass sees the
@@ -5730,6 +5741,14 @@ boundaries, `After` flattens them in order and `DiscardedEvents` contains
 the tail cleared by `BCCF69`. Generation sees the final active state.
 The change notification emitted on the next update is distinct from the
 entry and exit events consumed in the current pump.
+Use the observer overload to read clocks and state IDs between update
+and pump. `Notify` sends an immediate numeric event through slot 6
+(`ACC300`); `GraphManager.Notify` resolves the name first. Neither
+operation drains the queue. Activation reads the original `playbackSpeed`
+binding; `AE82BD` enforces its signed minimum only on update. A graph
+step of zero also bypasses the two phase conversions at a file reference.
+Absolute track reconstruction still requires supported child tracks and
+rejects character-relative modifier writes that it cannot replay.
 
 Use `MachinePlayer.Deadline()` before `GraphCadence.Step`, and call
 `StepWrapper` only inside the generation callback, including on a forced
@@ -5741,7 +5760,7 @@ controls before the next binding copy, including outgoing sources.
 The [wrapper fixture](native_pump.py) covers unbound clip cuts and
 direct looping clips with fixed duration effects, independent or marker
 synchronized, including interrupted fades and REAL `playbackSpeed`
-bindings. The flags-17 blender route accepts two direct looping clips,
+bindings. The flags-17 blender fixture uses two direct looping clips,
 no explicit master, zero reference threshold and fixed descriptors.
 Vary `blendParameter` and the clip speeds with graph-local REAL words.
 The single-arm shortcut copies its world frame for a nonzero movement
