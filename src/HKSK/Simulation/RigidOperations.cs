@@ -75,12 +75,12 @@ public sealed partial class RigidIslands<T>
         var links = agents.Links(body);
         var island = collidable.Fixed ? null : Owner(body);
         if (collidable.MotionRadius is not float radius ||
-            links.Any(link => link.Route.Slot is not (10 or 12) &&
-                link.Route is not { Slot: 1, Child: 36, Quality: 1 }))
+            links.Any(link => link.Route.Slot is not (AgentSlot.Gsk or AgentSlot.BoxBox) &&
+                link.Route is not { Slot: AgentSlot.Delegate, Child: ChildAgent.CapsuleCapsule, Quality: CollisionClass.Discrete }))
             throw new NotSupportedException("Expected a primitive with motion radius and supported links.");
         if (collidable.Fixed)
         {
-            if (collidable.Shape != 4 || links.Any(e => agents.Collidable(e.Opposite(body)).Fixed))
+            if (collidable.Shape != RigidShape.Box || links.Any(e => agents.Collidable(e.Opposite(body)).Fixed))
                 throw new NotSupportedException("Expected a fixed box with moving partners.");
             if (links.Count > 1)
             {
@@ -93,7 +93,7 @@ public sealed partial class RigidIslands<T>
             }
         }
         else if ((island!.Flags32&12) == 0 && (island.Key is not JointRagdoll rig || !rig.Drives(rig) ||
-            collidable.Body == null || collidable.Shape != 5))
+            collidable.Body == null || collidable.Shape != RigidShape.Capsule))
             throw new NotSupportedException("Inactive placement requires a capsule on an intact joint rig.");
         // B6E8F0 calls C07070 itself, then its B6F2D0 callback repeats
         // the invalidation. Do not clear the simplex or contact history.
@@ -101,7 +101,7 @@ public sealed partial class RigidIslands<T>
         {
             for (int i = 0; i < 2; i++)
             {
-                if (link.Route.Command == 4) link.SetSeparation(-1,default);
+                if (link.Route.Command == AgentCommand.CallWithTime) link.SetSeparation(-1,default);
                 services.Invalidated?.Invoke(link);
             }
             // B6F0D6 tests after both calls. A prior failure still lets
@@ -214,7 +214,7 @@ public sealed partial class RigidIslands<T>
     public void QueueKeyframeFilter(T body)
     {
         if (!owners.ContainsKey(body)) throw new ArgumentException("Expected a registered body.");
-        agents.SetQuality(body,9);
+        agents.SetQuality(body,BodyQuality.KeyframedReporting);
         QueueBody(RigidRequest<T>.Filter(body));
     }
 

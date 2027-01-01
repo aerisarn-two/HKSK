@@ -548,7 +548,7 @@ public sealed partial class RigidIslands<T> where T : class
     public void RefreshFixed(AxisSweep<T> sweep,
         Action<T,IReadOnlyList<RigidAgent<T>>,IReadOnlyList<SweepPair<T>>>? visit = null,
         Action<bool,SweepPair<T>>? listener = null, Action<bool,RigidAgent<T>>? lifetime = null,
-        Func<T,(uint Filter,byte Quality)>? routes = null)
+        Func<T,(uint Filter,BodyQuality Quality)>? routes = null)
     {
         if (Pending != 0) throw new InvalidOperationException("Drain pending operations before refresh.");
         if (routes != null)

@@ -216,7 +216,7 @@ public sealed class FullToi<T>(ToiQueue queue, Func<T,ToiEndpoint> read, Action<
                 write(handle,prepared.Damped);
                 // 10D966D compares the agent class, 10D8D9F the
                 // constraint priority. A class-6 link can pass only the first.
-                bool attached = patch?.AgentQuality < Resources.MinimumPriority
+                bool attached = (int?)patch?.AgentQuality < Resources.MinimumPriority
                     ? patch.Manager!.Points.Count != 0 : ImpactQuery(handle,new(e.Time,e.Time));
                 if (attached && patch == null)
                     throw new NotSupportedException("Impact query attached a constraint to the free body.");

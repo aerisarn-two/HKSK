@@ -87,7 +87,7 @@ public sealed class SimpleToi<T> where T : class
             if (body == null) continue;
             bool frozen = read(body).Motion.Frame.Sweep!.Value.InverseDelta == 0;
             foreach (var link in agents.Links(body))
-                if ((link.Route.Quality == 1 || link.Route.Quality == 2 && frozen) && seen.Add(link))
+                if ((link.Route.Quality == CollisionClass.Discrete || link.Route.Quality == CollisionClass.SimpleToi && frozen) && seen.Add(link))
                     late.Add(link);
             ReferenceChanged?.Invoke(body,false);
         }
@@ -103,12 +103,13 @@ public sealed class SimpleToi<T> where T : class
         ArgumentNullException.ThrowIfNull(recheck);
         var e = hit.Contact;
         if (!e.Pair.Simple || e.Pair.First.Handle is not T a || e.Pair.Second.Handle is not T b ||
-            agents.Collidable(a).Quality != 3 || !agents.Collidable(b).Fixed || agents.Collidable(b).Quality != 0)
+            agents.Collidable(a).Quality != BodyQuality.DebrisSimpleToi || !agents.Collidable(b).Fixed ||
+            agents.Collidable(b).Quality != BodyQuality.Fixed)
             throw new NotSupportedException("Expected a simple quality-3 impact against a fixed obstacle.");
         var left = read(a);
         var right = read(b);
         if (left.Type != MOTION_BOX_INERTIA || right.Type != MOTION_FIXED ||
-            agents.Links(a).Any(l => l.Route.Slot is not (10 or 12)))
+            agents.Links(a).Any(l => l.Route.Slot is not (AgentSlot.Gsk or AgentSlot.BoxBox)))
             throw new NotSupportedException("Expected box motion, fixed motion and slot-10/12 links.");
         var impact = ContactImpact.SolveToi(e,hit.Rotation,left,right).Impact;
         var motion = left.Motion with { Linear = impact.Linear, Angular = impact.Angular };
@@ -122,14 +123,14 @@ public sealed class SimpleToi<T> where T : class
         write(a,motion with { Frame = IslandMotion.Freeze(motion.Frame,e.Time) });
         foreach (var link in agents.Links(a))
         {
-            if (link.Route.Command == 4) link.SetSeparation(-1,default);
+            if (link.Route.Command == AgentCommand.CallWithTime) link.SetSeparation(-1,default);
             Invalidated?.Invoke(link);
         }
         Queue.Cancel(a);
         e.Pair.Listeners.RemoveToi(e);
         foreach (var link in agents.Links(a))
         {
-            if (link.Route.Quality >= 3) recheck(link,true);
+            if (link.Route.Quality >= CollisionClass.FullToi) recheck(link,true);
             else Retain(a);
         }
     }

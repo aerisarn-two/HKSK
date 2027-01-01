@@ -29,11 +29,11 @@ public sealed class RigidMotionState(MotionSlot current)
             deactivationClass = value.DeactivationClass;
         }
     }
-    public (MotionSlot Slot, byte Quality)? Saved { get; private set; }
+    public (MotionSlot Slot, BodyQuality Quality)? Saved { get; private set; }
 
     // B61450. Only the motion state, velocities and phase cross both
     // ways. Restoring a saved box reuses its two deactivation references.
-    internal byte Convert(MotionType target, byte quality, PhysicsSelection selection)
+    internal BodyQuality Convert(MotionType target, BodyQuality quality, PhysicsSelection selection)
     {
         var m = Body.Motion;
         var settings = Settings;
@@ -43,7 +43,7 @@ public sealed class RigidMotionState(MotionSlot current)
             settings = settings with { Type = MOTION_KEYFRAMED, GravityFactor = 1, InverseInertia = default };
             inverseMass = 0;
             m = m with { Fast = default, Slow = default };
-            quality = 1;
+            quality = BodyQuality.Keyframed;
         }
         else if (Saved is { } saved)
         {
@@ -94,10 +94,10 @@ public sealed partial class RigidIslands<T>
     /// Mode 1 only visits existing links. Child mode 1 calls C05C10 on
     /// retained links. Supply the new filter and quality if changed.</summary>
     public void RefreshBody(T body, FixedRefresh<T> services, FilterUpdate mode = FilterUpdate.FullCheck,
-        CollectionFilter children = CollectionFilter.Process, (uint Filter,byte Quality)? route = null)
+        CollectionFilter children = CollectionFilter.Process, (uint Filter,BodyQuality Quality)? route = null)
     {
         if (mode > FilterUpdate.ExistingOnly || children > CollectionFilter.Process ||
-            !owners.ContainsKey(body) || agents.Collidable(body).Shape != 5)
+            !owners.ContainsKey(body) || agents.Collidable(body).Shape != RigidShape.Capsule)
             throw new NotSupportedException("Expected a registered moving capsule and filter modes 0 or 1.");
         if (route is { } changed) agents.SetCapsuleRoute(body,changed);
         agents.RefreshFixed(body,services.Sweep,services.Visit,services.Listener,services.Lifetime,
@@ -113,7 +113,7 @@ public sealed partial class RigidIslands<T>
             throw new NotSupportedException("Expected an active body and a sweep for linked conversions.");
         if (services.Fixed != null)
         {
-            if (agents.Collidable(body).Shape != 5 || Owner(body).Key is JointRagdoll ||
+            if (agents.Collidable(body).Shape != RigidShape.Capsule || Owner(body).Key is JointRagdoll ||
                 Owner(body).Usage.Constraints != agents.FixedMasters(body).Count)
                 throw new NotSupportedException("Expected a capsule with only fixed contact constraints.");
             agents.CheckMotionLinks(body);

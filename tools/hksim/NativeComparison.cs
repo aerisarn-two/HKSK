@@ -4273,10 +4273,10 @@ internal static class NativeComparison
                 foreach (int i in Enumerable.Range(0,handles.Length))
                 {
                     var half = new Vector3(.25f,.25f,.5f);
-                    var shape = i == 0 || !contacts && i%2 == 0 ? new RigidPrimitive(5,.125f,half,-half) :
-                        new RigidPrimitive(4,.125f,half);
+                    var shape = i == 0 || !contacts && i%2 == 0 ? new RigidPrimitive(RigidShape.Capsule,.125f,half,-half) :
+                        new RigidPrimitive(RigidShape.Box,.125f,half);
                     agents.Register(handles[i],new(i == 0 ? key : fixedKey,i == 0 ? 0x10004u : i == 4 ? 0x20006u : 0x20004u,
-                        i == 0 ? schedule[0].GetProperty("quality").GetByte() : (byte)0,shape,
+                        i == 0 ? (BodyQuality)schedule[0].GetProperty("quality").GetByte() : BodyQuality.Fixed,shape,
                         () => i == 0 ? state.Current.Motion.Frame.Current : Matrix4x4.CreateTranslation(i*.125f,0,0))
                         {
                             Fixed = i != 0, ProcessDelay = 2,
@@ -4288,7 +4288,7 @@ internal static class NativeComparison
                     sweep.Add(handles[i],new(center-Vector3.One,center+Vector3.One));
                 }
                 void Agent(int code,RigidAgent<object> e) =>
-                    Event(code,Id(e.Second),e.Route.Command,e.Route.Slot,e.Route.Quality);
+                    Event(code,Id(e.Second),(byte)e.Route.Command,(byte)e.Route.Slot,(byte)e.Route.Quality);
                 refresh = new(sweep)
                 {
                     Retained = e => Agent(10,e),
@@ -4301,7 +4301,7 @@ internal static class NativeComparison
                             Event([12,..previous]);
                         }
                         if (!add && contacts)
-                            Event(9,Id(e.Second),e.Route.Command,e.Route.Slot,e.Route.Quality,e.Support!.Manager!.Points.Count);
+                            Event(9,Id(e.Second),(byte)e.Route.Command,(byte)e.Route.Slot,(byte)e.Route.Quality,e.Support!.Manager!.Points.Count);
                         else Agent(add ? 8 : 9,e);
                     },
                     Visit = (_,_,offers) => { foreach (var pair in offers) Event(6,Id(pair.Other)); },
@@ -4312,7 +4312,7 @@ internal static class NativeComparison
                     }
                 };
             }
-            else agents.Register(body,new(key,4,initial.GetProperty("quality").GetByte(),new(1,.125f,default),
+            else agents.Register(body,new(key,4,(BodyQuality)initial.GetProperty("quality").GetByte(),new(RigidShape.Sphere,.125f,default),
                     () => state.Current.Motion.Frame.Current));
             var island = world.Add(key,[body],default,flags31:2,flags32:5);
             int step = 0;
@@ -4363,16 +4363,16 @@ internal static class NativeComparison
                     var manager = agents.CapsuleBoxManager(e,new(m.Settings.Type,m.Motion,
                         new(m.Settings.InverseInertia,m.InverseMass)),schedule[0].GetProperty("fast").GetBoolean());
                     if (agents.ProcessCapsuleBox(e,GskBody.FromMotion(m.Motion,m.Settings.Radius,0),default,
-                        new(start,start+.03125f),.05f,new(1,0,gsk[2].GetSingle()),gsk[1].GetSingle(),gsk[0].GetSingle(),
+                        new(start,start+.03125f),.05f,new(CollisionClass.Discrete,0,gsk[2].GetSingle()),gsk[1].GetSingle(),gsk[0].GetSingle(),
                         manager,queue)) throw new InvalidDataException("Unexpected discrete TOI.");
                 }
                 Support(expected);
             }
             if (linked)
             {
-                void Start(byte mode,byte children,byte quality)
+                void Start(byte mode,byte children,BodyQuality quality)
                 {
-                    Event(19,mode,children,(byte)state.Settings.Type,quality,0);
+                    Event(19,mode,children,(byte)state.Settings.Type,(byte)quality,0);
                     if (mode == 0) Event(3);
                     world.RefreshBody(body,refresh!,(FilterUpdate)mode,(CollectionFilter)children,(0x10004,quality));
                 }
@@ -4382,7 +4382,7 @@ internal static class NativeComparison
                 if (schedule[0].GetProperty("change").GetBoolean())
                 {
                     var modes = schedule[0].GetProperty("refresh");
-                    Start(modes[0].GetByte(),modes[1].GetByte(),9);
+                    Start(modes[0].GetByte(),modes[1].GetByte(),BodyQuality.KeyframedReporting);
                 }
                 if (at != events.GetArrayLength()) throw new InvalidDataException("Initial filter dispatch.");
             }
@@ -4390,7 +4390,7 @@ internal static class NativeComparison
             {
                 var input = ReadSlot(row.GetProperty("before"));
                 if (state.Current.Settings.Type != input.Settings.Type ||
-                    agents.Quality(body) != row.GetProperty("before").GetProperty("quality").GetByte())
+                    (byte)agents.Quality(body) != row.GetProperty("before").GetProperty("quality").GetByte())
                     throw new InvalidDataException("Body conversion did not persist.");
                 // New sweep, velocities and deactivation history from the
                 // driver. Keep the saved motion across intervening writes.
@@ -4407,7 +4407,7 @@ internal static class NativeComparison
                         saved = !saved;
                         Event(saved ? 4 : 5);
                     }
-                    Event(19,(byte)mode,(byte)children,(byte)state.Current.Settings.Type,agents.Quality(b),world.Retained(b));
+                    Event(19,(byte)mode,(byte)children,(byte)state.Current.Settings.Type,(byte)agents.Quality(b),world.Retained(b));
                     if (mode == FilterUpdate.FullCheck) Event(3);
                 }) { Fixed = refresh, WorldChanged = _ => Event(1), BodyChanged = _ => Event(2) };
                 void Dispatch(RigidRequest<object> r) => world.ApplyMotion(r,selection,services);
@@ -4424,11 +4424,11 @@ internal static class NativeComparison
                 if (at != events.GetArrayLength() || world.Retained(body) != 0 ||
                     (state.Saved != null) != after.TryGetProperty("saved",out var prior))
                     throw new InvalidDataException("Motion conversion lifecycle.");
-                void Match(MotionSlot slot, byte quality, JsonElement expected, string label)
+                void Match(MotionSlot slot, BodyQuality quality, JsonElement expected, string label)
                 {
                     var other = ReadSlot(expected);
                     if (slot != other) throw new InvalidDataException($"{label}: {slot} vs {other}");
-                    check(label,quality,expected.GetProperty("quality").GetByte(),0);
+                    check(label,(byte)quality,expected.GetProperty("quality").GetByte(),0);
                 }
                 Match(state.Current,agents.Quality(body),after,"B61891 converted motion");
                 if (state.Saved is { } copy) Match(copy.Slot,copy.Quality,prior,"B61800 saved motion");
@@ -4449,7 +4449,7 @@ internal static class NativeComparison
                         var e = agents.Links(body)[j];
                         if (track[e.TrackIndex] != e || e.FirstIndex != j || e.SecondIndex != 0 ||
                             agents.Links(e.Second).Single() != e) throw new InvalidDataException("Motion link slots.");
-                        int[] actual = [Id(e.Second),e.Route.Command,e.Route.Slot,e.Route.Quality,e.TrackIndex];
+                        int[] actual = [Id(e.Second),(byte)e.Route.Command,(byte)e.Route.Slot,(byte)e.Route.Quality,e.TrackIndex];
                         for (int k = 0; k < actual.Length; k++)
                             check("B5754A converted links",actual[k],links[j][k].GetInt32(),0);
                     }
@@ -4477,7 +4477,7 @@ internal static class NativeComparison
                 manager.Listeners.World.Add(new(RemoveToi:(_,_) => throw new InvalidDataException("Filter sent TOI removal.")));
                 agents.ProcessCapsuleBox(e,GskBody.FromMotion(motion.Motion,.75f,.0625f),
                     new(new(fixedCenter,33.3125f,fixedCenter,0,Quaternion.Identity,Quaternion.Identity,default),0,.75f,.0625f),
-                    new(33.3125f,33.4375f),.05f,new(3,4,.1f) { MaxVelocity = 30 },.1f,.1f,manager,queue);
+                    new(33.3125f,33.4375f),.05f,new(CollisionClass.FullToi,4,.1f) { MaxVelocity = 30 },.1f,.1f,manager,queue);
             }
             Support(cast.GetProperty("collided"));
             if (offers.GetArrayLength() != queue.Pending.Count) throw new InvalidDataException("Filter cast count.");
@@ -4509,7 +4509,7 @@ internal static class NativeComparison
                 at = 0;
                 Event(19,mode,1,3,quality,0);
                 if (mode == 0) Event(3);
-                world.RefreshBody(body,refresh!,(FilterUpdate)mode,CollectionFilter.Process,(0x10004,quality));
+                world.RefreshBody(body,refresh!,(FilterUpdate)mode,CollectionFilter.Process,(0x10004,(BodyQuality)quality));
                 if (at != events.GetArrayLength()) throw new InvalidDataException("Filter cast callbacks.");
                 Support(visit.GetProperty("after"));
                 var pending = visit.GetProperty("pending");
@@ -4700,7 +4700,8 @@ internal static class NativeComparison
                 agents = new(new SkyrimCollisionFilter(),false);
                 world = new(agents);
                 var key = new object();
-                foreach (var b in bodies) agents.Register(b,new(key,4,3,new(1,.125f,default),() => b.Body.Motion.Frame.Current));
+                foreach (var b in bodies) agents.Register(b,new(key,4,BodyQuality.DebrisSimpleToi,
+                    new(RigidShape.Sphere,.125f,default),() => b.Body.Motion.Frame.Current));
                 world.Add(key,bodies,default,flags32:5);
                 selection = default;
                 driver = default;
@@ -4784,7 +4785,7 @@ internal static class NativeComparison
             void Visit(RigidMotionState b, int op, int first, int second, int third)
             {
                 var e = drain[at++];
-                int[] actual = [op,Array.IndexOf(bodies,b),first,second,third,world.Retained(b),agents.Quality(b)];
+                int[] actual = [op,Array.IndexOf(bodies,b),first,second,third,world.Retained(b),(byte)agents.Quality(b)];
                 for (int j = 0; j < actual.Length; j++) check("B7FB7D live drive",actual[j],e[j].GetInt32(),0);
                 if (b.Body.Motion.Linear != SweepVector(e,7) || b.Body.Motion.Angular != SweepVector(e,10))
                     throw new InvalidDataException($"Live drain velocity {index}:{at}.");
@@ -4810,9 +4811,9 @@ internal static class NativeComparison
                 if (slot.Motion != expected || (byte)slot.Settings.Type != e[0].GetByte() ||
                     slot.Settings.InverseInertia != SweepVector(e,2) || slot.InverseMass != e[5].GetSingle() ||
                     slot.Settings.GravityFactor != BitConverter.Int32BitsToSingle(e[6].GetInt32()<<16) ||
-                    (b.Saved?.Quality ?? 0) != e[7].GetByte() || world.Retained(b) != 0)
+                    (byte)(b.Saved?.Quality ?? 0) != e[7].GetByte() || world.Retained(b) != 0)
                     throw new InvalidDataException($"Driven motion {index}:{j}: {slot} vs {expected}, {e}.");
-                check("B838A0 driven motion",agents.Quality(b),e[1].GetByte(),0);
+                check("B838A0 driven motion",(byte)agents.Quality(b),e[1].GetByte(),0);
             }
             index++;
         }
@@ -4867,7 +4868,7 @@ internal static class NativeComparison
                 var key = new object();
                 var bodies = sweeps.Select(_ => new object()).ToArray();
                 foreach (var body in bodies)
-                    agents.Register(body,new(key,4,3,new(1,.125f,default),() => Matrix4x4.Identity));
+                    agents.Register(body,new(key,4,BodyQuality.DebrisSimpleToi,new(RigidShape.Sphere,.125f,default),() => Matrix4x4.Identity));
                 world.Add(key,bodies,default);
                 world.QueueDrive(drive,bodies);
                 int visited = 0;
@@ -4876,7 +4877,7 @@ internal static class NativeComparison
                     var item = drain[visited++];
                     int slot = Array.IndexOf(bodies,request.Body);
                     int[] actual = [(int)request.Kind,slot,request.First,request.Second,request.Third,
-                        world.Retained(request.Body),agents.Quality(request.Body)];
+                        world.Retained(request.Body),(byte)agents.Quality(request.Body)];
                     for (int j = 0; j < actual.Length; j++)
                         check("AC79CF queued drive",actual[j],item[j].GetInt32(),0);
                     if (velocities[slot] != (SweepVector(item,7),SweepVector(item,10)))
@@ -7687,7 +7688,7 @@ internal static class NativeComparison
                 int count = size.GetInt32();
                 var members = bodies[start..(start+count)];
                 foreach (var b in members)
-                    agents.Register(b,new(key,4,2,new(1,.125f,default),() => b.Motion.Frame.Current)
+                    agents.Register(b,new(key,4,BodyQuality.Debris,new(RigidShape.Sphere,.125f,default),() => b.Motion.Frame.Current)
                         { EntityId = config[start++].GetProperty("uid").GetUInt32() });
                 islands.Add(world.Add(key,members,default,flags32:5));
             }
@@ -7867,11 +7868,11 @@ internal static class NativeComparison
             var initial = scene.GetProperty("initial").GetProperty("states");
             var records = initial.EnumerateArray().Select((r,j) =>
                 new IslandMotion(ReadFree(r),scene.GetProperty("radii")[j].GetSingle())).ToArray();
-            static RigidPrimitive Shape(int kind) => kind switch
+            static RigidPrimitive Shape(int kind) => (RigidShape)kind switch
             {
-                1 => new(1,.125f,default),
-                4 => new(4,.125f,Vector3.One),
-                5 => new(5,.125f,Vector3.UnitZ,-Vector3.UnitZ),
+                RigidShape.Sphere => new(RigidShape.Sphere,.125f,default),
+                RigidShape.Box => new(RigidShape.Box,.125f,Vector3.One),
+                RigidShape.Capsule => new(RigidShape.Capsule,.125f,Vector3.UnitZ,-Vector3.UnitZ),
                 _ => throw new InvalidDataException("Agent shape.")
             };
             foreach (var size in scene.GetProperty("counts").EnumerateArray())
@@ -7881,7 +7882,7 @@ internal static class NativeComparison
                 for (int k = 0; k < members.Length; k++)
                 {
                     int kind = linked && islands.Count == 1 ? scene.GetProperty("kinds")[k].GetInt32() : 1;
-                    agents.Register(members[k],new(key,0x10004,2,Shape(kind),() => Matrix4x4.Identity));
+                    agents.Register(members[k],new(key,0x10004,BodyQuality.Debris,Shape(kind),() => Matrix4x4.Identity));
                 }
                 islands.Add(world.Add(key,members,default,flags32:5));
             }
@@ -7895,8 +7896,8 @@ internal static class NativeComparison
                     var target = new object();
                     agents.Register(target,new(new(),0x20004,0,Shape(e[1].GetInt32()),() => Matrix4x4.Identity) { Fixed = true });
                     agents.Dispatch([],[new(handles[e[0].GetInt32()],target)]);
-                    check("C07140 wake slot",track[^1].Route.Slot,e[2].GetInt32(),0);
-                    if (track[^1].Route.Slot == 10) track[^1].SetSeparatingTime(e[3].GetSingle());
+                    check("C07140 wake slot",(byte)track[^1].Route.Slot,e[2].GetInt32(),0);
+                    if (track[^1].Route.Slot == AgentSlot.Gsk) track[^1].SetSeparatingTime(e[3].GetSingle());
                 }
             }
             var tested = scene.GetProperty("tested");
@@ -7925,7 +7926,7 @@ internal static class NativeComparison
             {
                 var visitsByEntry = scene.GetProperty("visits");
                 if (warped.Count != visitsByEntry.GetArrayLength() ||
-                    !warped.Where(w => w.Entry.Route.Slot == 1).Select(w => w.Entry.TrackIndex)
+                    !warped.Where(w => w.Entry.Route.Slot == AgentSlot.Delegate).Select(w => w.Entry.TrackIndex)
                         .SequenceEqual(scene.GetProperty("children").Deserialize<int[]>()!))
                     throw new InvalidDataException($"Agent wake dispatch {index}.");
                 for (int j = 0; j < warped.Count; j++)
@@ -8011,8 +8012,8 @@ internal static class NativeComparison
             int n = scene.GetProperty("n").GetInt32();
             var bodies = Enumerable.Range(0,n+1).Select(_ => new object()).ToArray();
             for (int j = 0; j <= n; j++)
-                agents.Register(bodies[j],new(j == n ? new object() : key,(uint)((j+1)<<16)|4,2,
-                    new(1,.125f,default),() => Matrix4x4.Identity)
+                agents.Register(bodies[j],new(j == n ? new object() : key,(uint)((j+1)<<16)|4,BodyQuality.Debris,
+                    new(RigidShape.Sphere,.125f,default),() => Matrix4x4.Identity)
                     { Fixed = j == n, EntityId = activity && j < n ? initial[j].GetProperty("uid").GetUInt32() : 0 });
             var lists = bodies.ToDictionary(b => b,_ => new List<IslandMaster<object>>());
             foreach (var e in scene.GetProperty("masters").EnumerateArray())
@@ -8223,7 +8224,7 @@ internal static class NativeComparison
                 {
                     var body = members[j] = new object();
                     bodies.Add(body);
-                    agents.Register(body,new(key,(uint)(bodies.Count<<16)|4,2,new(1,.125f,default),() => Matrix4x4.Identity)
+                    agents.Register(body,new(key,(uint)(bodies.Count<<16)|4,BodyQuality.Debris,new(RigidShape.Sphere,.125f,default),() => Matrix4x4.Identity)
                         { EntityId = scheduled && j == 0 ? spec[8].GetUInt32() : 0 });
                 }
                 registered.Add(world.Add(key,members,new(spec[1].GetInt32(),spec[2].GetInt32(),spec[3].GetInt32(),
@@ -8605,9 +8606,14 @@ internal static class NativeComparison
         }
     }
 
-    private static byte PredictiveBodyClass(byte quality) => quality switch
+    private static BodyQuality PredictiveBodyClass(byte quality) => (CollisionClass)quality switch
     {
-        2 => 3, 3 => 9, 4 => 4, 5 => 5, 6 => 8, _ => throw new InvalidDataException()
+        CollisionClass.SimpleToi => BodyQuality.DebrisSimpleToi,
+        CollisionClass.FullToi => BodyQuality.KeyframedReporting,
+        CollisionClass.Higher => BodyQuality.Moving,
+        CollisionClass.Critical => BodyQuality.Critical,
+        CollisionClass.Character => BodyQuality.Character,
+        _ => throw new InvalidDataException()
     };
 
     private static void ToiCastCases(JsonElement cases, Action<string, double, double, double> check)
@@ -8653,7 +8659,7 @@ internal static class NativeComparison
             }
             GskCastTrace trace = new();
             var hit = agents.CastCapsuleBox(link,Body(0),Body(1),interval,.05f,
-                new(q,levels,.1f) { MaxVelocity = row.GetProperty("speed").GetSingle() },out var prediction,trace);
+                new((CollisionClass)q,levels,.1f) { MaxVelocity = row.GetProperty("speed").GetSingle() },out var prediction,trace);
             Series("C9B751 conservative advance","steps",trace.Steps);
             Series("C9B6F5 angular limit","angular",trace.AngularLimits);
             Series("C9BA47 refinement","refine",trace.Refinements.Select(x => x.Fraction).ToList());
@@ -8690,7 +8696,7 @@ internal static class NativeComparison
                 return new(0,m[0].GetSingle(),m[1].GetSingle(),0);
             }
             var queue = new ToiQueue(1,interval.Start);
-            ToiPair pair = new(new(left,1),new(right,2),new(),link.Route.Quality == 2);
+            ToiPair pair = new(new(left,1),new(right,2),new(),link.Route.Quality == CollisionClass.SimpleToi);
             int cursor = 0;
             if (discovery)
             {
@@ -8762,7 +8768,7 @@ internal static class NativeComparison
                 var time = row.GetProperty("ends")[++visits];
                 Exact("10D6B4D frozen recheck",remaining.Start,time[0].GetSingle());
                 Exact("10D6B4D frozen recheck",remaining.InverseDuration,time[3].GetSingle());
-                var retry = agents.PredictCapsuleBox(entry,frozen,Body(1),remaining,.05f,new(1,0,.1f));
+                var retry = agents.PredictCapsuleBox(entry,frozen,Body(1),remaining,.05f,new(CollisionClass.Discrete,0,.1f));
                 if (retry.Path != GskPath.Manifold) throw new InvalidDataException($"Frozen recheck {seed}.");
                 var accepted = agents.FinishCapsuleBox(entry,.05f,.1f,.1f,p =>
                 {
@@ -8832,7 +8838,7 @@ internal static class NativeComparison
             FreeMotionSettings settings = new(MOTION_BOX_INERTIA,s[3].GetSingle(),s[0].GetSingle(),s[1].GetSingle(),s[2].GetSingle(),
                 s[4].GetSingle(),s[5].GetSingle(),motions[0][40].GetSingle(),default,default)
                 { InverseInertia = Read(left).Inverse.AsVector3() };
-            GskQuality quality = new(q,row.GetProperty("levels")[Math.Min((int)q,5)-2].GetSingle(),.1f)
+            GskQuality quality = new((CollisionClass)q,row.GetProperty("levels")[Math.Min((int)q,5)-2].GetSingle(),.1f)
                 { MaxVelocity = row.GetProperty("speed").GetSingle() };
             ToiCritical? critical = constrained && q >= 5 ?
                 new(Math.Min(shapes[0][1].GetSingle(),shapes[1][1].GetSingle()),quality.Levels) : null;
@@ -8993,7 +8999,7 @@ internal static class NativeComparison
                 if (full)
                 {
                     var visit = visits[queries];
-                    Match("10D7820 cast class",config.Class,visit.GetProperty("level").GetByte());
+                    Match("10D7820 cast class",(byte)config.Class,visit.GetProperty("level").GetByte());
                     Values("10D7820 cast interval",visit.GetProperty("step"),interval.Start,interval.End,
                         interval.Duration,interval.InverseDuration);
                     if (queries > 0) Cache(visit.GetProperty("before"));
@@ -9033,7 +9039,7 @@ internal static class NativeComparison
             }
             void Recheck(RigidAgent<object> entry, bool early)
             {
-                if (early || entry != link || Query(queue.ResponseInterval!.Value,new(1,0,.1f)))
+                if (early || entry != link || Query(queue.ResponseInterval!.Value,new(CollisionClass.Discrete,0,.1f)))
                     throw new InvalidDataException($"Cast recheck {seed}.");
             }
             var response = new FullToi<object>(queue,
@@ -9041,7 +9047,7 @@ internal static class NativeComparison
             {
                 ImpactQuery = (_,interval) =>
                 {
-                    Query(interval,new(7,0,.1f));
+                    Query(interval,new(CollisionClass.Impact,0,.1f));
                     return link.GskContacts.Count != 0;
                 },
                 Invalidate = _ => link.SetSeparation(-1,default),
@@ -9194,7 +9200,7 @@ internal static class NativeComparison
             var quality = scene.GetProperty("quality");
             var rows = scene.GetProperty("rows");
             var motions = rows[0].GetProperty("motions");
-            agents.Register(left,new(island,4,2,ReadPrimitive(shapes[0]),() => BodyMatrix(motions[0])));
+            agents.Register(left,new(island,4,BodyQuality.Debris,ReadPrimitive(shapes[0]),() => BodyMatrix(motions[0])));
             agents.Register(right,new(island,4,0,ReadPrimitive(shapes[1]),() => BodyMatrix(motions[1])));
             agents.Dispatch([],[new(left,right)]);
             var link = agents.Track(island).Single();
@@ -9222,7 +9228,7 @@ internal static class NativeComparison
                 }
                 float start = Body(0).Sweep.BaseTime;
                 var prediction = agents.PredictCapsuleBox(link,Body(0),Body(1),new(start,start+.125f),.05f,
-                    new(1,0,quality[2].GetSingle()));
+                    new(CollisionClass.Discrete,0,quality[2].GetSingle()));
                 var events = row.GetProperty("events");
                 int cursor = 0;
                 var output = agents.UpdateCapsuleBox(link,prediction.Path,.05f,quality[1].GetSingle(),quality[0].GetSingle(),
@@ -9276,7 +9282,7 @@ internal static class NativeComparison
             var shapes = scene.GetProperty("shapes");
             var rows = scene.GetProperty("rows");
             var initial = rows[0].GetProperty("motions");
-            byte bodyClass = PredictiveBodyClass(rows[0].GetProperty("quality").GetByte());
+            var bodyClass = PredictiveBodyClass(rows[0].GetProperty("quality").GetByte());
             agents.Register(left,new(island,4,bodyClass,ReadPrimitive(shapes[0]),() => BodyMatrix(initial[0])));
             agents.Register(right,new(island,4,0,ReadPrimitive(shapes[1]),() => BodyMatrix(initial[1])));
             agents.Dispatch([],[new(left,right)]);
@@ -9312,7 +9318,7 @@ internal static class NativeComparison
                     return new(sweep,m[39].GetSingle(),m[40].GetSingle(),shapes[i][1].GetSingle());
                 }
                 var result = agents.PredictCapsuleBox(link,Body(0),Body(1),interval,row.GetProperty("tolerance").GetSingle(),
-                    new(q,levels,.1f),row.GetProperty("force").GetBoolean());
+                    new((CollisionClass)q,levels,.1f),row.GetProperty("force").GetBoolean());
                 bool process = row.TryGetProperty("process",out var call);
                 bool search = row.TryGetProperty("search",out var args);
                 var expected = !process ? GskPath.Separated : search ? GskPath.SearchThenManifold :
@@ -9358,8 +9364,8 @@ internal static class NativeComparison
             for (int i = 0; i < handles.Length; i++)
             {
                 int k = i;
-                agents.Register(handles[i].Handle,new(island,4,scene.GetProperty("qualities")[i].GetByte(),
-                    new(4,.05f,Vector3.One),() => motions[k].Frame.Current)
+                agents.Register(handles[i].Handle,new(island,4,(BodyQuality)scene.GetProperty("qualities")[i].GetByte(),
+                    new(RigidShape.Box,.05f,Vector3.One),() => motions[k].Frame.Current)
                     { Fixed = i >= 7, EntityId = handles[i].EntityId, MotionRadius = moved ? .75f : null });
             }
             var world = new RigidIslands<object>(agents);
@@ -9368,7 +9374,7 @@ internal static class NativeComparison
             foreach (var pair in scene.GetProperty("pairs").EnumerateArray())
             {
                 agents.Dispatch([],[new(handles[pair[0].GetInt32()].Handle,handles[pair[1].GetInt32()].Handle)]);
-                if (track[^1].Route.Command == 4) track[^1].SetSeparation(1.125f,new(1,2,3,4));
+                if (track[^1].Route.Command == AgentCommand.CallWithTime) track[^1].SetSeparation(1.125f,new(1,2,3,4));
             }
             var calls = scene.GetProperty("calls");
             int cursor = 0;
@@ -9385,7 +9391,8 @@ internal static class NativeComparison
             var queue = new ToiQueue(48,1);
             void Emit(RigidAgent<object> link,int j,float time)
             {
-                var pair = new ToiPair(handles[indices[link.First]],handles[indices[link.Second]],listeners,link.Route.Quality == 2);
+                var pair = new ToiPair(handles[indices[link.First]],handles[indices[link.Second]],listeners,
+                    link.Route.Quality == CollisionClass.SimpleToi);
                 var p = new byte[60];
                 p[0] = (byte)j;
                 p[16] = 44;
@@ -9844,7 +9851,7 @@ internal static class NativeComparison
                 int j = Index(handle);
                 refits.Add(j);
                 var record = row.GetProperty("refit")[j];
-                var current = new RigidPrimitive(1,.25f,default).Bounds(motion.Frame.Current,.03125f);
+                var current = new RigidPrimitive(RigidShape.Sphere,.25f,default).Bounds(motion.Frame.Current,.03125f);
                 Span<int> keys = stackalloc int[6];
                 Span<byte> expansion = stackalloc byte[6];
                 BodyRefit.Create(motion,current,.75f,.0625f).Encode(grid,keys,expansion,out int shift);
@@ -11046,7 +11053,7 @@ internal static class NativeComparison
                         growth.Add([Array.IndexOf(handles,body),master ? 1 : 0,old,next]) : null
                 };
                 for (int k = 0; k < 100; k++)
-                    check("B35320 pair quality",RigidAgentRoute.PairQuality(k/10,k%10),matrix[k].GetByte(),0);
+                    check("B35320 pair quality",(byte)RigidAgentRoute.PairQuality((BodyQuality)(k/10),(BodyQuality)(k%10)),matrix[k].GetByte(),0);
             }
             bool cluster = internalContacts || rigs[0].TryGetProperty("obstacles",out _);
             ContactMaterial? Material(int i, int bone = -1)
@@ -11070,7 +11077,7 @@ internal static class NativeComparison
                     if (bounds != SweepBox(boxes[j])) throw new InvalidDataException("Fixed obstacle bounds.");
                     sweep.Add(handles[j],bounds);
                     agents!.Register(handles[j],new(new(),spec.GetProperty("filters")[j].GetUInt32(),
-                        spec.GetProperty("qualities")[j].GetByte(),shape,() => frame)
+                        (BodyQuality)spec.GetProperty("qualities")[j].GetByte(),shape,() => frame)
                         { Fixed = true, ProcessDelay = rigs[i].GetProperty("processDelay")[1].GetUInt16(),
                           EntityId = cluster ? target.GetProperty("uid").GetUInt32() : 0, Material = Material(i) });
                     if (!cluster) agents.BindSupport(handles[4*i],handles[j],((JointRagdoll)islands[i]).Patches[0]);
@@ -11083,7 +11090,7 @@ internal static class NativeComparison
                 if (rigs[j/4].TryGetProperty("reserved",out var slots))
                     reserved = new(slots[bone][0].GetInt32(),slots[bone][1].GetInt32());
                 agents?.Register(handles[j],new(island,spec.GetProperty("filters")[j].GetUInt32(),
-                    spec.GetProperty("qualities")[j].GetByte(),ReadPrimitive(rigs[j/4].GetProperty("refit").GetProperty("shapes")[bone]),
+                    (BodyQuality)spec.GetProperty("qualities")[j].GetByte(),ReadPrimitive(rigs[j/4].GetProperty("refit").GetProperty("shapes")[bone]),
                     () => island.Motions[bone].Frame.Current)
                     { ProcessDelay = tolerance == null ? (ushort)0 : rigs[j/4].TryGetProperty("materials",out var materials)
                           ? materials[bone][3].GetUInt16() : rigs[j/4].GetProperty("processDelay")[0].GetUInt16(),
@@ -11219,8 +11226,8 @@ internal static class NativeComparison
                     a.Count | b.Count<<8 | e.GskContacts.Count<<16];
             }
             if (e.InitialSupport is { } support) return [support.First,support.Second,0,0,1,1,support.Dimensions,0,0];
-            if (e.Route.Slot == 12) return new int[11];
-            return [e.Route.Child,..e.FeatureIds.ToArray().Select(id => (int)id)];
+            if (e.Route.Slot == AgentSlot.BoxBox) return new int[11];
+            return [(byte)e.Route.Child,..e.FeatureIds.ToArray().Select(id => (int)id)];
         }
 
         public bool PlaceBodies => PlacementQueue != null;
@@ -11291,7 +11298,7 @@ internal static class NativeComparison
                 agents!.Dispatch(add ? [] : pairs,add ? pairs : [],
                     (create,p) => Match("listeners",notices++,create ? 1 : 0,Id(p.Moving),Id(p.Other)),
                     lifetime:(create,e) => Match("lifetimes",lives++,[create ? 1 : 0,Id(e.First),Id(e.Second),
-                        e.Route.Command,e.Route.Slot,e.Route.Quality,..State(e)]));
+                        (byte)e.Route.Command,(byte)e.Route.Slot,(byte)e.Route.Quality,..State(e)]));
             }
             void Publish(object body,BodyRefit refit)
             {
@@ -11348,10 +11355,10 @@ internal static class NativeComparison
             int cursor = 0, discarded = 0;
             var rows = pass.GetProperty("refresh");
             bool changing = pass.TryGetProperty("routes",out var routes);
-            (uint,byte) Route(object b)
+            (uint,BodyQuality) Route(object b)
             {
                 var route = routes[Id(b)];
-                return (route[0].GetUInt32(),route[1].GetByte());
+                return (route[0].GetUInt32(),(BodyQuality)route[1].GetByte());
             }
             void Visit(object body, IReadOnlyList<RigidAgent<object>> retained, IReadOnlyList<SweepPair<object>> added)
             {
@@ -11388,7 +11395,7 @@ internal static class NativeComparison
                     check("B5744A filter removal",Id(e.Second),lost[1].GetInt32(),0);
                     check("B7EFF0 discarded contacts",e.Support!.Manager!.Points.Count,lost[2].GetInt32(),0);
                 }
-                int[] actual = [add ? 1 : 0,Id(e.First),Id(e.Second),e.Route.Command,e.Route.Slot,e.Route.Quality,..State(e)];
+                int[] actual = [add ? 1 : 0,Id(e.First),Id(e.Second),(byte)e.Route.Command,(byte)e.Route.Slot,(byte)e.Route.Quality,..State(e)];
                 if (!actual.SequenceEqual(pass.GetProperty("lifetimes")[lifetimes++].Deserialize<int[]>()!))
                     throw new InvalidDataException("Refresh agent.");
             },changing ? Route : null);
@@ -11439,7 +11446,7 @@ internal static class NativeComparison
                             topology?.Queue(p);
                         },
                         (add,e) => Match("C05896 agent lifetimes",pass.GetProperty("lifetimes")[lifetimes++],
-                            [add ? 1 : 0,Id(e.First),Id(e.Second),e.Route.Command,e.Route.Slot,e.Route.Quality,..State(e)]));
+                            [add ? 1 : 0,Id(e.First),Id(e.Second),(byte)e.Route.Command,(byte)e.Route.Slot,(byte)e.Route.Quality,..State(e)]));
                 if (Expanded)
                 {
                     bool asked = false;
@@ -11579,7 +11586,7 @@ internal static class NativeComparison
                     if (e.TrackIndex != k || agents.Links(e.First)[e.FirstIndex] != e || agents.Links(e.Second)[e.SecondIndex] != e)
                         throw new InvalidDataException("Broken agent links.");
                     Match("C06DE0 agent tracks",expected[k],Id(e.First),Id(e.Second),e.FirstIndex,e.SecondIndex,
-                        e.Route.Command,e.Route.Slot,e.Route.Quality);
+                        (byte)e.Route.Command,(byte)e.Route.Slot,(byte)e.Route.Quality);
                     if (Expanded)
                         Match("10D53F5 continuous agent",pass.GetProperty("queries")[queries++],Id(e.First),Id(e.Second));
                 }
@@ -11747,12 +11754,13 @@ internal static class NativeComparison
             var actual = point.Geometry;
             if (actual.Position != SweepVector(geometry) || actual.Normal != SweepVector(geometry,3))
                 throw new InvalidDataException($"Discovered contact {actual} vs {geometry}.");
-            check($"B7D9C8 sphere vs {entry.Route.Child}",actual.Distance,geometry[6].GetSingle(),0);
+            check($"B7D9C8 sphere vs {(byte)entry.Route.Child}",actual.Distance,geometry[6].GetSingle(),0);
         }
     }
 
     private static RigidPrimitive ReadPrimitive(JsonElement shape) =>
-        new(shape[0].GetByte(),shape[2].GetSingle(),shape[0].GetByte() == 1 ? default : SweepVector(shape,3),SweepVector(shape,6));
+        new((RigidShape)shape[0].GetByte(),shape[2].GetSingle(),
+            (RigidShape)shape[0].GetByte() == RigidShape.Sphere ? default : SweepVector(shape,3),SweepVector(shape,6));
 
     private static void CheckRefit(FreeMotion motion, JsonElement spec, int j, JsonElement record, int[]? sweepKeys,
         bool expanded, Action<string, double, double, double> check)
@@ -11941,7 +11949,7 @@ internal static class NativeComparison
             {
                 var members = new object[islands[i].Bodies.Length];
                 for (int j = 0; j < members.Length; j++)
-                    agents.Register(members[j] = new(),new(islands[i],4,2,new(1,.125f,default),() => Matrix4x4.Identity)
+                    agents.Register(members[j] = new(),new(islands[i],4,BodyQuality.Debris,new(RigidShape.Sphere,.125f,default),() => Matrix4x4.Identity)
                         { Body = j, EntityId = rigs[i].GetProperty("sleep")[j].GetProperty("uid").GetUInt32() });
                 world.Add(islands[i],members,new(0,0x900,0,128,3),flags32:5);
             }

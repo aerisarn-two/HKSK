@@ -4,34 +4,38 @@ namespace HKSK.Simulation;
 
 /// <summary>Local primitive geometry. Vertex zero is the origin of a
 /// sphere, the positive corner of a box or the first capsule endpoint.</summary>
-public readonly record struct RigidPrimitive(byte Kind, float Radius, Vector3 Vertex0, Vector3 End = default)
+public readonly record struct RigidPrimitive(RigidShape Kind, float Radius, Vector3 Vertex0, Vector3 End = default)
 {
     public SweepBounds Bounds(Matrix4x4 frame, float tolerance) => Kind switch
     {
-        1 when Vertex0 == default => SweepBounds.Sphere(frame.Translation,Radius,tolerance),
-        4 => SweepBounds.Box(new(frame,Vertex0,Radius),tolerance),
-        5 => SweepBounds.Capsule(frame,Vertex0,End,Radius,tolerance),
+        RigidShape.Sphere when Vertex0 == default => SweepBounds.Sphere(frame.Translation,Radius,tolerance),
+        RigidShape.Box => SweepBounds.Box(new(frame,Vertex0,Radius),tolerance),
+        RigidShape.Capsule => SweepBounds.Capsule(frame,Vertex0,End,Radius,tolerance),
         _ => throw new InvalidDataException("Expected a sphere, box or capsule.")
     };
 
-    internal int Dimension => Kind switch { 1 => 1, 4 => 15, 5 => 2, _ => throw new InvalidDataException() };
-
-    internal int Support(Vector3 direction) => Kind switch
+    internal int Dimension => Kind switch
     {
-        1 => 0,
-        4 => CapsuleBoxCache.BoxSupport(direction),
-        5 => CapsuleBoxCache.CapsuleSupport(new(Vertex0,End,Radius),direction),
+        RigidShape.Sphere => 1, RigidShape.Box => 15, RigidShape.Capsule => 2,
         _ => throw new InvalidDataException()
     };
 
-    internal Vector3 Vertex(int id) => Kind == 4 ? CapsuleBoxFeatures.Corner(Vertex0,id) :
+    internal int Support(Vector3 direction) => Kind switch
+    {
+        RigidShape.Sphere => 0,
+        RigidShape.Box => CapsuleBoxCache.BoxSupport(direction),
+        RigidShape.Capsule => CapsuleBoxCache.CapsuleSupport(new(Vertex0,End,Radius),direction),
+        _ => throw new InvalidDataException()
+    };
+
+    internal Vector3 Vertex(int id) => Kind == RigidShape.Box ? CapsuleBoxFeatures.Corner(Vertex0,id) :
         id == 0 ? Vertex0 : End;
 
     internal ProxyClosestPoint? AgainstSphere(Vector3 center, float radius, Matrix4x4 frame, float tolerance)
     {
-        if (Kind == 4) // C86710
+        if (Kind == RigidShape.Box) // C86710
             return ProxyClosestPoint.SphereBox(center,radius,new(frame,Vertex0,Radius),tolerance);
-        if (Kind == 5) // C82B70
+        if (Kind == RigidShape.Capsule) // C82B70
             return new ProxyCapsule(Vertex0,End,Radius).Sphere(center,radius,frame,tolerance);
         // C813F0 uses division by sqrt, not the refined reciprocal
         // used by the other agents. Equality at the threshold is a miss.
@@ -66,10 +70,10 @@ public readonly record struct ConstraintCapacity(int Masters, int Slaves);
 
 /// <summary>Primitive collidable. The registered copy follows its
 /// active island when a queued merge is serviced.</summary>
-public readonly record struct RigidCollidable(object Island, uint Filter, byte Quality, RigidPrimitive Geometry,
+public readonly record struct RigidCollidable(object Island, uint Filter, BodyQuality Quality, RigidPrimitive Geometry,
     Func<Matrix4x4> Frame)
 {
-    public byte Shape => Geometry.Kind;
+    public RigidShape Shape => Geometry.Kind;
     public bool Fixed { get; init; }
     /// <summary>Motion +C0 for a timed capsule link, distinct from shape radius.</summary>
     public float? MotionRadius { get; init; }
@@ -86,9 +90,15 @@ public readonly record struct RigidCollidable(object Island, uint Filter, byte Q
 
 /// <summary>B35320 quality matrix and C055D0 agent selection for the
 /// stock dispatcher after the Skyrim extension (sphere, box, capsule).</summary>
-public readonly record struct RigidAgentRoute(byte Quality, byte Slot, bool Flip, byte Child = 0)
+public readonly record struct RigidAgentRoute(CollisionClass Quality, AgentSlot Slot, bool Flip, ChildAgent Child = ChildAgent.None)
 {
-    public byte Command => Slot switch { 1 => 6, 10 => 4, 12 => 2, _ => throw new InvalidDataException() };
+    public AgentCommand Command => Slot switch
+    {
+        AgentSlot.Delegate => AgentCommand.Delegate,
+        AgentSlot.Gsk => AgentCommand.CallWithTime,
+        AgentSlot.BoxBox => AgentCommand.Call,
+        _ => throw new InvalidDataException()
+    };
 
     private static ReadOnlySpan<byte> Matrix =>
     [
@@ -104,28 +114,36 @@ public readonly record struct RigidAgentRoute(byte Quality, byte Slot, bool Flip
         3,3,1,1,3,3,3,1,3,3
     ];
 
-    public static byte PairQuality(int a, int b)
+    public static CollisionClass PairQuality(BodyQuality a, BodyQuality b)
     {
-        if ((uint)a >= 10 || (uint)b >= 10) throw new ArgumentOutOfRangeException();
-        return Matrix[10*a+b];
+        const int stride = (int)BodyQuality.KeyframedReporting + 1;
+        if ((int)a >= stride || (int)b >= stride) throw new ArgumentOutOfRangeException();
+        return (CollisionClass)Matrix[stride*(int)a+(int)b];
     }
 
     public static RigidAgentRoute? Select(RigidCollidable a, RigidCollidable b, bool continuousQualities)
     {
-        byte quality = PairQuality(a.Quality,b.Quality);
-        if (quality == 0) return null;
-        if (a.Shape is not (1 or 4 or 5) || b.Shape is not (1 or 4 or 5))
+        var quality = PairQuality(a.Quality,b.Quality);
+        if (quality == CollisionClass.Disabled) return null;
+        if (!Enum.IsDefined(a.Shape) || !Enum.IsDefined(b.Shape))
             throw new NotSupportedException("Expected a sphere, box or capsule.");
-        if (continuousQualities && quality != 1) return new(quality,10,false);
-        if (a.Shape == 4 && b.Shape == 4) return new(quality,12,false);
+        if (continuousQualities && quality != CollisionClass.Discrete) return new(quality,AgentSlot.Gsk,false);
+        if (a.Shape == RigidShape.Box && b.Shape == RigidShape.Box) return new(quality,AgentSlot.BoxBox,false);
         // Slot 1 delegates orientation to the ordinary pair table.
-        if (a.Shape == 1 || b.Shape == 1)
+        if (a.Shape == RigidShape.Sphere || b.Shape == RigidShape.Sphere)
         {
-            byte child = Math.Max(a.Shape,b.Shape) switch { 1 => 29, 4 => 35, _ => 31 };
-            return new(quality,1,a.Shape != 1,child);
+            bool flip = a.Shape != RigidShape.Sphere;
+            var child = (flip ? a.Shape : b.Shape) switch
+            {
+                RigidShape.Sphere => ChildAgent.SphereSphere,
+                RigidShape.Box => ChildAgent.SphereBox,
+                _ => ChildAgent.SphereCapsule
+            };
+            return new(quality,AgentSlot.Delegate,flip,child);
         }
-        if (a.Shape == 5 && b.Shape == 5) return new(quality,1,false,36);
-        return new(quality,10,false);
+        if (a.Shape == RigidShape.Capsule && b.Shape == RigidShape.Capsule)
+            return new(quality,AgentSlot.Delegate,false,ChildAgent.CapsuleCapsule);
+        return new(quality,AgentSlot.Gsk,false);
     }
 }
 
@@ -162,7 +180,8 @@ public sealed class RigidAgent<T> where T : class
     }
     public void SetSeparatingTime(float time)
     {
-        if (Route.Command != 4 || !float.IsFinite(time)) throw new ArgumentException("Expected a finite slot-10 timestamp.");
+        if (Route.Command != AgentCommand.CallWithTime || !float.IsFinite(time))
+            throw new ArgumentException("Expected a finite slot-10 timestamp.");
         SeparatingTime = time;
     }
     public RagdollPatch? Support { get; internal set; }
@@ -187,11 +206,11 @@ public sealed class RigidAgent<T> where T : class
         Second = second;
         Island = island;
         Route = route;
-        if (route.Command == 4) SeparatingTime = -1;
+        if (route.Command == AgentCommand.CallWithTime) SeparatingTime = -1;
         Features = route.Child switch
         {
-            36 => [ushort.MaxValue,ushort.MaxValue,ushort.MaxValue],
-            29 or 31 or 35 => [ushort.MaxValue],
+            ChildAgent.CapsuleCapsule => [ushort.MaxValue,ushort.MaxValue,ushort.MaxValue],
+            ChildAgent.SphereSphere or ChildAgent.SphereCapsule or ChildAgent.SphereBox => [ushort.MaxValue],
             _ => []
         };
     }
@@ -285,18 +304,18 @@ public sealed partial class RigidAgents<T>(SkyrimCollisionFilter filter, bool co
 
     public IReadOnlyList<RigidAgent<T>> Track(object island) => tracks[island];
     public IReadOnlyList<RigidAgent<T>> Links(T handle) => links[handle];
-    public byte Quality(T handle) => bodies[handle].Quality;
+    public BodyQuality Quality(T handle) => bodies[handle].Quality;
     internal void CheckMotionLinks(T handle)
     {
         var body = bodies[handle];
-        if (links[handle].Count != 0 && (body.Shape != 5 || body.Fixed ||
+        if (links[handle].Count != 0 && (body.Shape != RigidShape.Capsule || body.Fixed ||
             body.Island is JointRagdoll || links[handle].Any(e => !ReferenceEquals(e.First,handle) ||
-                bodies[e.Second] is not { Fixed: true, Shape: 4 or 5, Quality: 0 } ||
-                body.Material != null && (e.Route.Slot != 10 || e.Support == null))))
+                bodies[e.Second] is not { Fixed: true, Shape: RigidShape.Box or RigidShape.Capsule, Quality: BodyQuality.Fixed } ||
+                body.Material != null && (e.Route.Slot != AgentSlot.Gsk || e.Support == null))))
             throw new NotSupportedException("Expected a moving capsule with fixed supports.");
     }
 
-    internal void SetQuality(T handle, byte quality)
+    internal void SetQuality(T handle, BodyQuality quality)
     {
         CheckMotionLinks(handle);
         bodies[handle] = bodies[handle] with { Quality = quality };
@@ -461,8 +480,8 @@ public sealed partial class RigidAgents<T>(SkyrimCollisionFilter filter, bool co
     {
         var a = bodies[moving];
         var b = bodies[obstacle];
-        if (a.Fixed || !b.Fixed || a.Shape != 1 || a.Island is not JointRagdoll island ||
-            RigidAgentRoute.Select(a,b,continuousQualities) is not { Slot: 1, Quality: 1 })
+        if (a.Fixed || !b.Fixed || a.Shape != RigidShape.Sphere || a.Island is not JointRagdoll island ||
+            RigidAgentRoute.Select(a,b,continuousQualities) is not { Slot: AgentSlot.Delegate, Quality: CollisionClass.Discrete })
             throw new NotSupportedException("Expected a dynamic sphere and an ordinary fixed primitive.");
         if (!island.Owns(patch) || patch.Partner.HasValue ||
             patch.Manager == null || patch.Manager.Points.Count != 0 || Find(moving,obstacle) != null ||
@@ -486,19 +505,19 @@ public sealed partial class RigidAgents<T>(SkyrimCollisionFilter filter, bool co
             var a = bodies[e.First];
             var b = bodies[e.Second];
             int count = 0;
-            if (e.Route.Slot == 10)
+            if (e.Route.Slot == AgentSlot.Gsk)
             {
                 if (discrete is not { } config || a.MotionRadius is not { } radius)
                     throw new ArgumentException("Timed support needs the collision interval, quality values and motion radius.");
                 var moving = GskBody.FromMotion(island.Motions[patch.Body],radius,0);
-                var result = PredictCapsuleBox(e,moving,default,config.Interval,tolerance,new(1,0,config.KeepDistance));
+                var result = PredictCapsuleBox(e,moving,default,config.Interval,tolerance,new(CollisionClass.Discrete,0,config.KeepDistance));
                 var contacts = UpdateCapsuleBox(e,result.Path,tolerance,config.CreateDistance,config.CreateDistance4,
                     point => AddPoint(island,e,point,fast),id => RemoveContact(e,id));
                 foreach (var contact in contacts) ordered[count++] = (contact.Id,contact.Point);
                 Publish(ordered[..count],patch,a,b);
                 continue;
             }
-            if (e.Route.Child == 36)
+            if (e.Route.Child == ChildAgent.CapsuleCapsule)
             {
                 var first = new ProxyCapsule(a.Geometry.Vertex0,a.Geometry.End,a.Geometry.Radius);
                 var second = new ProxyCapsule(b.Geometry.Vertex0,b.Geometry.End,b.Geometry.Radius);
@@ -648,11 +667,11 @@ public sealed partial class RigidAgents<T>(SkyrimCollisionFilter filter, bool co
         return null;
     }
 
-    internal void SetCapsuleRoute(T handle, (uint Filter,byte Quality) route)
+    internal void SetCapsuleRoute(T handle, (uint Filter,BodyQuality Quality) route)
     {
         var body = bodies[handle];
-        if (body.Fixed || body.Shape != 5 || route.Quality is < 1 or > 9 ||
-            route.Quality > 2 && body.Island is JointRagdoll)
+        if (body.Fixed || body.Shape != RigidShape.Capsule || route.Quality is < BodyQuality.Keyframed or > BodyQuality.KeyframedReporting ||
+            route.Quality > BodyQuality.Debris && body.Island is JointRagdoll)
             throw new NotSupportedException("Expected a moving capsule with supported collision quality.");
         bodies[handle] = body with { Filter = route.Filter, Quality = route.Quality };
     }
@@ -668,14 +687,15 @@ public sealed partial class RigidAgents<T>(SkyrimCollisionFilter filter, bool co
         var current = links[body];
         List<SweepPair<T>> candidates = query ? sweep.Query(body).Select(b => new SweepPair<T>(body,b)).ToList() : [];
         var attached = new List<SweepPair<T>>(current.Count);
-        bool Supports(RigidCollidable other) => other.Fixed && other.Quality == 0 &&
-            (first.Island is JointRagdoll ? other.Shape == 5 && first.Quality <= 2 :
-             first.Material == null ? other.Shape is 4 or 5 : other.Shape == 4 && other.Material != null);
+        bool Supports(RigidCollidable other) => other.Fixed && other.Quality == BodyQuality.Fixed &&
+            (first.Island is JointRagdoll ? other.Shape == RigidShape.Capsule && first.Quality <= BodyQuality.Debris :
+             first.Material == null ? other.Shape is RigidShape.Box or RigidShape.Capsule :
+             other.Shape == RigidShape.Box && other.Material != null);
         foreach (var e in current)
         {
             var other = bodies[e.Opposite(body)];
             if (!ReferenceEquals(body,e.First) || !Supports(other) ||
-                e.Route is not ({ Slot: 1, Child: 36 } or { Slot: 10 }))
+                e.Route is not ({ Slot: AgentSlot.Delegate, Child: ChildAgent.CapsuleCapsule } or { Slot: AgentSlot.Gsk }))
                 throw new NotSupportedException("Expected capsule links with fixed partners.");
             if (query) attached.Add(new(e.First,e.Second));
         }
@@ -686,7 +706,7 @@ public sealed partial class RigidAgents<T>(SkyrimCollisionFilter filter, bool co
         {
             var other = bodies[pair.Other];
             if (!filter.Allows(first.Filter,other.Filter)) continue;
-            if (RigidAgentRoute.PairQuality(first.Quality,other.Quality) == 0) continue;
+            if (RigidAgentRoute.PairQuality(first.Quality,other.Quality) == CollisionClass.Disabled) continue;
             if (!Supports(other))
                 throw new NotSupportedException("Expected only supported fixed partners after filtering.");
         }
@@ -696,8 +716,8 @@ public sealed partial class RigidAgents<T>(SkyrimCollisionFilter filter, bool co
         {
             var entry = current[i];
             var other = bodies[entry.Opposite(body)];
-            byte quality = filter.Allows(first.Filter,other.Filter) ?
-                RigidAgentRoute.PairQuality(first.Quality,other.Quality) : (byte)0;
+            var quality = filter.Allows(first.Filter,other.Filter) ?
+                RigidAgentRoute.PairQuality(first.Quality,other.Quality) : CollisionClass.Disabled;
             if (quality == entry.Route.Quality)
             {
                 retained?.Invoke(entry);
@@ -706,7 +726,7 @@ public sealed partial class RigidAgents<T>(SkyrimCollisionFilter filter, bool co
             }
             // B57410 saves the original agent order after the unmatched
             // broadphase candidates, including when mode 1 skipped the query.
-            if (quality != 0) candidates.Add(new(entry.First,entry.Second));
+            if (quality != CollisionClass.Disabled) candidates.Add(new(entry.First,entry.Second));
             // B5744A uses B7EFF0. Ordinary broadphase removal at
             // B7B51C jumps straight to B7EF10 and skips this call.
             Continuous?.DiscardManager(entry.ManagerIdentity);
@@ -772,37 +792,48 @@ public sealed partial class RigidAgents<T>(SkyrimCollisionFilter filter, bool co
             var support = supports.GetValueOrDefault(a)?.GetValueOrDefault(b);
             ContactManifold? pending = null;
             if (support != null) support.Manager!.Restart();
-            else if (route is { Slot: 10, Quality: >= 1 and <= 6 } && first is { Shape: 5, Body: null, Material: { } capsule } &&
-                second is { Fixed: true, Shape: 4, Material: { } box })
+            else if (route is { Slot: AgentSlot.Gsk, Quality: >= CollisionClass.Discrete and <= CollisionClass.Character } &&
+                first is { Shape: RigidShape.Capsule, Body: null, Material: { } capsule } &&
+                second is { Fixed: true, Shape: RigidShape.Box, Material: { } box })
             {
                 if (capsule.KeyCount != 0 || box.KeyCount != 0 || owner is JointRagdoll ||
                     constraints[a].Owner is not { Bodies.Count: 1 })
                     throw new NotSupportedException("Expected a single registered capsule and an unkeyed fixed box.");
                 var manager = new ContactManifold(capsule,box) { Listeners = Listeners?.Invoke(a,b) ?? new() };
-                int priority = route.Quality switch { 1 => 1, 2 or 3 => SimplePriority, 4 => HigherPriority, _ => CriticalPriority };
+                int priority = route.Quality switch
+                {
+                    CollisionClass.Discrete => 1,
+                    CollisionClass.SimpleToi or CollisionClass.FullToi => SimplePriority,
+                    CollisionClass.Higher => HigherPriority,
+                    _ => CriticalPriority
+                };
                 support = new(0,priority,manager) { ObstacleId = second.EntityId, AgentQuality = route.Quality };
             }
             else if (!first.Fixed && !second.Fixed && !ReferenceEquals(first.Island,second.Island) &&
                 first.Island is JointRagdoll && second.Island is JointRagdoll &&
                 first.Material is { } left && second.Material is { } right)
             {
-                if (route is not { Slot: 1, Quality: 1, Child: 29 or 31 or 36 } || left.KeyCount != 0 || right.KeyCount != 0)
+                if (route is not { Slot: AgentSlot.Delegate, Quality: CollisionClass.Discrete,
+                    Child: ChildAgent.SphereSphere or ChildAgent.SphereCapsule or ChildAgent.CapsuleCapsule } ||
+                    left.KeyCount != 0 || right.KeyCount != 0)
                     throw new NotSupportedException("Expected ordinary unkeyed spheres or capsules across islands.");
                 pending = new(left,right) { Listeners = Listeners?.Invoke(a,b) };
             }
             else if ((first.Fixed || second.Fixed || ReferenceEquals(first.Island,second.Island)) &&
                 first.Material is { } ma && second.Material is { } mb)
             {
-                bool timed = route.Slot == 10 && first.Shape == 5 && second is { Fixed: true, Shape: 4 };
+                bool timed = route.Slot == AgentSlot.Gsk && first.Shape == RigidShape.Capsule &&
+                    second is { Fixed: true, Shape: RigidShape.Box };
                 if (first.Fixed || first.Island is not JointRagdoll island || first.Body is not { } body ||
-                    (uint)body >= island.Motions.Length || route.Quality != 1 ||
-                    !(timed || route.Slot == 1 && (first.Shape == 1 || route.Child == 36)) ||
+                    (uint)body >= island.Motions.Length || route.Quality != CollisionClass.Discrete ||
+                    !(timed || route.Slot == AgentSlot.Delegate && (first.Shape == RigidShape.Sphere || route.Child == ChildAgent.CapsuleCapsule)) ||
                     ma.KeyCount != 0 || mb.KeyCount != 0)
                     throw new NotSupportedException("Expected discrete unkeyed sphere, capsule-pair or fixed box support.");
                 int? partner = null;
                 if (!second.Fixed)
                 {
-                    if (route.Child is not (29 or 31 or 36) || second.Body is not { } index ||
+                    if (route.Child is not (ChildAgent.SphereSphere or ChildAgent.SphereCapsule or ChildAgent.CapsuleCapsule) ||
+                        second.Body is not { } index ||
                         (uint)index >= island.Motions.Length || index == body)
                         throw new NotSupportedException("Expected two distinct sphere or capsule bodies in one island.");
                     partner = index;
@@ -816,7 +847,7 @@ public sealed partial class RigidAgents<T>(SkyrimCollisionFilter filter, bool co
                 FirstIndex = links[a].Count, SecondIndex = links[b].Count, TrackIndex = track.Count,
                 Support = support,
                 PendingManager = pending,
-                InitialSupport = route.Slot == 10 ? RigidSupport.Seed(bodies[a],bodies[b]) : null
+                InitialSupport = route.Slot == AgentSlot.Gsk ? RigidSupport.Seed(bodies[a],bodies[b]) : null
             };
             links[a].Add(entry);
             links[b].Add(entry);

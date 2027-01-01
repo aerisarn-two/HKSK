@@ -1453,7 +1453,15 @@ This path observes merge requests without servicing them. `linkedIslands`
 uses two dynamic rigs, supplied material manager tokens and no
 narrowphase processing of the newly created agents.
 
-For slot 10 with capsule first and box second, use
+Choose `RigidShape` for each primitive and `BodyQuality` for its
+collidable. `RigidAgentRoute.PairQuality` returns a `CollisionClass`.
+For example, `DebrisSimpleToi` (3) against `Fixed` (0) selects
+`SimpleToi` (2), whereas `KeyframedReporting` (9) against the same
+obstacle selects `FullToi` (3). The dispatcher slot, stream command
+and delegated child are separate enums. The native comparison checks
+all 100 matrix entries and the resulting route bytes.
+
+For `AgentSlot.Gsk` (10) with capsule first and box second, use
 [`RigidAgents.PredictCapsuleBox`](../../src/HKSK/Simulation/GskPrediction.cs)
 on the persistent link before contact generation. `GskBody` takes
 the swept center, scalar angular displacement, motion radius and

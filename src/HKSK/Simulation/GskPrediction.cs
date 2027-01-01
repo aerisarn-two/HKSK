@@ -16,17 +16,17 @@ public readonly record struct GskBody(SweptBody Sweep, float Angle, float Radius
 
 /// <summary>B35320 quality record. Levels is the corresponding float
 /// at configuration +10/+14/+18/+1C; classes 5 and 6 share +1C.</summary>
-public readonly record struct GskQuality(byte Class, float Levels, float KeepDistance)
+public readonly record struct GskQuality(CollisionClass Class, float Levels, float KeepDistance)
 {
     public float MaxVelocity { get; init; }
     // B3548A copies class 1 to +2910 for 10D7820's impact pass.
-    internal bool Discrete => Class is 1 or 7;
-    internal float MinimumSlope => (Class >= 5 ? -.6f : -.5f)/(Levels-1);
-    internal float TargetSlope => (Class >= 5 ? -.42f : -.35f)/(Levels-1);
+    internal bool Discrete => Class is CollisionClass.Discrete or CollisionClass.Impact;
+    internal float MinimumSlope => (Class >= CollisionClass.Critical ? -.6f : -.5f)/(Levels-1);
+    internal float TargetSlope => (Class >= CollisionClass.Critical ? -.42f : -.35f)/(Levels-1);
 
     internal GskThresholds Thresholds(float allowed, float distance)
     {
-        bool critical = Class >= 5;
+        bool critical = Class >= CollisionClass.Critical;
         float min = Math.Min(allowed*(critical ? -.4f : -.5f),distance+allowed*MinimumSlope);
         float target = Math.Min(allowed*(critical ? -.2f : -.25f),distance+allowed*TargetSlope);
         return new(allowed,min,target);
@@ -60,11 +60,11 @@ public sealed partial class RigidAgents<T> where T : class
     public GskPrediction PredictCapsuleBox(RigidAgent<T> link, GskBody first, GskBody second,
         ToiInterval interval, float tolerance, GskQuality quality, bool forceManifold = false)
     {
-        if (link.InitialSupport is not { Dimensions: 0xf2 } seed || link.Route.Slot != 10 ||
+        if (link.InitialSupport is not { Dimensions: 0xf2 } seed || link.Route.Slot != AgentSlot.Gsk ||
             Find(link.First,link.Second) != link)
             throw new NotSupportedException("Expected a live slot-10 capsule/box link.");
         if (!(interval.Duration >= 0 && float.IsFinite(interval.Duration) && tolerance >= 0 && quality.KeepDistance >= 0 &&
-            quality.Class is >= 1 and <= 7 && (quality.Discrete || quality.Levels > 1) &&
+            quality.Class is >= CollisionClass.Discrete and <= CollisionClass.Impact && (quality.Discrete || quality.Levels > 1) &&
             first.Angle >= 0 && second.Angle >= 0 && first.Radius >= 0 && second.Radius >= 0 &&
             first.AllowedPenetration >= 0 && second.AllowedPenetration >= 0))
             throw new ArgumentException("Invalid prediction interval or quality.");
