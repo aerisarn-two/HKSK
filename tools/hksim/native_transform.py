@@ -466,8 +466,8 @@ def ragdoll_manager(native, actor, process, middle, high, stubs, gates, feet, re
         limited = moving or powered == "limited"
         callbacks = limited or powered == "callbacks"
         storage = powered == "constraintStorage"
-        mixed = storage or powered == "mixedContacts"
-        joined = powered == "joined"
+        mixed = storage or powered in ("mixedContacts","joinedMixed")
+        joined = powered in ("joined","joinedMixed")
         internal = joined or mixed or powered == "internal"
         impacts = internal or powered == "impacts"
         responses = powered == "responses"

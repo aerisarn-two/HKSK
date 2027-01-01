@@ -11042,6 +11042,7 @@ internal static class NativeComparison
         RagdollManagerCases(data.GetProperty("linkedIslands"), Check);
         IslandMergeCases(data.GetProperty("islandMerges"), Check);
         RagdollManagerCases(data.GetProperty("joinedIslands"), Check);
+        RagdollManagerCases(data.GetProperty("joinedMixed"), Check);
         RagdollManagerCases(data.GetProperty("sphereDiscovery"), Check);
         RagdollManagerCases(data.GetProperty("supportCluster"), Check);
         RagdollManagerCases(data.GetProperty("articulatedSupport"), Check);

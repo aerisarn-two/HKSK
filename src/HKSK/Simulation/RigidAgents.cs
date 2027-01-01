@@ -493,8 +493,8 @@ public sealed class RigidAgents<T>(SkyrimCollisionFilter filter, bool continuous
                 first.Island is JointRagdoll && second.Island is JointRagdoll &&
                 first.Material is { } left && second.Material is { } right)
             {
-                if (route is not { Slot: 1, Quality: 1, Child: 36 } || left.KeyCount != 0 || right.KeyCount != 0)
-                    throw new NotSupportedException("Expected ordinary unkeyed capsules across islands.");
+                if (route is not { Slot: 1, Quality: 1, Child: 29 or 31 or 36 } || left.KeyCount != 0 || right.KeyCount != 0)
+                    throw new NotSupportedException("Expected ordinary unkeyed spheres or capsules across islands.");
                 pending = new(left,right) { Listeners = Listeners?.Invoke(a,b) };
             }
             else if ((first.Fixed || second.Fixed || ReferenceEquals(first.Island,second.Island)) &&
