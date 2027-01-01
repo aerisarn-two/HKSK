@@ -1,6 +1,7 @@
 """10D70C0 with real default resources, impact selection and reintegration.
 Use primitive bodies with no attached constraints or agents. Supply the
-TLS solver allocation and observe the final broadphase batch."""
+TLS solver allocation and pair dispatch. Retain the same broadphase
+handles between independent impact inputs."""
 from contextlib import ExitStack
 import random
 import struct
@@ -8,6 +9,7 @@ from unicorn import UC_HOOK_CODE
 from unicorn import x86_const as x
 from native_rigid import motion_state
 from native_tracks import transform
+from native_sweep import sweep
 
 
 def full(native, cases=1024):
@@ -17,6 +19,7 @@ def full(native, cases=1024):
     w,tls = 0x2180000,0x121000
     sim,resource,mgr,event,stub = [w+i for i in (0x800,0x900,0xa00,0xc00,0xe00)]
     bodies = [w+0x1000+i*0x400 for i in range(4)]
+    handles = [b+0x44 for b in bodies]+[w+0x16000+16*k for k in range(8)]
     island,inputs,records,buffer = w+0x2000,w+0x2400,w+0x3000,w+0x4000
     rng = random.Random(0x10d70c0)
     def vector(r):
@@ -51,13 +54,34 @@ def full(native, cases=1024):
             row["calls"].append("invalidate"+str(bodies.index(a)))
         elif at==base+0xb7db50:
             row["calls"].append(get(c,"I")[0])
+        elif at==base+0xc0b130:
+            count = reg(x.UC_X86_REG_R9D)
+            assert [handles.index(h) for h in get(b,f"{count}Q")]==row["bounds"]
+            row["expanded"] = [get(c+32*k,"3I4x3I") for k in range(count)]
+        elif at==base+0x10d4aca:
+            nodes = get(broad+0xb0)[0]
+            axes = [get(broad+0xc0+16*k)[0] for k in range(3)]
+            row["keys"] = []
+            for j in row["bounds"]:
+                slot = get(handles[j],"I")[0]
+                y,z,Y,Z,x0,X = get(nodes+slot*24,"6H")
+                row["keys"].append([get(axis+4*p,"H")[0] for axis,p in zip(axes*2,(x0,y,z,X,Y,Z))])
+        elif at in (base+0xc042b0,base+0xc04200):
+            name = "removed" if at==base+0xc042b0 else "added"
+            row["calls"].append(name)
+            row[name] = [[handles.index(h) for h in get(b+16*k,"2Q")] for k in range(c)]
+            u.reg_write(x.UC_X86_REG_RIP,stub+2)
+        elif at==stub+3:
+            row["calls"].append("reserve")
+            row["bytes"] = b
+            u.reg_write(x.UC_X86_REG_EAX,int(available))
+        elif at==base+0x10d76f6:
+            if fail: put(base+0x3271428,"I",1)
         elif at in (base+0x10d4790,base+0x10d63d0):
             batch = indices(b,c)
             if at==base+0x10d4790:
                 row["bounds"] = batch
                 row["calls"].append("bounds")
-                if fail: put(base+0x3271428,"I",1)
-                u.reg_write(x.UC_X86_REG_RIP,stub+2)
             else:
                 assert batch==row["bounds"]
                 row["calls"].append("query")
@@ -73,11 +97,15 @@ def full(native, cases=1024):
             stack.callback(u.mem_write,p,bytes(u.mem_read(p,size)))
         put(tls+8,"QQQQ",tls+0x5000,16384,tls+0x1000,tls+0x5000)
         put(tls+0x68,"Q",stub+16)
-        u.mem_write(stub,b"\xc3"*3)
+        u.mem_write(stub,b"\xc3"*4)
         put(stub+16,"Q",stub+32)
         put(stub+56,"QQ",stub,stub+1)
-        for at in (stub,stub+1,*(base+r for r in (0x10d7a70,0x10d7c69,0xb6c6b0,0xb7f200,
-                   0xb7db50,0x10d4790,0x10d63d0))):
+        stack.callback(u.mem_write,base+0x325bb70,bytes(u.mem_read(base+0x325bb70,8)))
+        put(base+0x325bb70,"Q",stub+80)
+        put(stub+80,"Q",stub+96)
+        put(stub+160,"Q",stub+3)
+        for at in (stub,stub+1,stub+3,*(base+r for r in (0x10d7a70,0x10d7c69,0xb6c6b0,0xb7f200,
+                   0xb7db50,0x10d4790,0x10d63d0,0xc0b130,0x10d4aca,0xc042b0,0xc04200,0x10d76f6))):
             stack.callback(u.hook_del,u.hook_add(UC_HOOK_CODE,watch,begin=at,end=at))
         put(w+16,"Q",sim)
         put(w+0xc8,"Q",inputs)
@@ -85,6 +113,18 @@ def full(native, cases=1024):
         put(inputs+16,"f",.0625)
         for i,v in enumerate((16,16.00003,67104768)):
             put(inputs+48+i*16,"3f",v,v,v)
+        grid = [get(inputs+48+16*i,"3f") for i in range(3)]
+        broad = stack.enter_context(sweep(native,[-16]*3+[16]*3,grid))
+        put(w+0x88,"Q",broad)
+        put(w+0x41c,"I",64)
+        initial = []
+        for j,h in enumerate(handles):
+            p,plus = broad+0x200,broad+0x3000
+            xyz = [(.625 if j&(1<<axis) else -.625) for axis in range(3)] if j>=4 else [j*.25-.5]*3
+            put(p,"8f",*(x-.1875 for x in xyz),0,*(x+.1875 for x in xyz),0)
+            initial.append(get(p,"3f4x3f"))
+            put(plus,"Qii",plus+16,0,64)
+            native.call(0xc08250,broad,h,p,plus)
         put(sim,"Q16xQ",base+0x1a96198,w)
         put(sim+96,"Q",resource)
         put(resource,"Q",base+0x1a97f80)
@@ -99,6 +139,7 @@ def full(native, cases=1024):
             put(island+0x60,"QI",island+0x100,len(moving))
             put(island+0x100,"Q"*len(moving),*moving)
             fail = i%11==0
+            available = i%5!=0
             put(base+0x3271428,"I",0)
             scale = (.5,.75,1,1.25)[i%4]
             put(w+0x2c0+0x11c,"f",scale)
@@ -121,9 +162,10 @@ def full(native, cases=1024):
             put(event+56,"4B",*codes,1)
             put(event+112,"3f4x4f",*vector(1),0,.6,.8,-.125)
             row = dict(kinds=kinds,bodies=[],inverse=[],limits=[],calls=[],bounds=[],requested=requested,
-                       scale=scale,factorsIn=[],fail=fail,
+                       scale=scale,factorsIn=[],fail=fail,available=available,
                        offset=offset,time=time,end=end,dt=dt,speed=speed,rotation=rotation,codes=codes,
                        point=get(event+112,"3f4x4f"))
+            if not i: row["initial"] = initial
             for j,(b,kind) in enumerate(zip(bodies,(*kinds,3,5))):
                 m,shape = b+0x150,b+0x300
                 put(b+8,"HH4xQ",0x300,2,w)

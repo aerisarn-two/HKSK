@@ -8576,7 +8576,12 @@ internal static class NativeComparison
     private static void FullToiCases(JsonElement cases, Action<string, double, double, double> check)
     {
         int index = -1;
-        var handles = Enumerable.Range(0,4).Select(_ => new object()).ToArray();
+        SweepGrid grid = new(new(16),new(16.00003f),new(67104768));
+        var sweep = new AxisSweep<object>(new(new(-16),new(16)),grid);
+        var initial = cases[0].GetProperty("initial");
+        var handles = initial.EnumerateArray().Select(_ => new object()).ToArray();
+        for (int j = 0; j < handles.Length; j++)
+            sweep.Add(handles[j],new(SweepVector(initial[j]),SweepVector(initial[j],3)));
         int Index(object h) => Array.IndexOf(handles,h);
         foreach (var row in cases.EnumerateArray())
         {
@@ -8630,6 +8635,7 @@ internal static class NativeComparison
                 Release = () => calls.Add("free")
             };
             List<int> refits = [];
+            var expanded = new int[2][];
             void Refit(object handle, FreeMotion motion)
             {
                 int j = Index(handle);
@@ -8638,8 +8644,7 @@ internal static class NativeComparison
                 var current = new RigidPrimitive(1,.25f,default).Bounds(motion.Frame.Current,.03125f);
                 Span<int> keys = stackalloc int[6];
                 Span<byte> expansion = stackalloc byte[6];
-                BodyRefit.Create(motion,current,.75f,.0625f).Encode(new(new(16),new(16.00003f),new(67104768)),
-                    keys,expansion,out int shift);
+                BodyRefit.Create(motion,current,.75f,.0625f).Encode(grid,keys,expansion,out int shift);
                 for (int k = 0; k < 6; k++)
                 {
                     int slot = k < 3 ? k : k+4;
@@ -8647,12 +8652,40 @@ internal static class NativeComparison
                     check("B8A65F TOI refit",expansion[k],record[slot+3].GetByte(),0);
                 }
                 check("B8A65F TOI refit",shift,record[6].GetByte(),0);
+                BodyRefit.ExpandKeys(keys,expansion,shift);
+                expanded[j] = keys.ToArray();
             }
             bool Bounds(IReadOnlyList<object> batch)
             {
                 calls.Add("bounds");
                 if (!batch.Select(Index).SequenceEqual(row.GetProperty("bounds").Deserialize<int[]>()!))
                     throw new InvalidDataException($"Full TOI bounds {index}.");
+                void Pairs(string name, IReadOnlyList<SweepPair<object>> pairs)
+                {
+                    calls.Add(name);
+                    var expected = row.GetProperty(name);
+                    if (pairs.Count != expected.GetArrayLength()) throw new InvalidDataException($"TOI {index} {name}.");
+                    for (int j = 0; j < pairs.Count; j++)
+                    {
+                        check("10D4CA7 TOI pairs",Index(pairs[j].Moving),expected[j][0].GetInt32(),0);
+                        check("10D4CA7 TOI pairs",Index(pairs[j].Other),expected[j][1].GetInt32(),0);
+                    }
+                }
+                sweep.UpdateContinuous(batch,h => expanded[Index(h)],pairs => Pairs("removed",pairs),bytes =>
+                {
+                    calls.Add("reserve");
+                    check("10D4CBF TOI reserve",bytes,row.GetProperty("bytes").GetInt32(),0);
+                    return row.GetProperty("available").GetBoolean();
+                },pairs => Pairs("added",pairs));
+                for (int j = 0; j < batch.Count; j++)
+                {
+                    var keys = sweep.Endpoints(batch[j]);
+                    for (int k = 0; k < 6; k++)
+                    {
+                        check("10D49D2 TOI expansion",expanded[Index(batch[j])][k],row.GetProperty("expanded")[j][k].GetInt32(),0);
+                        check("10D4ACA TOI endpoints",keys[k],row.GetProperty("keys")[j][k].GetInt32(),0);
+                    }
+                }
                 return !row.GetProperty("fail").GetBoolean();
             }
             ToiImpact result = default;
@@ -13458,7 +13491,7 @@ internal static class NativeComparison
         Console.WriteLine($"PE {data.GetProperty("sha256")}");
         foreach (var (key, stat) in stats)
             Console.WriteLine($"{key}: {stat.Count} comparisons, peak error {stat.Peak:G6}");
-        return stats.Count == (stock ? 1107 : 1085) && stats.All(s => s.Value.Count > 0 &&
+        return stats.Count == (stock ? 1111 : 1089) && stats.All(s => s.Value.Count > 0 &&
             s.Value.Peak < (s.Key == "composed clocks" ? 1e-5 : 2e-6)) ? 0 : 1;
     }
 

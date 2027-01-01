@@ -298,6 +298,23 @@ public sealed class AxisSweep<T> where T : class
         MoveKeys(handle,next,added,removed);
     }
 
+    /// <summary>10D4790. Supply the six expanded integer keys per
+    /// handle, in batch order. Dispatch removals before asking the
+    /// memory system for 1024 bytes per surviving addition. A refusal
+    /// skips additions without rolling back endpoints or removals.
+    /// The caller checks the world failure flag separately.</summary>
+    public void UpdateContinuous(IReadOnlyList<T> batch, Func<T,ReadOnlyMemory<int>> expanded,
+        Action<IReadOnlyList<SweepPair<T>>> remove, Func<int,bool> reserve,
+        Action<IReadOnlyList<SweepPair<T>>> add)
+    {
+        List<SweepPair<T>> added = [], removed = [];
+        foreach (var handle in batch) MoveBody(handle,expanded(handle).Span,added,removed);
+        CancelPairs(added,removed);
+        if (removed.Count == 0 && added.Count == 0) return;
+        remove(removed);
+        if (reserve(checked(added.Count*1024))) add(added);
+    }
+
     private void MoveKeys(T handle, ReadOnlySpan<ushort> next, List<SweepPair<T>> added, List<SweepPair<T>> removed)
     {
         int slot = indices[handle];

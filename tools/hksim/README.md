@@ -1426,6 +1426,14 @@ capsule support fixture, the continuous run visited 10,319 agents vs
 two Actor frames. These are ordinary contact agents under continuous
 scheduling; predictive slot-10 geometry is a separate dispatch path.
 
+`AxisSweep.UpdateContinuous` takes a batch and a getter for those
+expanded keys. It cancels pairs once. If either list survives, it
+dispatches removals, checks availability for `1024 * added.Count`
+bytes (even zero), then dispatches additions only on success. A
+negative answer leaves both the new endpoints and removals in place.
+Check the world error flag separately: only that flag prevents the
+immediate recollision at `10D7717`.
+
 [`RigidAgents<T>`](../../src/HKSK/Simulation/RigidAgents.cs) consumes
 those cancelled batches, one island at a time. Register stable body
 handles with a shared island identity, filter word, collision quality,
@@ -1887,7 +1895,8 @@ reintegration. The handled contact's removal precedes a single reverse
 scan for all affected bodies. Release comes before bounds and immediate
 recollision. Return false from bounds to interrupt with status 3.
 The fixture uses moving type 3 against types 3/4/5, empty agent and
-constraint lists, real sphere refits and supplied final broadphase.
+constraint lists, real sphere refits and a persistent 12-handle
+broadphase. Pair callbacks and memory availability are supplied.
 
 Use `ToiQueue.TryAdd` for the native bounded queue. False means warning
 `F0323454`: the new offer is dropped, even if it is earlier than the
@@ -4747,6 +4756,7 @@ in memory for comparisons that use several groups together.
 | `C27D47`, `C27D56`, `B6F414` | [Nonnegative event speeds](native_toi.py): 2,048 additional responses, 256 zero speeds, 64 exact equalities, 524 early returns and 73 negative normal impulses. Impulses, velocities, mixed speeds and body selections exact. |
 | `10D4310`, `10D6D90`, `B7DB50`, `10D63D0`, `10D6810` | [Simple TOI](native_toi.py): 128 worlds, 2,049 initial events, 625 freezes, 141 breaches, 3,753 invalidations and 4,863 removal callbacks. 418 immediate visits produced 232 supplied replacements. 598 retains/releases, 17 table growths, 2,424 deferred visits, 544 pending events and 1,152 final motions exact. |
 | `10D70C0`, `11075D0`, `B894B0`, `10D7A70`, `B8A530`, `10D9820` | [Full TOI without constraints](native_full_toi.py): 1,024 horizon drains, 322 breaches, 648 single and 54 double selections. 756 reintegrations and primitive refits, 1,458 pending cancellations, 64 supplied bounds failures and 638 immediate empty queries. Workspace partitions, velocities, sweeps, queue and release order exact. Supplied TLS allocation. |
+| `10D76F1`, `10D4790`, `C0B130`, `10D4CBF` | Same impacts through 702 broadphase batches. 677 reservation checks, 133 supplied refusals, 1,086 dispatched removals and 861 additions. 121 refusals still reached immediate recollision. Expanded keys, endpoints, pair lists, reservation sizes and dispatch order exact. |
 | `10D5BE0`, `10D6346`, `B6DCB0`, `10D5600`, `10D5280` | [TOI limits and retry](native_toi.py): 96 schedules, 194 collision intervals, 3,283 supplied agent results/visits, 1,477 full-queue warnings, 529 responses, 65 interrupted drains and 98 refreshes. 15 bounds failures, 18 agent failures, 521 reverse removals and 1,362 pending records exact. Empty entity arrays with supplied tracks, response handlers and failure flags. |
 | `104AF64`, `B6CD40`, `B6CEE0`, `B6DCB0`, `B6B7C0`, `10D4310` | [Live continuous frames](native_toi.py): 64 worlds, 1,024 frames, 2,843 listener calls, 1,434 integrations, 32 rebases, 568 status-2 and 633 status-3 retries, 4,302 post-collision callbacks, 6,026 responses, 2,856 removals and 2,295 pending records exact. Supplied solver, records, response results and failure flags. |
 | `10D43C2`, `B6B4C0`, `104B047`, `104B08F`, `B5C350` | Same schedules with live listener growth, removal, nulling and compaction. 3,568 marker callbacks, 208 frames reaching the marker before the zero-delta listener. 7,935 pivot notifications from supplied entries, including 568 at status 2 and 1,173 at status 3; 2,323 callbacks with a residual count before reset. |
