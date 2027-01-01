@@ -214,6 +214,7 @@ public sealed partial class RigidAgents<T>(SkyrimCollisionFilter filter, bool co
             if (delta.Constraints < 0) island.MarkSplit();
         }
         public int Masters = count;
+        public readonly List<RigidAgent<T>> FixedMasters = [];
         public int MasterCapacity = capacity.Masters;
         public readonly int[] Children = children;
         public readonly List<RigidAgent<T>> Slaves = new(capacity.Slaves-children.Length);
@@ -281,10 +282,11 @@ public sealed partial class RigidAgents<T>(SkyrimCollisionFilter filter, bool co
     internal void CheckMotionLinks(T handle)
     {
         var body = bodies[handle];
-        if (links[handle].Count != 0 && (body.Shape != 5 || body.Fixed || body.Material != null ||
+        if (links[handle].Count != 0 && (body.Shape != 5 || body.Fixed ||
             body.Island is JointRagdoll || links[handle].Any(e => !ReferenceEquals(e.First,handle) ||
-                bodies[e.Second] is not { Fixed: true, Shape: 4 or 5, Quality: 0 } || e.Support != null)))
-            throw new NotSupportedException("Expected a moving capsule with unconstrained fixed supports.");
+                bodies[e.Second] is not { Fixed: true, Shape: 4 or 5, Quality: 0 } ||
+                body.Material != null && (e.Route.Slot != 10 || e.Support == null))))
+            throw new NotSupportedException("Expected a moving capsule with fixed supports.");
     }
 
     internal void SetQuality(T handle, byte quality)
@@ -436,6 +438,9 @@ public sealed partial class RigidAgents<T>(SkyrimCollisionFilter filter, bool co
     public ReadOnlySpan<int> JointSlaves(T handle) => constraints[handle].Children;
     /// <summary>Contact portion of the slave list, in +110 order.</summary>
     public IReadOnlyList<RigidAgent<T>> Constraints(T obstacle) => constraints[obstacle].Slaves;
+    /// <summary>Ordered master entries for single-body fixed box supports.
+    /// Articulated islands expose their complete order through JointRagdoll.Masters.</summary>
+    public IReadOnlyList<RigidAgent<T>> FixedMasters(T body) => constraints[body].FixedMasters;
     public ConstraintCapacity Capacity(T handle)
     {
         var storage = constraints[handle];
@@ -584,6 +589,17 @@ public sealed partial class RigidAgents<T>(SkyrimCollisionFilter filter, bool co
             master.MasterCapacity = next;
         }
         if (e.Support!.ObstacleId.HasValue && e.Island is JointRagdoll island) island.AttachSupport(e.Support);
+        else if (e.Island is not JointRagdoll && bodies[e.Second].Fixed)
+        {
+            // B82A45. Automatic contact constraint IDs are all UINT_MAX.
+            // Insert after equal priority and opposite UID ties.
+            var list = master.FixedMasters;
+            int i = 0;
+            while (i < list.Count && (list[i].Support!.Priority < e.Support.Priority ||
+                list[i].Support!.Priority == e.Support.Priority &&
+                bodies[list[i].Second].EntityId <= bodies[e.Second].EntityId)) i++;
+            list.Insert(i,e);
+        }
         if (master.Owner != null) e.Support.Manager!.Account = master.Account;
         master.Masters++;
         if (reverse.SlaveCount == reverse.SlaveCapacity)
@@ -608,6 +624,9 @@ public sealed partial class RigidAgents<T>(SkyrimCollisionFilter filter, bool co
         reverse.RemoveAt(reverse.Count-1);
         e.ConstraintIndex = -1;
         constraints[e.First].Masters--;
+        if (e.Island is not JointRagdoll && bodies[e.Second].Fixed &&
+            !constraints[e.First].FixedMasters.Remove(e))
+            throw new InvalidDataException("Missing fixed master.");
         patch.Manager!.Account = null;
         if (patch.ObstacleId.HasValue && e.Island is JointRagdoll island) island.DetachSupport(patch);
         patch.RequestFullManifold = false;
@@ -626,7 +645,7 @@ public sealed partial class RigidAgents<T>(SkyrimCollisionFilter filter, bool co
     {
         var body = bodies[handle];
         if (body.Fixed || body.Shape != 5 || route.Quality is < 1 or > 9 ||
-            route.Quality > 2 && (body.Island is JointRagdoll || body.Material != null))
+            route.Quality > 2 && body.Island is JointRagdoll)
             throw new NotSupportedException("Expected a moving capsule with supported collision quality.");
         bodies[handle] = body with { Filter = route.Filter, Quality = route.Quality };
     }
@@ -643,8 +662,8 @@ public sealed partial class RigidAgents<T>(SkyrimCollisionFilter filter, bool co
         List<SweepPair<T>> candidates = query ? sweep.Query(body).Select(b => new SweepPair<T>(body,b)).ToList() : [];
         var attached = new List<SweepPair<T>>(current.Count);
         bool Supports(RigidCollidable other) => other.Fixed && other.Quality == 0 &&
-            (other.Shape == 5 && first.Quality <= 2 ||
-             other.Shape is 4 or 5 && first.Material == null && first.Island is not JointRagdoll);
+            (first.Island is JointRagdoll ? other.Shape == 5 && first.Quality <= 2 :
+             first.Material == null ? other.Shape is 4 or 5 : other.Shape == 4 && other.Material != null);
         foreach (var e in current)
         {
             var other = bodies[e.Opposite(body)];
@@ -743,14 +762,14 @@ public sealed partial class RigidAgents<T>(SkyrimCollisionFilter filter, bool co
             var support = supports.GetValueOrDefault(a)?.GetValueOrDefault(b);
             ContactManifold? pending = null;
             if (support != null) support.Manager!.Restart();
-            else if (route is { Slot: 10, Quality: >= 2 and <= 6 } && first is { Shape: 5, Body: null, Material: { } capsule } &&
+            else if (route is { Slot: 10, Quality: >= 1 and <= 6 } && first is { Shape: 5, Body: null, Material: { } capsule } &&
                 second is { Fixed: true, Shape: 4, Material: { } box })
             {
                 if (capsule.KeyCount != 0 || box.KeyCount != 0 || owner is JointRagdoll ||
                     constraints[a].Owner is not { Bodies.Count: 1 })
                     throw new NotSupportedException("Expected a single registered capsule and an unkeyed fixed box.");
                 var manager = new ContactManifold(capsule,box) { Listeners = Listeners?.Invoke(a,b) ?? new() };
-                int priority = route.Quality switch { 2 or 3 => SimplePriority, 4 => HigherPriority, _ => CriticalPriority };
+                int priority = route.Quality switch { 1 => 1, 2 or 3 => SimplePriority, 4 => HigherPriority, _ => CriticalPriority };
                 support = new(0,priority,manager) { ObstacleId = second.EntityId, AgentQuality = route.Quality };
             }
             else if (!first.Fixed && !second.Fixed && !ReferenceEquals(first.Island,second.Island) &&

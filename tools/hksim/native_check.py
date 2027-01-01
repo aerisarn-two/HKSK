@@ -1530,6 +1530,7 @@ def collect(native, args, output):
     result["queuedDrive"] = list(hard_drive(native, locked=True, queued=True))
     result["motionConversions"] = list(conversions(native))
     result["linkedConversions"] = list(conversions(native,linked=True))
+    result["contactConversions"] = list(conversions(native,linked=True,contacts=True))
     result["liveConversions"] = list(hard_drive(native,locked=True,queued=True,live=True))
     result["timedDrive"] = list(hard_drive(native,locked=True,queued=True,live=True,timed=True))
     from native_rigid import hierarchy, controllers, free_motion, accumulators

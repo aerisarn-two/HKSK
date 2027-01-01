@@ -7,7 +7,7 @@ from unicorn import x86_const as x
 from native_tracks import transform
 
 
-def conversions(native, cases=128, linked=False):
+def conversions(native, cases=128, linked=False, contacts=False):
     """Unlocked B4D3F0 and real operation-4 drains. Optionally keep the
     actual sweep, fixed partners, managers and agent track across requests."""
     from native_machine import STUB
@@ -19,6 +19,7 @@ def conversions(native, cases=128, linked=False):
     island = world+0x900
     bodies = [body]+[world+0x4000+0x500*i for i in range(4)]
     handles = [b+0x44 for b in bodies]
+    assert not contacts or linked
 
     def get(p,fmt="Q"):
         return struct.unpack("<"+fmt,u.mem_read(p,struct.calcsize("<"+fmt)))
@@ -41,6 +42,44 @@ def conversions(native, cases=128, linked=False):
         a,b = get(p+24,"QQ")
         assert a==body+32
         return [bodies.index(b-32),*get(p,"BB14xB")]
+
+    def support():
+        count = get(body+0x108,"H")[0]
+        assert count==get(island+0x28,"I")[0]
+        result = dict(usage=get(island+16,"4I"),links=[])
+        for j in range(get(body+0x98,"I")[0]):
+            entry = get(get(body+0x90)[0]+16*j)[0]
+            partner = agent(entry)[0]
+            mgr = get(entry+8)[0]
+            atom = get(mgr+0x68)[0]
+            n,capacity = get(atom+4,"HH")
+            assert n==get(entry+78,"B")[0]
+            assert int(n!=0)==get(bodies[partner]+0x118,"I")[0]
+            points = []
+            slot = -1
+            if n:
+                master = get(mgr+0xd8)[0]
+                slot = (master-get(body+0x100)[0])//64
+                assert 0<=slot<count and get(master,"4Q")== (mgr+0x78,body,bodies[partner],atom)
+                assert get(get(bodies[partner]+0x110)[0])[0]==mgr+0x78
+                for k in range(n):
+                    point = atom+48+32*k
+                    points.append([*get(point,"3f4x4f"),*get(point+32*capacity,"2f8x4B4xf")])
+            result["links"].append(dict(partner=partner,delay=get(mgr+0x22,"H")[0],slot=slot,
+                                         priority=get(mgr+0xb0,"B")[0],points=points))
+        return result
+
+    def collide(i):
+        start = 33+i*.03125
+        step = (start,start+.03125,.03125,32)
+        put(inputs+96,"4f",*step)
+        put(world+0x2b0,"4f",*step)
+        put(world+0x8024,"3f",*step[:3])
+        put(world+0xf8,"I",1)
+        native.call(0x10d5280,world+0x8000,island,inputs,limit=500000)
+        put(world+0xf8,"I",0)
+        assert not get(world+0x8048,"I")[0]
+        return support()
 
     def watch(u,at,size,_):
         reg = u.reg_read
@@ -70,7 +109,10 @@ def conversions(native, cases=128, linked=False):
             assert a==handles[0]
             events.append([7,handles.index(b)])
         elif at in (base+0xc0589e,base+0xc0594a):
-            events.append([8 if at==base+0xc0589e else 9,*agent(reg(x.UC_X86_REG_RBX))])
+            entry = reg(x.UC_X86_REG_RBX)
+            events.append([8 if at==base+0xc0589e else 9,*agent(entry)])
+            if contacts and at==base+0xc0594a:
+                events[-1].append(get(get(get(entry+8)[0]+0x68)[0]+4,"H")[0])
         elif at==base+0xc05c10:
             assert reg(x.UC_X86_REG_R8)==island
             events.append([10,*agent(reg(x.UC_X86_REG_RCX))])
@@ -129,10 +171,10 @@ def conversions(native, cases=128, linked=False):
             u.mem_write(body,bytes(0x300))
             put(STUB+32,"Q",cursor if linked else native.machine_scratch)
             put(body+8,"HH4xQ",0x300,2,world)
-            quality = 2+seed%(8 if linked else 5)
+            quality = 2 if contacts else 2+seed%(8 if linked else 5)
             put(body+0x4a,"B",quality)
             put(body+0x130,"Q",world+0x900)
-            keyed = seed%8==7
+            keyed = not contacts and seed%8==7
             put(m,"QHH4xB",base+(0x19eb528 if keyed else 0x19eb900),65535,1,4 if keyed else 3)
             if not keyed: put(m+0xd0,"4f",.125,.75,1.5,.25)
             put(m+0x132,"H",(0,0x3f00,0x3f80,0xbf80)[seed%4])
@@ -141,9 +183,17 @@ def conversions(native, cases=128, linked=False):
                 put(island+0x31,"BB",2,5)
                 put(island+0x98,"HB5xQii",960,2,world+0x6000,0,8)
                 put(world+0xb2c,"H",65535)
+                if contacts:
+                    uids = [1]+[(j+seed)%4+10 if seed%3==0 else 0x80000001 if (j+seed)%2 else 7
+                                for j in range(4)]
+                    put(island,"Q",base+0x19f5e38)
+                    put(island+16,"4I",0,0,0,0)
+                    put(island+0x28,"I",0)
+                    put(body+0x100,"QHH",world+0x6800,0,4)
+                    put(inputs+0x89,"B",seed%2)
                 for j,b in enumerate(bodies):
                     shape = b+0x300
-                    capsule = j%2==0
+                    capsule = j==0 or not contacts and j%2==0
                     put(b+16,"Q",world)
                     put(b+32,"Q8xQ",shape,b+0x170)
                     put(b+64,"b3xIBbBxI",-32,j+1,1,-36,0 if j else quality,
@@ -151,6 +201,13 @@ def conversions(native, cases=128, linked=False):
                     put(b+0x90,"QII",world+0x6100+j*128,0,8)
                     put(shape,"Q16xI4xf",base+(0x19e7248 if capsule else 0x19e6e00),5 if capsule else 4,.125)
                     put(shape+0x30,"3f4x3f",.25,.25,.5,-.25,-.25,-.5)
+                    if contacts:
+                        put(b+0xd4,"2f",.5,.25)
+                        put(b+0xfe,"H",2)
+                        put(b+0x13c,"I",uids[j])
+                        if j:
+                            put(b+0x110,"QII",b+0x400,0,1)
+                            put(b+0x150,"Q",base+0x19eb738)
                     if j:
                         put(b+0x130,"Q",world+0xb00)
                         put(b+0x160,"B",5)
@@ -163,8 +220,12 @@ def conversions(native, cases=128, linked=False):
                 put(m+17,"BHH",(0,3,7,9,15,255)[k%6],(29*k)%65536,(71*k)%65536)
                 q = transform(0,k*.037,k%3)[4:8]
                 put(m+0x50,"24f",k*.01,.5,2,0,1,2,-3,33,k*.01,1,2,60,0,0,0,1,*q,.2,-.25,.875,0)
+                if contacts:
+                    center = (.125+.03125*(seed%9),.48+.03125*(seed%7)+i*.00390625,.125)
+                    put(m+0x50,"24f",*center,0,*center,33,*center,32,*q,*q,0,0,0,0)
                 native.call(0xaa3f40,m+0x20,m+0x90)
                 put(m+0xb0,"4f",.25,.75,.03*k,.5)
+                if contacts: put(m+0xb0,"4f",0,0,0,0)
                 put(m+0xc0,"f3H3B",.5+i,0x3e00,0x3d00+i,0x3f80,k%256,k*3%256,k%4)
                 put(m+0xe0,"8f",k*.1,i,-3,0,.4,.3,-k*.05,0)
                 put(m+0x100,"8fII",k,2,3,4,5,6,k+.5,8,0xabcdef00+k,0x85432100+k)
@@ -172,12 +233,14 @@ def conversions(native, cases=128, linked=False):
                 if linked and i==0:
                     native.call(0xb56fd0,world,body,0,1,limit=500000)
                     native.call(0x107cae0,group,4,6,1)
-                    if seed//8%2:
+                    if contacts:
+                        first = collide(0)
+                    elif seed//8%2:
                         put(body+0x4a,"B",9)
                         native.call(0xb56fd0,world,body,seed//16%2,seed//32%2,limit=500000)
                 initial = events
                 locked = bool((seed+i)%2)
-                extra = locked and kind==4 and seed%3!=0
+                extra = not contacts and locked and kind==4 and seed%3!=0
                 mode = (seed//2+i)%2
                 before = snapshot()
                 events = []
@@ -193,8 +256,11 @@ def conversions(native, cases=128, linked=False):
                 rows.append(dict(before=before,kind=kind,mode=mode,selection=selection,locked=locked,
                                   extra=extra,events=events,after=snapshot()))
                 if linked:
-                    if not i: rows[-1].update(initial=initial,quality=quality,change=bool(seed//8%2),
+                    if not i: rows[-1].update(initial=initial,quality=quality,change=not contacts and bool(seed//8%2),
                                               refresh=[seed//16%2,seed//32%2])
+                    if contacts:
+                        if not i: rows[-1].update(first=first,fast=bool(seed%2),uids=uids,gsk=get(table+0x2794,"3f"))
+                        rows[-1].update(converted=support(),collided=collide(i+1))
                     links,n = get(body+0x90,"QI")
                     track = get(get(island+0xa0)[0])[0] if n else 0
                     assert not n or get(island+0x98,"H")[0]==160*n
@@ -205,6 +271,14 @@ def conversions(native, cases=128, linked=False):
                         assert (p-track)%160==0 and 0<=(p-track)//160<n
                         slots.append([*agent(p),(p-track)//160])
                     rows[-1].update(links=slots,flags=get(island+0x31,"B")[0])
+            if contacts:
+                events = []
+                put(world+0xf8,"I",1)
+                put(body+0x4a,"B",9)
+                native.call(0xb56fd0,world,body,0,1)
+                put(world+0xf8,"I",0)
+                native.call(0xb5c3e0,world,limit=500000)
+                rows[-1].update(replace=events,replaced=support())
             yield rows
 
 

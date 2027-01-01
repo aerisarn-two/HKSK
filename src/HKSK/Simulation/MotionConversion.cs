@@ -109,8 +109,9 @@ public sealed partial class RigidIslands<T>
             throw new NotSupportedException("Expected an active body and a sweep for linked conversions.");
         if (services.Fixed != null)
         {
-            if (agents.Collidable(body) is not { Shape: 5, Material: null } || Owner(body).Key is JointRagdoll)
-                throw new NotSupportedException("Linked conversions require an unconstrained capsule.");
+            if (agents.Collidable(body).Shape != 5 || Owner(body).Key is JointRagdoll ||
+                Owner(body).Usage.Constraints != agents.FixedMasters(body).Count)
+                throw new NotSupportedException("Expected a capsule with only fixed contact constraints.");
             agents.CheckMotionLinks(body);
         }
         void Refresh(byte mode,byte children)

@@ -4241,6 +4241,7 @@ internal static class NativeComparison
         foreach (var schedule in cases.EnumerateArray())
         {
             bool linked = schedule[0].TryGetProperty("initial",out var startup);
+            bool contacts = schedule[0].TryGetProperty("first",out var firstContacts);
             var filter = new SkyrimCollisionFilter();
             var agents = new RigidAgents<object>(filter,linked);
             var world = new RigidIslands<object>(agents);
@@ -4267,11 +4268,17 @@ internal static class NativeComparison
                 foreach (int i in Enumerable.Range(0,handles.Length))
                 {
                     var half = new Vector3(.25f,.25f,.5f);
-                    var shape = i%2 == 0 ? new RigidPrimitive(5,.125f,half,-half) : new RigidPrimitive(4,.125f,half);
+                    var shape = i == 0 || !contacts && i%2 == 0 ? new RigidPrimitive(5,.125f,half,-half) :
+                        new RigidPrimitive(4,.125f,half);
                     agents.Register(handles[i],new(i == 0 ? key : fixedKey,i == 0 ? 0x10004u : i == 4 ? 0x20006u : 0x20004u,
                         i == 0 ? schedule[0].GetProperty("quality").GetByte() : (byte)0,shape,
                         () => i == 0 ? state.Current.Motion.Frame.Current : Matrix4x4.CreateTranslation(i*.125f,0,0))
-                        { Fixed = i != 0 });
+                        {
+                            Fixed = i != 0, ProcessDelay = 2,
+                            EntityId = contacts ? schedule[0].GetProperty("uids")[i].GetUInt32() : 0,
+                            Reserved = i == 0 ? new(4,0) : new(0,1),
+                            Material = contacts ? new ContactMaterial(0,.5f,.25f,0) : null
+                        });
                     var center = new Vector3(i*.125f,0,0);
                     sweep.Add(handles[i],new(center-Vector3.One,center+Vector3.One));
                 }
@@ -4280,7 +4287,12 @@ internal static class NativeComparison
                 refresh = new(sweep)
                 {
                     Retained = e => Agent(10,e),
-                    Lifetime = (add,e) => Agent(add ? 8 : 9,e),
+                    Lifetime = (add,e) =>
+                    {
+                        if (!add && contacts)
+                            Event(9,Id(e.Second),e.Route.Command,e.Route.Slot,e.Route.Quality,e.Support!.Manager!.Points.Count);
+                        else Agent(add ? 8 : 9,e);
+                    },
                     Visit = (_,_,offers) => { foreach (var pair in offers) Event(6,Id(pair.Other)); },
                     Listener = (add,pair) =>
                     {
@@ -4292,6 +4304,60 @@ internal static class NativeComparison
             else agents.Register(body,new(key,4,initial.GetProperty("quality").GetByte(),new(1,.125f,default),
                     () => state.Current.Motion.Frame.Current));
             var island = world.Add(key,[body],default,flags31:2,flags32:5);
+            var queue = new ToiQueue(1,33);
+            int step = 0;
+            void Support(JsonElement expected)
+            {
+                void Values(string label,JsonElement record,params float[] actual)
+                {
+                    if (actual.Length != record.GetArrayLength()) throw new InvalidDataException(label);
+                    for (int k = 0; k < actual.Length; k++) check(label,actual[k],record[k].GetSingle(),0);
+                }
+                var usage = island.Usage;
+                Values("B82800 conversion storage",expected.GetProperty("usage"),usage.Peak,usage.Schema,usage.Results,usage.Scratch);
+                var masters = agents.FixedMasters(body);
+                var links = expected.GetProperty("links");
+                if (masters.Count != usage.Constraints || agents.Links(body).Count != links.GetArrayLength())
+                    throw new InvalidDataException("Conversion master count.");
+                foreach (var e in agents.Links(body))
+                {
+                    var entry = links[e.FirstIndex];
+                    var manager = e.Support!.Manager!;
+                    var points = entry.GetProperty("points");
+                    int slot = entry.GetProperty("slot").GetInt32();
+                    if (entry.GetProperty("partner").GetInt32() != Id(e.Second) ||
+                        (slot >= 0 ? masters[slot] != e || agents.Constraints(e.Second).Single() != e :
+                            agents.Constraints(e.Second).Count != 0) || manager.Points.Count != points.GetArrayLength() ||
+                        e.GskContacts.Count != manager.Points.Count)
+                        throw new InvalidDataException($"Conversion contacts at step {step}, partner {Id(e.Second)}.");
+                    check("B82A45 conversion master",e.Support.Priority,entry.GetProperty("priority").GetInt32(),0);
+                    check("B7D840 conversion delay",manager.ProcessCountdown,entry.GetProperty("delay").GetInt32(),0);
+                    for (int j = 0; j < manager.Points.Count; j++)
+                    {
+                        var p = manager.Points[j];
+                        var g = p.Geometry;
+                        Values("10D5280 conversion contacts",points[j],g.Position.X,g.Position.Y,g.Position.Z,
+                            g.Normal.X,g.Normal.Y,g.Normal.Z,g.Distance,p.History.Result.Impulse,p.History.Result.Error,
+                            HavokByte.Encode(g.Coefficient),p.Restitution,HavokByte.Encode(g.ImpulseLimit ?? 0),
+                            (p.Fresh ? 1 : 0) | (p.Paired ? 2 : 0),p.History.Offset);
+                    }
+                }
+            }
+            void Collide(JsonElement expected)
+            {
+                var gsk = schedule[0].GetProperty("gsk");
+                float start = 33+step++*.03125f;
+                var m = state.Current;
+                foreach (var e in agents.Track(key))
+                {
+                    var manager = agents.CapsuleBoxManager(e,new(m.Settings.Type,m.Motion,
+                        new(m.Settings.InverseInertia,m.InverseMass)),schedule[0].GetProperty("fast").GetBoolean());
+                    if (agents.ProcessCapsuleBox(e,GskBody.FromMotion(m.Motion,m.Settings.Radius,0),default,
+                        new(start,start+.03125f),.05f,new(1,0,gsk[2].GetSingle()),gsk[1].GetSingle(),gsk[0].GetSingle(),
+                        manager,queue)) throw new InvalidDataException("Unexpected discrete TOI.");
+                }
+                Support(expected);
+            }
             if (linked)
             {
                 void Start(byte mode,byte children,byte quality)
@@ -4302,6 +4368,7 @@ internal static class NativeComparison
                 }
                 Start(0,1,agents.Quality(body));
                 filter.SetPair(4,6,true);
+                if (contacts) Collide(firstContacts);
                 if (schedule[0].GetProperty("change").GetBoolean())
                 {
                     var modes = schedule[0].GetProperty("refresh");
@@ -4355,6 +4422,11 @@ internal static class NativeComparison
                 }
                 Match(state.Current,agents.Quality(body),after,"B61891 converted motion");
                 if (state.Saved is { } copy) Match(copy.Slot,copy.Quality,prior,"B61800 saved motion");
+                if (contacts)
+                {
+                    Support(row.GetProperty("converted"));
+                    Collide(row.GetProperty("collided"));
+                }
                 if (linked)
                 {
                     var links = row.GetProperty("links");
@@ -4371,6 +4443,16 @@ internal static class NativeComparison
                         for (int k = 0; k < actual.Length; k++)
                             check("B5754A converted links",actual[k],links[j][k].GetInt32(),0);
                     }
+                }
+                if (row.TryGetProperty("replace",out var replacement))
+                {
+                    events = replacement;
+                    at = 0;
+                    world.QueueKeyframeFilter(body);
+                    world.Drain(services:new(_ => true,Dispatch));
+                    if (at != events.GetArrayLength() || world.Retained(body) != 0)
+                        throw new InvalidDataException("Conversion replacement lifecycle.");
+                    Support(row.GetProperty("replaced"));
                 }
             }
         }
@@ -14664,6 +14746,7 @@ internal static class NativeComparison
         HardDriveCases(data.GetProperty("queuedDrive"), Check);
         ConversionCases(data.GetProperty("motionConversions"), Check);
         ConversionCases(data.GetProperty("linkedConversions"), Check);
+        ConversionCases(data.GetProperty("contactConversions"), Check);
         LiveConversionCases(data.GetProperty("liveConversions"), Check);
         LiveConversionCases(data.GetProperty("timedDrive"), Check);
         HierarchyCases(data.GetProperty("hierarchy"), Check);
@@ -15191,7 +15274,7 @@ internal static class NativeComparison
         Console.WriteLine($"PE {data.GetProperty("sha256")}");
         foreach (var (key, stat) in stats)
             Console.WriteLine($"{key}: {stat.Count} comparisons, peak error {stat.Peak:G6}");
-        return stats.Count == (stock ? 1215 : 1193) && stats.All(s => s.Value.Count > 0 &&
+        return stats.Count == (stock ? 1219 : 1197) && stats.All(s => s.Value.Count > 0 &&
             s.Value.Peak < (s.Key == "composed clocks" ? 1e-5 : 2e-6)) ? 0 : 1;
     }
 

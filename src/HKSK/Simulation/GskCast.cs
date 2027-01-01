@@ -77,14 +77,15 @@ public sealed class GskCastTrace
 
 public sealed partial class RigidAgents<T> where T : class
 {
-    /// <summary>Bind the current motion to a material-backed class-2–6
+    /// <summary>Bind the current motion to a material-backed class-1–6
     /// link for one ProcessCapsuleBox visit. Refresh after a motion change.
     /// The manifold, delay and solver attachment belong to the link.</summary>
     public GskManager CapsuleBoxManager(RigidAgent<T> link, ToiMotion moving, bool fast = false)
     {
-        if (link.Route is not { Slot: 10, Quality: >= 2 and <= 6 } || link.Support is not { Manager: { } manager } patch ||
+        if (link.Route is not { Slot: 10, Quality: >= 1 and <= 6 } || link.Support is not { Manager: { } manager } patch ||
+            link.Island is JointRagdoll ||
             moving.Type != 3 || moving.Motion.Frame.Sweep is not { } sweep || Find(link.First,link.Second) != link)
-            throw new NotSupportedException("Expected a live material-backed predictive capsule/box contact.");
+            throw new NotSupportedException("Expected a live single-body material-backed capsule/box contact.");
         var a = bodies[link.First];
         var b = bodies[link.Second];
         var body = new ContactBody(sweep.End,moving.Motion.Linear,moving.Motion.Angular,moving.Inverse.W,default);

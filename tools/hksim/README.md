@@ -1495,7 +1495,7 @@ and class 1 for the deferred capsule/box query. `ClockedCastCases` in
 [NativeComparison.cs](NativeComparison.cs) shows the whole sequence,
 including the solver interval and the compressed broadphase keys.
 
-For classes 2–6 with a real contact manager, register a single moving
+For classes 1–6 with a real contact manager, register a single moving
 capsule (`Body` unset) and a fixed box with unkeyed materials. Add the
 capsule to `RigidIslands` before dispatch. `SimplePriority` is the
 dispatcher configuration word at +22 (3 for classes 2 and 3);
@@ -3367,6 +3367,18 @@ in mode 1. `linkedConversions` uses the real manager factory and empty
 manifolds, moving quality 1–9 and quality-0 partners. Use no materials
 on this path. No narrowphase, pending TOIs or solver steps in this fixture.
 
+For conversions with contact constraints, register one moving capsule
+on its own island and fixed boxes with unkeyed materials. Use the same
+`FixedRefresh` and pass the current type-3 motion to `CapsuleBoxManager`
+on each discrete class-1 visit. `FixedMasters(body)` gives contact
+constraints in priority and unsigned partner UID order; ties preserve
+attachment order. Keyframing to quality 1 drops the fixed links, removes
+the points and shifts the master entries. Restoring dynamic motion
+with a full query creates new managers. A matching quality retains
+the point IDs and process countdown. A change to quality 9 reopens
+these pairs at class 3 with empty manifolds. The contact fixture supplies
+the motion for each visit and does not integrate a constrained solve.
+
 On always-active free islands, build `RagdollHardDrive.Locked` from
 the current `state.Body.Motion` sweeps and `state.Settings.Type` values.
 `ApplyFreeDrive` queues the requests and writes velocities in bone order.
@@ -5228,6 +5240,7 @@ in memory for comparisons that use several groups together.
 | `AC79CF`, `B7FB7D`, `B7FE2C` | [Queued drive](native_motors.py): same 512 inputs through the native queue. All 884 dispatch arguments, qualities, reference counts and velocity pairs exact at handler entry. 239 motion requests already saw quality 9 and two retained references. Handlers supplied. |
 | `B4D436`, `B61450`, `B61891`, `B6140A` | [Motion conversions](native_motors.py): 1,152 requests, half queued. 336 box saves and 336 restores (126 restored quality 9), 80 missing saves, 953 refreshes and 553 empty broadphase queries. Checked live and saved motion, inverse properties, deactivation histories, references and notification order. Supplied heap and empty overlap results, no external listeners. |
 | `B573D3`, `B57410`, `B5744A`, `B5752C`, `B5754A` | [Linked conversions](native_motors.py): 1,152 requests, 1,145 filter entries, 713 queries, 475 retained-child calls, 2,357 offers, 1,497 creations and 1,180 destructions. 232 nonzero replacements including 128 without a query. All four mode combinations, pair qualities 0–6, 2,143 final link snapshots. Published bounds and layer edits supplied. |
+| `10D5280`, `B82A45`, `B82DEF`, `B6140A` | [Contact-bearing conversions](native_motors.py): 128 worlds, 1,280 track visits, 1,856 agent queries, 1,733 point snapshots and 384 retained-child calls. 960 removals at keyframing (901 points); 256 class-1 to class-3 replacements (231 points). Master order differed from discovery order in 417 visits. Checked delay, geometry, material, reverse links, storage, high-water mark and priority across conversions. |
 | `AC81F5`, `B7FB7D`, `B6E384`, `B838A0` | [Live conversions](native_motors.py): 16 schedules of 32 drives on four persistent, unlinked bodies. 1,024 hard writes, 254 conversions to keyframes, 208 restores, 583 filter calls and 2,048 integrated sweeps with both histories exact. 1,007 untargeted body steps carried nonzero velocities. Supplied positive steps, no constraints, overlaps, sleeping or outer frame clears. |
 | `AC7061`, `AC6FB0`, `104B173`, `104B238`, `104B27A` | [Clocked hard drives](native_motors.py): 512 frames with one supplied pose per frame, 669 positive callbacks, 161 zero-only frames, 1,371 hard writes and 444 queued operations. 556 frame-end clears including 96 on zero-only frames. The all-keyframed latch remained set on 131 frames without a four-command pass. Skipping the native clear scan changed 464 body-transform frames at identical clocks. Four always-active free bodies, no contacts or joints. |
 | `BF1210`, `BF0FE0`, `C45AF0`, `C452C0` | [Rigid hierarchy](native_rigid.py): 128 six-step schedules, 192 resets, 1,459 parent blends, 4,608 world targets and history records, 7,242 setters and 1,435 stress writes exact. |
