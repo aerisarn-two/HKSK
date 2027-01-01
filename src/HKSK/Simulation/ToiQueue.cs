@@ -156,12 +156,13 @@ public sealed class ToiQueue
     }
 
     // 10D6EA0 scans backwards. The swapped tail has already been tested.
-    internal void Cancel(object handle)
+    internal void Cancel(object handle, object? other = null)
     {
         for (int i = pending.Count-1; i >= 0; i--)
         {
             var e = pending[i];
-            if (!ReferenceEquals(handle,e.Pair.First.Handle) && !ReferenceEquals(handle,e.Pair.Second.Handle)) continue;
+            if (!ReferenceEquals(handle,e.Pair.First.Handle) && !ReferenceEquals(handle,e.Pair.Second.Handle) &&
+                (other == null || !ReferenceEquals(other,e.Pair.First.Handle) && !ReferenceEquals(other,e.Pair.Second.Handle))) continue;
             e.Pair.Listeners.RemoveToi(e);
             Remove(i);
         }

@@ -8331,6 +8331,110 @@ internal static class NativeComparison
         }
     }
 
+    private static void FullToiCases(JsonElement cases, Action<string, double, double, double> check)
+    {
+        int index = -1;
+        var handles = Enumerable.Range(0,4).Select(_ => new object()).ToArray();
+        int Index(object h) => Array.IndexOf(handles,h);
+        foreach (var row in cases.EnumerateArray())
+        {
+            index++;
+            void Match(string name, string key, params float[] values)
+            {
+                var expected = row.GetProperty(key);
+                for (int i = 0; i < values.Length; i++) check(name,values[i],expected[i].GetSingle(),0);
+            }
+            var workspace = ToiWorkspace.Default(row.GetProperty("requested").GetInt32(),row.GetProperty("offset").GetInt32());
+            Match("B894B0 TOI scratch","layout",workspace.Accumulators,workspace.Axes,workspace.First,
+                workspace.Second,workspace.Third,workspace.Results,workspace.End);
+            float time = row.GetProperty("time").GetSingle(), end = row.GetProperty("end").GetSingle();
+            float delta = row.GetProperty("dt").GetSingle();
+            var step = new ToiStep(new(time,end),delta,row.GetProperty("scale").GetSingle());
+            Match("10D733A TOI timing","times",time,end,step.Remaining.Duration,step.Remaining.InverseDuration,
+                delta,step.ScaledDelta,step.InverseDelta,step.Remaining.Duration,step.Remaining.InverseDuration);
+            Match("10D733A TOI timing","factors",step.TauOverDamping,step.Damping,step.HalfTauOverDamping);
+            var motions = row.GetProperty("bodies").EnumerateArray().Select(ReadFree).ToArray();
+            ToiEndpoint Read(object handle)
+            {
+                int j = Index(handle);
+                byte type = row.GetProperty("kinds")[j].GetByte();
+                var inv = row.GetProperty("inverse")[j];
+                var f = row.GetProperty("factorsIn")[j];
+                var l = row.GetProperty("limits")[j];
+                return new(new(type,motions[j],new(SweepVector(inv),inv[3].GetSingle())),
+                    new FreeMotionSettings(type,0,f[0].GetSingle(),f[1].GetSingle(),f[2].GetSingle(),
+                        l[0].GetSingle(),l[1].GetSingle(),.75f,default,default) { InverseInertia = SweepVector(inv) });
+            }
+            var queue = new ToiQueue(6,time);
+            List<string> calls = [];
+            var listeners = new ContactListeners();
+            listeners.World.Add(new(RemoveToi:(e,_) => calls.Add(e.Properties.Span[0].ToString())));
+            ToiPair Pair(int a,int b) => new(new(handles[a],(uint)a+1),new(handles[b],(uint)b+1),listeners,false);
+            var properties = new byte[60];
+            for (int j = 0; j < 3; j++) properties[16+j] = row.GetProperty("codes")[j].GetByte();
+            var p = row.GetProperty("point");
+            foreach (var (a,b) in new[] { (0,1),(2,3),(2,1),(0,2),(3,2) })
+            {
+                properties[0]++;
+                queue.Add(Pair(a,b),end,0,default,default,properties);
+            }
+            properties[0] = 0;
+            queue.Add(Pair(0,1),time,row.GetProperty("speed").GetSingle(),new(SweepVector(p),0),
+                new(SweepVector(p,3),p[6].GetSingle()),properties);
+            var full = new FullToi<object>(queue,Read,(h,m) => motions[Index(h)] = m)
+            {
+                Breached = (_,_) => calls.Add("breach"),
+                Invalidate = h => calls.Add("invalidate"+Index(h)),
+                Release = () => calls.Add("free")
+            };
+            List<int> refits = [];
+            void Refit(object handle, FreeMotion motion)
+            {
+                int j = Index(handle);
+                refits.Add(j);
+                var record = row.GetProperty("refit")[j];
+                var current = new RigidPrimitive(1,.25f,default).Bounds(motion.Frame.Current,.03125f);
+                Span<int> keys = stackalloc int[6];
+                Span<byte> expansion = stackalloc byte[6];
+                BodyRefit.Create(motion,current,.75f,.0625f).Encode(new(new(16),new(16.00003f),new(67104768)),
+                    keys,expansion,out int shift);
+                for (int k = 0; k < 6; k++)
+                {
+                    int slot = k < 3 ? k : k+4;
+                    check("B8A65F TOI refit",keys[k],record[slot].GetInt32(),0);
+                    check("B8A65F TOI refit",expansion[k],record[slot+3].GetByte(),0);
+                }
+                check("B8A65F TOI refit",shift,record[6].GetByte(),0);
+            }
+            bool Bounds(IReadOnlyList<object> batch)
+            {
+                calls.Add("bounds");
+                if (!batch.Select(Index).SequenceEqual(row.GetProperty("bounds").Deserialize<int[]>()!))
+                    throw new InvalidDataException($"Full TOI bounds {index}.");
+                return !row.GetProperty("fail").GetBoolean();
+            }
+            ToiImpact result = default;
+            queue.AdvanceUntil(end,end,delta,row.GetProperty("rotation").GetSingle(),
+                hit => full.ResolveFree(hit,workspace,Refit,Bounds,_ => calls.Add("query"),out result));
+            if (!calls.SequenceEqual(row.GetProperty("calls").EnumerateArray().Select(t => t.ToString())) ||
+                !refits.SequenceEqual(row.GetProperty("selected").Deserialize<int[]>()!) ||
+                !queue.Pending.Select(e => e.Properties.Span[0]).SequenceEqual(row.GetProperty("pending").EnumerateArray().Select(t => t.GetByte())) ||
+                queue.Interrupted != row.GetProperty("failed").GetBoolean() ||
+                queue.Processed != 1 || queue.Current != (queue.Interrupted ? time : end))
+                throw new InvalidDataException($"Full TOI {index} {string.Join(',',calls)} vs {row.GetProperty("calls")}.");
+            for (int j = 0; j < 2; j++)
+            {
+                var v = row.GetProperty("impact")[j];
+                var impact = result.Impact;
+                var expected = ReadFree(row.GetProperty("final")[j]);
+                if ((j == 0 ? impact.Linear : impact.Second.Linear) != SweepVector(v) ||
+                    (j == 0 ? impact.Angular : impact.Second.Angular) != SweepVector(v,3) || motions[j] != expected)
+                    throw new InvalidDataException($"Full TOI {index}:{j} {motions[j]} vs {expected}, impact {impact} vs {v}.");
+                check("10D9820 TOI motion",motions[j].Angular.X,expected.Angular.X,0);
+            }
+        }
+    }
+
     private static void ToiResponseCases(JsonElement cases, Action<string, double, double, double> check)
     {
         int index = 0;
@@ -12579,6 +12683,7 @@ internal static class NativeComparison
         ToiQueueCases(data.GetProperty("toiQueues"), Check);
         ToiResponseCases(data.GetProperty("toiResponses"), Check);
         ToiResponseCases(data.GetProperty("toiSeparating"), Check);
+        FullToiCases(data.GetProperty("fullToi"), Check);
         SimpleToiCases(data.GetProperty("simpleToi"), Check);
         ToiLimitCases(data.GetProperty("toiLimits"), Check);
         ToiPlaneCases(data.GetProperty("toiPlanes"), Check);
@@ -13109,7 +13214,7 @@ internal static class NativeComparison
         Console.WriteLine($"PE {data.GetProperty("sha256")}");
         foreach (var (key, stat) in stats)
             Console.WriteLine($"{key}: {stat.Count} comparisons, peak error {stat.Peak:G6}");
-        return stats.Count == (stock ? 1082 : 1060) && stats.All(s => s.Value.Count > 0 &&
+        return stats.Count == (stock ? 1086 : 1064) && stats.All(s => s.Value.Count > 0 &&
             s.Value.Peak < (s.Key == "composed clocks" ? 1e-5 : 2e-6)) ? 0 : 1;
     }
 

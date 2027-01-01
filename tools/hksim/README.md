@@ -1855,6 +1855,25 @@ slot order and visits a shared agent once. `ReferenceChanged` observes
 body retention and release. The fixture supplies narrowphase outputs;
 full-response TOIs and live geometry generation are separate paths.
 
+For an unconstrained **full** response, pass `FullToi<T>.ResolveFree`
+to `ToiQueue.AdvanceUntil`. Supply `ToiWorkspace.Default(requested,
+offset)` with the requested byte count and the low four address bits
+of the returned allocation. The release service uses the allocator's
+actual size. `ToiStep` keeps the remaining interval separate from the
+fixed delta used for solver coefficients.
+
+`10D7A70` samples moving endpoint orientations at impact **before**
+calling the manager. Without a breach it prepares both accumulators,
+shortens only the selected sweeps (`C02BD0`) and integrates those
+bodies over the remaining time. Deactivation counters do not advance.
+An unselected partner recovers its end transform but can retain a
+different velocity. A breach restores both moving transforms and skips
+reintegration. The handled contact's removal precedes a single reverse
+scan for all affected bodies. Release comes before bounds and immediate
+recollision. Return false from bounds to interrupt with status 3.
+The fixture uses moving type 3 against types 3/4/5, empty agent and
+constraint lists, real sphere refits and supplied final broadphase.
+
 Use `ToiQueue.TryAdd` for the native bounded queue. False means warning
 `F0323454`: the new offer is dropped, even if it is earlier than the
 stored events. `Add` is the strict variant. `AdvanceUntil` accepts a
@@ -4680,6 +4699,7 @@ in memory for comparisons that use several groups together.
 | `B7DCF0`, `B6F2F0`, `B8A870`, `C27CE0` | [Continuous impact response](native_toi.py): 2,048 events, 1,205 sliding, 900 breaches and 52 two-body selections. Both mixed speeds and final velocities exact, including 943 extrapolated sweeps and 1,025 restitution bytes at or below 38. |
 | `C27D47`, `C27D56`, `B6F414` | [Nonnegative event speeds](native_toi.py): 2,048 additional responses, 256 zero speeds, 64 exact equalities, 524 early returns and 73 negative normal impulses. Impulses, velocities, mixed speeds and body selections exact. |
 | `10D4310`, `10D6D90`, `B7DB50`, `10D63D0`, `10D6810` | [Simple TOI](native_toi.py): 128 worlds, 2,049 initial events, 625 freezes, 141 breaches, 3,753 invalidations and 4,863 removal callbacks. 418 immediate visits produced 232 supplied replacements. 598 retains/releases, 17 table growths, 2,424 deferred visits, 544 pending events and 1,152 final motions exact. |
+| `10D70C0`, `11075D0`, `B894B0`, `10D7A70`, `B8A530`, `10D9820` | [Full TOI without constraints](native_full_toi.py): 1,024 horizon drains, 322 breaches, 648 single and 54 double selections. 756 reintegrations and primitive refits, 1,458 pending cancellations, 64 supplied bounds failures and 638 immediate empty queries. Workspace partitions, velocities, sweeps, queue and release order exact. Supplied TLS allocation. |
 | `10D5BE0`, `10D6346`, `B6DCB0`, `10D5600`, `10D5280` | [TOI limits and retry](native_toi.py): 96 schedules, 194 collision intervals, 3,283 supplied agent results/visits, 1,477 full-queue warnings, 529 responses, 65 interrupted drains and 98 refreshes. 15 bounds failures, 18 agent failures, 521 reverse removals and 1,362 pending records exact. Empty entity arrays with supplied tracks, response handlers and failure flags. |
 | `10D4790`, `10D49D2`, `C0B130`, `10D5280` | [Continuous links and supports](native_registration.py): two 480-frame runs, each with 619 positive steps and 1,238 island batches. 4,342 ordered visits with supplied empty agent outputs, then 10,319 real capsule support queries, 528 creations and 327 destructions. Expanded keys, endpoints, pair dispatch, history and publication exact. |
 | `10D5280`, `C2F410`, `B7D840`, `B889C0` | [Articulated capsule/box support](native_registration.py): 480 frames, 619 positive steps, 9,556 discrete slot-10 queries, 610 creations and 432 destructions. 4,101 points including one four-point manifold. Caches, point IDs, dense slots, histories, constraints and publication exact. Fixed boxes changed 438 local-pose frames vs capsule obstacles. |

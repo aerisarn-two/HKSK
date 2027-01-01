@@ -1,0 +1,132 @@
+using System.Numerics;
+
+namespace HKSK.Simulation;
+
+/// <summary>11075D0 and B894B0. Offsets from the aligned allocation
+/// base, including the supplied pointer's low four bits. The allocator
+/// may return more bytes than requested; only the release uses that size.</summary>
+public readonly record struct ToiWorkspace(int Accumulators, int Axes, int First, int Second,
+    int Third, int Results, int End)
+{
+    public static ToiWorkspace Default(int requested, int offset = 0)
+    {
+        if (requested is < 48 or > int.MaxValue/40 || (uint)offset > 15)
+            throw new ArgumentOutOfRangeException(nameof(requested));
+        int size = requested & ~15;
+        int start = (offset+15)&~15;
+        int axes = (start+size*10/65)&~15;
+        int first = (axes+size*5/65)&~15;
+        int bytes = ((int)((size-48)*40*.3333f*(1f/65))+16)&~15;
+        return new(start,axes,first,first+bytes,first+2*bytes,first+3*bytes,offset+size);
+    }
+}
+
+/// <summary>10D7192. The remaining interval drives integration. The
+/// solver coefficients still use the fixed delta and world solver +11C.</summary>
+public readonly record struct ToiStep(ToiInterval Remaining, float Delta, float TimeScale)
+{
+    public float ScaledDelta => TimeScale*Delta;
+    public float InverseDelta => 1/Delta;
+    public float TauOverDamping => InverseDelta*.3571428656578064f;
+    public float Damping => 1.4f;
+    public float HalfTauOverDamping => InverseDelta*.1785714328289032f;
+}
+
+/// <summary>Motion and limits for an unconstrained TOI endpoint.</summary>
+public readonly record struct ToiEndpoint(ToiMotion Body, FreeMotionSettings Settings);
+
+/// <summary>10D70C0 for a pair without attached constraints or additional
+/// narrowphase agents. Supply primitive refit and post-solve broadphase
+/// services. Both moving endpoints must belong to the same island.</summary>
+public sealed class FullToi<T>(ToiQueue queue, Func<T,ToiEndpoint> read, Action<T,FreeMotion> write)
+    where T : class
+{
+    public Action<ToiEvent,ContactImpact>? Breached { get; init; }
+    public Action<T>? Invalidate { get; init; }
+    public Action? Release { get; init; }
+
+    /// <summary>Use inside AdvanceUntil. A failed bounds batch interrupts
+    /// the drain after notifications, before immediate recollision.</summary>
+    public bool ResolveFree(ToiResolution hit, ToiWorkspace workspace, Action<T,FreeMotion> refit,
+        Func<IReadOnlyList<T>,bool> bounds, Action<IReadOnlyList<T>> recollide, out ToiImpact result)
+    {
+        var e = hit.Contact;
+        if (e.Pair.Simple || e.Pair.First.Handle is not T a || e.Pair.Second.Handle is not T b ||
+            ReferenceEquals(a,b) || !(hit.Duration > 0 && hit.Delta > 0))
+            throw new ArgumentException("Expected a full response with distinct endpoints and a positive interval.");
+        var first = read(a);
+        var second = read(b);
+        int slots = first.Body.Type == 5 || second.Body.Type == 5 ? 2 : 3;
+        if (workspace.Axes-workspace.Accumulators < 128*slots+16 || workspace.First-workspace.Axes < 48*slots)
+            throw new NotSupportedException("Insufficient TOI accumulator storage.");
+        // 10D7BBB/10D7C0A install the interpolated transforms *before*
+        // B7DCF0 reads the inverse inertia bases.
+        ToiMotion Sample(ToiEndpoint input)
+        {
+            var body = input.Body;
+            if (input.Settings.Type != body.Type || body.Motion.Frame.Sweep is not { } sweep)
+                throw new ArgumentException("Expected matching motion settings and physical sweep.");
+            if (body.Type == 5) return body;
+            return body with { Motion = body.Motion with { Frame = new(sweep.SampleCollision(e.Time),sweep) } };
+        }
+        var left = Sample(first);
+        var right = Sample(second);
+        result = ContactImpact.SolveToi(e,hit.Rotation,left,right);
+        var impact = result.Impact;
+        var selected = result.Selected;
+        left = left with { Motion = left.Motion with { Linear = impact.Linear, Angular = impact.Angular } };
+        right = right with { Motion = right.Motion with { Linear = impact.Second.Linear, Angular = impact.Second.Angular } };
+        if (impact.Breached)
+        {
+            if (left.Type != 5) write(a,left.Motion);
+            if (right.Type != 5) write(b,right.Motion);
+            Breached?.Invoke(e,impact);
+        }
+
+        PhysicsSubstep step = new(0,hit.Delta,e.Time,e.Time,hit.End);
+        List<T> affected = new(2);
+        void Finish(T handle, ToiMotion body, FreeMotionSettings settings, ToiSelection flag)
+        {
+            if (body.Type == 5) return;
+            var motion = body.Motion;
+            var sweep = motion.Frame.Sweep!.Value;
+            if (selected == ToiSelection.None)
+            {
+                write(handle,motion with { Frame = new(sweep.EndFrame(),sweep) });
+                return;
+            }
+            // B89660 prepares both moving endpoints, including those
+            // restored by 10D9820. Retain the saved core axes.
+            var prepared = SolverMotion.Prepare(motion,settings,step,body.Inverse.W,0);
+            var acc = prepared.Accumulator!.Value;
+            if ((selected & flag) == 0)
+            {
+                write(handle,motion with { Frame = new(sweep.EndFrame(),sweep), Linear = acc.Linear,
+                    Angular = MovementArbiter.Rotate(acc.Angular,Matrix4x4.Transpose(acc.WorldToCore)) });
+                return;
+            }
+            var cut = sweep.Shorten(e.Time);
+            var input = prepared.Damped with { Frame = new(cut.EndFrame(),cut), Phase = 255 };
+            // B8A530 clones final velocities into the sum lanes and
+            // temporarily disables deactivation during B860F0.
+            var solved = new SolverVelocities(acc.Linear,acc.Angular,acc.Linear,acc.Angular);
+            var next = new SolverMotion(input,acc).WriteBack(settings,step,default,solved).Next;
+            next = next with { Phase = motion.Phase };
+            write(handle,next);
+            refit(handle,next);
+            affected.Add(handle);
+        }
+        Finish(a,left,first.Settings,ToiSelection.First);
+        Finish(b,right,second.Settings,ToiSelection.Second);
+        foreach (var handle in affected) Invalidate?.Invoke(handle);
+        // Unlike the simple path the handled event goes first. A single
+        // reverse scan covers both endpoints, even if both were selected.
+        e.Pair.Listeners.RemoveToi(e);
+        if (affected.Count != 0) queue.Cancel(affected[0],affected.Count == 2 ? affected[1] : null);
+        Release?.Invoke();
+        if (affected.Count == 0) return true;
+        if (!bounds(affected)) return false;
+        recollide(affected);
+        return true;
+    }
+}

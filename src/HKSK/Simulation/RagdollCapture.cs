@@ -44,20 +44,46 @@ public readonly record struct SweptBody(Vector3 Start, float BaseTime, Vector3 E
     {
         // C02580 adds the substep offset after cancelling the base time.
         float t = ((time - BaseTime) + offset) * InverseDelta;
+        return Frame(t,CollisionBlend(t));
+    }
+
+    // C02BD0 shortens the sweep before B8A530 advances its end again.
+    // Unlike C023C0, it clamps the fraction away from zero.
+    internal SweptBody Shorten(float time)
+    {
+        float t = Math.Max((time-BaseTime)*InverseDelta,1.1920929e-7f);
+        return this with { End = Start*(1-t)+End*t, InverseDelta = InverseDelta/t,
+            To = Normalize(CollisionBlend(t)) };
+    }
+
+    internal Matrix4x4 EndFrame()
+    {
+        var m = ControllerRotation.Basis(To);
+        m.Translation = End - MovementArbiter.Rotate(LocalCenter,m);
+        return m;
+    }
+
+    private Quaternion CollisionBlend(float t)
+    {
         var mid = From + To;
         float square = Square(mid), scale = .75f - square*.125f;
         mid *= (1.5f - square*.5f*scale*scale)*scale;
         float f = t < .5f ? t*2 : t*2-1;
-        return Frame(t,t < .5f ? From*(1-f) + mid*f : mid*(1-f) + To*f);
+        return t < .5f ? From*(1-f) + mid*f : mid*(1-f) + To*f;
     }
 
     private static float Square(Quaternion q) => (q.X*q.X + q.Z*q.Z) + (q.Y*q.Y + q.W*q.W);
 
-    private Matrix4x4 Frame(float t, Quaternion q)
+    private static Quaternion Normalize(Quaternion q)
     {
         float square = Square(q);
         if (!float.IsFinite(square)) throw new InvalidDataException("Invalid swept body rotation.");
-        var m = ControllerRotation.Basis(square == 0 ? default : q * ReciprocalRoot(square));
+        return square == 0 ? default : q * ReciprocalRoot(square);
+    }
+
+    private Matrix4x4 Frame(float t, Quaternion q)
+    {
+        var m = ControllerRotation.Basis(Normalize(q));
         m.Translation = Start * (1-t) + End * t - MovementArbiter.Rotate(LocalCenter, m);
         return m;
     }
