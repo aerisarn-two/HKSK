@@ -67,7 +67,7 @@ public readonly record struct RigidCollidable(object Island, uint Filter, byte Q
     public byte Shape => Geometry.Kind;
     public bool Fixed { get; init; }
     public ushort ProcessDelay { get; init; }
-    /// <summary>Set the skeleton body index on a moving sphere and
+    /// <summary>Set the skeleton body index on a moving sphere or capsule and
     /// provide both materials for automatic discovery.</summary>
     public int? Body { get; init; }
     public ContactMaterial? Material { get; init; }
@@ -134,6 +134,10 @@ public sealed class RigidAgent<T> where T : class
     public int SecondIndex { get; internal set; }
     public int TrackIndex { get; internal set; }
     public int ConstraintIndex { get; internal set; } = -1;
+    internal readonly ushort[] Features;
+    /// <summary>Ordinary agent IDs at +18. An empty feature is 65535.
+    /// These are not dense manifold indices.</summary>
+    public ReadOnlySpan<ushort> FeatureIds => Features;
 
     internal RigidAgent(T first, T second, object island, RigidAgentRoute route)
     {
@@ -141,6 +145,12 @@ public sealed class RigidAgent<T> where T : class
         Second = second;
         Island = island;
         Route = route;
+        Features = route.Child switch
+        {
+            36 => [ushort.MaxValue,ushort.MaxValue,ushort.MaxValue],
+            29 or 31 or 35 => [ushort.MaxValue],
+            _ => []
+        };
     }
 
     public T Opposite(T body) => ReferenceEquals(body,First) ? Second :
@@ -198,31 +208,49 @@ public sealed class RigidAgents<T>(SkyrimCollisionFilter filter, bool continuous
     public void Process(JointRagdoll island, float tolerance, bool fast = false)
     {
         if (!(tolerance >= 0 && float.IsFinite(tolerance))) throw new ArgumentOutOfRangeException(nameof(tolerance));
+        Span<ProxyClosestPoint?> hits = stackalloc ProxyClosestPoint?[3];
         foreach (var e in tracks[island])
         {
             var patch = e.Support ?? throw new NotSupportedException("Unbound narrowphase entry.");
             var a = bodies[e.First];
             var b = bodies[e.Second];
-            var hit = b.Geometry.AgainstSphere(a.Frame().Translation,a.Geometry.Radius,b.Frame(),tolerance);
+            if (e.Route.Child == 36)
+            {
+                var first = new ProxyCapsule(a.Geometry.Vertex0,a.Geometry.End,a.Geometry.Radius);
+                var second = new ProxyCapsule(b.Geometry.Vertex0,b.Geometry.End,b.Geometry.Radius);
+                first.Contacts(a.Frame(),second,b.Frame(),tolerance,hits);
+            }
+            else hits[0] = b.Geometry.AgainstSphere(a.Frame().Translation,a.Geometry.Radius,b.Frame(),tolerance);
             var manager = patch.Manager!;
-            if (hit is not { } p)
+            // C84CD0 visits all three features in order. A removal may
+            // free an ID for a later feature in the same visit.
+            for (int k = 0; k < e.Features.Length; k++)
             {
-                RemovePoint(island,e);
-                continue;
+                int id = e.Features[k];
+                if (hits[k] is not { } p)
+                {
+                    if (id != ushort.MaxValue) RemovePoint(island,e,k);
+                    continue;
+                }
+                if (id == ushort.MaxValue)
+                {
+                    if (manager.Points.Count == 0)
+                    {
+                        if (patch.ObstacleId.HasValue) island.AttachSupport(patch);
+                        var reverse = constraints[e.Second];
+                        e.ConstraintIndex = reverse.Count;
+                        reverse.Add(e);
+                    }
+                    e.Features[k] = (ushort)manager.Add(new(p.Position,p.Normal,p.Distance),
+                        island.ContactBody(patch.Body),default,false,fast);
+                }
+                else
+                {
+                    var point = manager.Points[manager.Slots[id]];
+                    point.Geometry = point.Geometry with { Position = p.Position, Normal = p.Normal, Distance = p.Distance };
+                }
             }
-            if (manager.Points.Count == 0)
-            {
-                if (patch.ObstacleId.HasValue) island.AttachSupport(patch);
-                var reverse = constraints[e.Second];
-                e.ConstraintIndex = reverse.Count;
-                reverse.Add(e);
-                manager.Add(new(p.Position,p.Normal,p.Distance),island.ContactBody(patch.Body),default,false,fast);
-            }
-            else
-            {
-                var point = manager.Points[0];
-                point.Geometry = point.Geometry with { Position = p.Position, Normal = p.Normal, Distance = p.Distance };
-            }
+            if (manager.Points.Count == 0) continue;
             // B7D840 counts nonempty outputs only. A narrowphase miss
             // preserves the countdown; destroying the agent discards it.
             if (e.ProcessCountdown == 0)
@@ -234,21 +262,20 @@ public sealed class RigidAgents<T>(SkyrimCollisionFilter filter, bool continuous
         }
     }
 
-    private void RemovePoint(JointRagdoll island, RigidAgent<T> e)
+    private void RemovePoint(JointRagdoll island, RigidAgent<T> e, int feature)
     {
         var patch = e.Support!;
         var manager = patch.Manager!;
-        if (manager.Points.Count != 0)
-        {
-            manager.Remove(manager.Points[0].Id);
-            // B82D55 swaps the slave tail; B82DEF shifts the master list.
-            var reverse = constraints[e.Second];
-            reverse[e.ConstraintIndex] = reverse[^1];
-            reverse[e.ConstraintIndex].ConstraintIndex = e.ConstraintIndex;
-            reverse.RemoveAt(reverse.Count-1);
-            e.ConstraintIndex = -1;
-            if (patch.ObstacleId.HasValue) island.DetachSupport(patch);
-        }
+        manager.Remove(e.Features[feature]);
+        e.Features[feature] = ushort.MaxValue;
+        if (manager.Points.Count != 0) return;
+        // B82D55 swaps the slave tail; B82DEF shifts the master list.
+        var reverse = constraints[e.Second];
+        reverse[e.ConstraintIndex] = reverse[^1];
+        reverse[e.ConstraintIndex].ConstraintIndex = e.ConstraintIndex;
+        reverse.RemoveAt(reverse.Count-1);
+        e.ConstraintIndex = -1;
+        if (patch.ObstacleId.HasValue) island.DetachSupport(patch);
         patch.RequestFullManifold = false;
     }
 
@@ -273,7 +300,8 @@ public sealed class RigidAgents<T>(SkyrimCollisionFilter filter, bool continuous
             listener?.Invoke(false,pair);
             if (Find(pair.Moving,pair.Other) is not { } entry) continue;
             lifetime?.Invoke(false,entry);
-            if (entry.Support != null) RemovePoint((JointRagdoll)entry.Island,entry);
+            for (int k = 0; k < entry.Features.Length; k++)
+                if (entry.Features[k] != ushort.MaxValue) RemovePoint((JointRagdoll)entry.Island,entry,k);
             Unlink(entry.First,entry.FirstIndex);
             Unlink(entry.Second,entry.SecondIndex);
             var track = tracks[entry.Island];
@@ -298,10 +326,10 @@ public sealed class RigidAgents<T>(SkyrimCollisionFilter filter, bool continuous
             else if (second.Fixed && first.Material is { } ma && second.Material is { } mb)
             {
                 if (first.Island is not JointRagdoll island || first.Body is not { } body ||
-                    (uint)body >= island.Motions.Length || first.Shape != 1 ||
+                    (uint)body >= island.Motions.Length || (first.Shape != 1 && route.Child != 36) ||
                     route is not { Slot: 1, Quality: 1 } ||
                     ma.KeyCount != 0 || mb.KeyCount != 0)
-                    throw new NotSupportedException("Expected ordinary, unkeyed sphere support.");
+                    throw new NotSupportedException("Expected ordinary, unkeyed sphere or capsule-pair support.");
                 support = new(body,1,new ContactManifold(ma,mb)) { ObstacleId = second.EntityId };
             }
             if (route.Flip) (a,b) = (b,a);

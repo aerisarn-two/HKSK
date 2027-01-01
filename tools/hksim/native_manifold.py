@@ -8,6 +8,43 @@ from unicorn import x86_const as x
 from native_movement import bits
 
 
+def capsule_features(native):
+    """C94190 with the three C84B20 distance sentinels. World endpoints
+    include coincident, antiparallel, near-axis and exact threshold cases."""
+    rng = random.Random(0xc94190)
+    a = native.stack+72
+    b, out = a+32, a+64
+    put = native.movement.put
+    def get(p,fmt):
+        return struct.unpack("<"+fmt,native.u.mem_read(p,struct.calcsize("<"+fmt)))
+    for i in range(4096):
+        tolerance = (0,.03125,.125,.25)[i//8%4]
+        ra,rb = .125,.25
+        x,y,z = (rng.uniform(-1,1) for _ in range(3))
+        first = (-.5,0,0,.5,0,0)
+        if i%8 == 0:
+            offset = (0,2**-26,2**-13,ra+rb+tolerance)[i//32%4]
+            second = (-.25,offset,0,.25,offset,0)
+        elif i%8 == 1:
+            second = (0,-.5,0,0,.5,0)
+        elif i%8 < 5:
+            u = (.5,.25,1)[i%8-2]
+            second = (x-u,y*.5,0,x+u,y*.5+rng.choice((0,.0001,.25,.5)),z*.125)
+        else:
+            first = (x,y,z,-x,-y,-z)
+            second = tuple(rng.uniform(-1,1) for _ in range(6))
+        if i//128%2:
+            first = (*first[3:],*first[:3])
+        put(a,"3f4x3f4x3f4x3f4x",*first,*second)
+        for j in range(3):
+            put(out+32*j,"28xf",tolerance)
+        put(native.stack+40,"Q",out)
+        native.call(0xc94190,a,r8=b,xmm1=ra,xmm3=rb)
+        yield dict(a=(*get(a,"3f4x3f"),ra),b=(*get(b,"3f4x3f"),rb),tolerance=tolerance,
+                   points=[get(p,"3f4x4f") if get(p+28,"f")[0]<tolerance else None
+                           for p in (out,out+32,out+64)])
+
+
 def coefficients(native):
     p = native.stack+64
     for i, value in enumerate(struct.unpack("<256f", native.u.mem_read(native.base+0x19ba8c0,1024))):

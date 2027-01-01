@@ -97,6 +97,69 @@ public readonly record struct ProxyCapsule(Vector3 Start, Vector3 End, float Rad
         return Contact(center, square > 0 ? delta : Perpendicular(axis), square, Radius, radii);
     }
 
+    /// <summary>C94190 with C84B20's strict distance test. The three
+    /// slots correspond to the closest pair and the two aligned ends.
+    /// Empty slots must not be compacted before updating agent IDs.</summary>
+    public void Contacts(Matrix4x4 frame, ProxyCapsule other, Matrix4x4 otherFrame,
+        float tolerance, Span<ProxyClosestPoint?> points)
+    {
+        if (points.Length != 3 || tolerance < 0 || !float.IsFinite(tolerance))
+            throw new ArgumentException("Expected three feature slots and a finite nonnegative tolerance.");
+        points.Clear();
+        var (a, endA, u) = Axis(frame);
+        var (b, endB, v) = other.Axis(otherFrame);
+        float ab = Dot(u,v);
+        if (ab < 0)
+        {
+            (a,endA) = (endA,a);
+            u = -u;
+            ab = -ab;
+        }
+        var pair = SegmentPair.Closest(a,u,b,v);
+        const float epsilon = 1.1920929e-7f;
+        float length = MathF.Sqrt(pair.SquaredDistance);
+        float radii = Radius + other.Radius, distance = length - radii;
+        if (distance >= MathF.Max(epsilon,tolerance)) return;
+        Vector3 normal;
+        if (length < epsilon)
+        {
+            normal = Perpendicular(u);
+            normal *= ReciprocalRoot(Dot(normal,normal));
+            length = 0;
+        }
+        else normal = pair.Delta * (1f/length);
+        if (distance < tolerance)
+            points[0] = new(pair.First + normal*(other.Radius-length),normal,distance);
+
+        float aa = Dot(u,u), bb = Dot(v,v), product = aa*bb;
+        if (MathF.Abs(product-ab*ab) > aa*.2f*bb) return;
+        float inverse = 1f/product, invA = bb*inverse, invB = aa*inverse;
+        float da = Dot(b-a,u), db = -Dot(b-a,v);
+        for (int k = 1; k <= 2; k++)
+        {
+            if (k == 2)
+            {
+                a = endA;
+                b = endB;
+                u = -u;
+                v = -v;
+                da = (aa-da)-ab;
+                db = (bb-db)-ab;
+            }
+            if ((pair.Features & (k == 1 ? 10 : 5)) != 0 || da > aa || db > bb) continue;
+            if (db > 0 && (da <= 0 || db*db*invB <= da*da*invA))
+                b += v*(db*invB);
+            else if (da > 0)
+                a += u*(da*invA);
+            var delta = a-b;
+            float square = Dot(delta,delta), limit = radii+tolerance;
+            if (square >= limit*limit) continue;
+            var axis = square > epsilon ? delta*ReciprocalRoot(square) : normal;
+            float d = MathF.Sqrt(square);
+            if (d-radii < tolerance) points[k] = new(a + axis*(other.Radius-d),axis,d-radii);
+        }
+    }
+
     /// <summary>C84390 and C948D0. Both frames are absolute. The contact
     /// is on the other capsule and the normal points towards this one.</summary>
     public ProxyClosestPoint? Closest(Matrix4x4 frame, ProxyCapsule other, Matrix4x4 otherFrame, float tolerance) =>

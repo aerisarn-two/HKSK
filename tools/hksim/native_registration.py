@@ -785,7 +785,10 @@ class JointRegistration(FreeRegistration):
         def storage(u, at, size, _):
             island = u.reg_read(x.UC_X86_REG_R9)
             assert island-0x5000 in self.states
-            put(u.reg_read(x.UC_X86_REG_RSP)+0x28, "QI", island+0x1000, 0x2000)
+            if getattr(self,"capsules",False):
+                put(u.reg_read(x.UC_X86_REG_RSP)+0x28, "QI", island+0x7000, 0x3000)
+            else:
+                put(u.reg_read(x.UC_X86_REG_RSP)+0x28, "QI", island+0x1000, 0x2000)
         at = native.base+0xb889c0
         stack.callback(native.u.hook_del, native.u.hook_add(UC_HOOK_CODE, storage, begin=at, end=at))
 
@@ -794,6 +797,7 @@ class ChangingRegistration(JointRegistration):
     """Run real contact-manager virtuals before each world marker.
     Keep the manager and its atom across graph drives and solver calls."""
     discover = False
+    capsules = False
     moving = 1
 
     def __init__(self, native, wrappers, get, stack, seed, hinges):
@@ -935,7 +939,7 @@ class RefitRegistration(ChangingRegistration):
                 body, shape = s+0x1000+0x300*j, s+0x9000+0x100*j
                 kind, vt = ((1,0x19e7178),(4,0x19e6e00),(5,0x19e7248))[k%3]
                 if self.discover and j < self.moving:
-                    kind, vt = 1,0x19e7178
+                    kind, vt = (5,0x19e7248) if self.capsules else (1,0x19e7178)
                 put(body+0x20, "Q", shape)
                 put(body+0x210, "f", (.0625,.25,.625,1.5)[k%4])
                 put(shape, "Q", native.base+vt)
@@ -1181,8 +1185,13 @@ class SphereRegistration(LinkedRegistration):
         put(fixed+0x170,"16f",.8,.6,0,0,-.6,.8,0,0,0,0,1,0,*center,0)
         kind,vt,radius = ((1,0x19e7178,.375),(4,0x19e6e00,.0625),
                           (5,0x19e7248,.25))[(seed//2+j-8)%3]
+        if self.capsules:
+            kind,vt,radius = 5,0x19e7248,.25
         put(shape,"Q16xI4xf",base+vt,kind,radius)
         put(shape+0x30,"3f4x3f",.3125,.25,.1875,-.3125,-.25,-.1875)
+        if self.capsules and h:
+            sign = 1 if h == 1 else -1
+            put(shape+0x30,"3f4x3f",.125*sign,0,.3125*sign,-.125*sign,0,-.3125*sign)
         native.call(get(base+vt+56)[0]-base,shape,fixed+0x170,r9=p,xmm2=get(self.physics+0x2210,"f")[0]*.5)
         target = dict(frame=get(fixed+0x170,"16f"),shape=[kind,0,radius,*get(shape+0x30,"3f4x3f")])
         if self.obstacles == 1:
@@ -1219,10 +1228,11 @@ class ClusterRegistration(SphereRegistration):
                 h = fixed.index(other)
                 index = get(entry+0x3a,"H")[0]
                 assert get(get(other+0x110)[0]+8*index)[0] == constraint
-                assert get(atom+4,"H")[0] == 1
+                n = get(atom+4,"H")[0]
+                assert 1 <= n <= (3 if self.capsules else 1)
                 attached[j,h] = entry
                 order.append([j,h])
-                self.patches[i].append((atom,1))
+                self.patches[i].append((atom,n))
         assert get(s+0x5028,"I")[0] == len(order) == len(attached)+3
         for h,other in enumerate(fixed):
             ptr,count = get(other+0x110,"QI")
@@ -1236,9 +1246,21 @@ class ClusterRegistration(SphereRegistration):
             n = get(atom+4,"H")[0]
             j = bodies.index(get(mgr+0xa0)[0])
             h = fixed.index(get(mgr+0xa8)[0])
-            assert e[0] == 4*i+j and e[1] == 8+2*h+i and n == int((j,h) in attached)
+            assert e[0] == 4*i+j and e[1] == 8+2*h+i and bool(n) == ((j,h) in attached)
             entry = get(mgr+0xd8)[0]
             assert entry == attached.get((j,h),0)
+            if self.capsules:
+                ids = get(get(agent+48)[0]+24,"3H")
+                table,length = get(mgr+0x40,"QI")
+                slots = get(table,f"{length}B")
+                active = [slots.index(t) for t in range(n)]
+                assert sorted(active) == sorted(v for v in ids if v != 65535)
+                props = atom+48+32*get(atom+6,"H")[0]
+                contacts.append(dict(features=ids,delay=get(mgr+0x22,"H")[0],
+                    geometry=[get(atom+48+32*t,"3f4x4f") for t in range(n)],properties=dict(
+                    request=get(entry+0x22,"B")[0] if n else 0,ids=active,
+                    points=[get(props+32*t,"2f11xB4xf") for t in range(n)])))
+                continue
             contacts.append(dict(id=get(get(agent+48)[0]+24,"H")[0],delay=get(mgr+0x22,"H")[0],
                 point=get(atom+48,"3f4x4f") if n else None,properties=dict(
                 request=get(entry+0x22,"B")[0] if n else 0,ids=[0] if n else [],
@@ -1253,6 +1275,11 @@ class ArticulatedRegistration(ClusterRegistration):
     """Four active spheres, each with its own constraint list. Fixed
     partners share all their reverse links across the skeleton."""
     moving = 4
+
+
+class CapsuleRegistration(ArticulatedRegistration):
+    """C84B20 retains three feature IDs independently of manager slots."""
+    capsules = True
 
 
 class ContactRegistration(JointRegistration):

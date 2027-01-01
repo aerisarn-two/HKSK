@@ -7418,6 +7418,26 @@ internal static class NativeComparison
         }
     }
 
+    private static void CapsuleFeatureCases(JsonElement cases, Action<string, double, double, double> check)
+    {
+        Span<ProxyClosestPoint?> points = stackalloc ProxyClosestPoint?[3];
+        foreach (var row in cases.EnumerateArray())
+        {
+            ReadCapsule(row.GetProperty("a")).Contacts(Matrix4x4.Identity,ReadCapsule(row.GetProperty("b")),
+                Matrix4x4.Identity,row.GetProperty("tolerance").GetSingle(),points);
+            var expected = row.GetProperty("points");
+            for (int j = 0; j < points.Length; j++)
+            {
+                var p = expected[j];
+                if (points[j] is { } hit ? p.ValueKind == JsonValueKind.Null ||
+                    hit.Position != SweepVector(p) || hit.Normal != SweepVector(p,3) : p.ValueKind != JsonValueKind.Null)
+                    throw new InvalidDataException($"Capsule feature {j}: {points[j]} vs {row}.");
+                check("C94190 capsule features",points[j]?.Distance ?? 0,
+                    p.ValueKind == JsonValueKind.Null ? 0 : p[6].GetSingle(),0);
+            }
+        }
+    }
+
     private static void CoefficientCases(JsonElement cases, Action<string, double, double, double> check)
     {
         int i = 0;
@@ -7666,8 +7686,7 @@ internal static class NativeComparison
             {
                 if (e.InitialSupport is { } support) return [support.First,support.Second,0,0,1,1,support.Dimensions,0,0];
                 if (e.Route.Slot == 12) return new int[11];
-                int id = e.Support?.Manager?.Points.SingleOrDefault()?.Id ?? ushort.MaxValue;
-                return e.Route.Child == 36 ? [36,65535,65535,65535] : [e.Route.Child,id];
+                return [e.Route.Child,..e.FeatureIds.ToArray().Select(id => (int)id)];
             }
             void Match(string label, JsonElement expected, params int[] actual)
             {
@@ -7791,12 +7810,29 @@ internal static class NativeComparison
             var patch = entry.Support!;
             var manager = patch.Manager!;
             var properties = record.GetProperty("properties");
-            var point = manager.Points.SingleOrDefault();
-            check("C066E0 processed point ID",point?.Id ?? ushort.MaxValue,record.GetProperty("id").GetInt32(),0);
             check("B7D982 process delay",entry.ProcessCountdown,record.GetProperty("delay").GetInt32(),0);
             int request = (manager.CallbackPending ? 1 : 0) | (patch.RequestFullManifold ? 8 : 0);
             check("B7D977 solver requests",request,properties.GetProperty("request").GetInt32(),0);
             CheckProperties(manager,properties,check);
+            if (record.TryGetProperty("features",out var features))
+            {
+                if (entry.FeatureIds.Length != 3 || features.GetArrayLength() != 3)
+                    throw new InvalidDataException("Capsule features.");
+                for (int k = 0; k < 3; k++)
+                    check("C84CD0 feature ID",entry.FeatureIds[k],features[k].GetUInt16(),0);
+                var points = record.GetProperty("geometry");
+                if (points.GetArrayLength() != manager.Points.Count) throw new InvalidDataException("Capsule slot count.");
+                for (int k = 0; k < manager.Points.Count; k++)
+                {
+                    var g = manager.Points[k].Geometry;
+                    if (g.Position != SweepVector(points[k]) || g.Normal != SweepVector(points[k],3))
+                        throw new InvalidDataException($"Capsule contact {k}: {g} vs {points[k]}.");
+                    check("B7D9C8 capsule contacts",g.Distance,points[k][6].GetSingle(),0);
+                }
+                return;
+            }
+            var point = manager.Points.SingleOrDefault();
+            check("C066E0 processed point ID",entry.FeatureIds[0],record.GetProperty("id").GetInt32(),0);
             var geometry = record.GetProperty("point");
             if (point == null)
             {
@@ -10476,6 +10512,7 @@ internal static class NativeComparison
         RagdollManagerCases(data.GetProperty("contactLive"), Check);
         RagdollManagerCases(data.GetProperty("contactCallbacks"), Check);
         CoefficientCases(data.GetProperty("contactCoefficients"), Check);
+        CapsuleFeatureCases(data.GetProperty("capsuleFeatures"), Check);
         ContactLifetimeCases(data.GetProperty("contactLifetimes"), Check);
         RagdollManagerCases(data.GetProperty("changingContacts"), Check);
         RagdollManagerCases(data.GetProperty("refitContacts"), Check);
@@ -10484,6 +10521,7 @@ internal static class NativeComparison
         RagdollManagerCases(data.GetProperty("sphereDiscovery"), Check);
         RagdollManagerCases(data.GetProperty("supportCluster"), Check);
         RagdollManagerCases(data.GetProperty("articulatedSupport"), Check);
+        RagdollManagerCases(data.GetProperty("capsuleSupport"), Check);
         FeedbackCases(data.GetProperty("feedback"), Check);
         FeedbackCases(data.GetProperty("actionFeedback"), Check);
         FeedbackCases(data.GetProperty("preparedFeedback"), Check);
@@ -10915,7 +10953,7 @@ internal static class NativeComparison
         Console.WriteLine($"PE {data.GetProperty("sha256")}");
         foreach (var (key, stat) in stats)
             Console.WriteLine($"{key}: {stat.Count} comparisons, peak error {stat.Peak:G6}");
-        return stats.Count == (stock ? 928 : 906) && stats.All(s => s.Value.Count > 0 &&
+        return stats.Count == (stock ? 931 : 909) && stats.All(s => s.Value.Count > 0 &&
             s.Value.Peak < (s.Key == "composed clocks" ? 1e-5 : 2e-6)) ? 0 : 1;
     }
 

@@ -174,6 +174,7 @@ class Native:
                                             ("hkpSphereCapsuleAgent", 0x1a1a370, 7, 0xc82520),
                                             ("hkpCapsuleCapsuleAgent", 0x1a1a570, 7, 0xc849b0),
                                             ("hkpCapsuleCapsuleAgent", 0x1a1a570, 4, 0xc84390),
+                                            ("hkpCapsuleCapsuleAgent", 0x1a1a570, 6, 0xc84b20),
                                             ("hkpCapsuleCapsuleAgent", 0x1a1a570, 5, 0xcc1d30),
                                             ("hkpCapsuleTriangleAgent", 0x1a1a5f8, 4, 0xc84f40),
                                             ("hkpCapsuleTriangleAgent", 0x1a1a5f8, 5, 0xcc1d30),
@@ -413,6 +414,7 @@ class Native:
                            (0xb6626f, 0xb6f9f0),
                            (0xcc1f62, 0xcc24f0), (0xc86b10, 0xaa7200),
                            (0xc844e1, 0xc948d0), (0xc9491a, 0xc01870),
+                           (0xc84c9a, 0xc94190),
                            (0xc81d69, 0xc01ac0),
                            (0xb3aa55, 0xb3af00), (0xb3bdb5, 0xb3af00), (0xb3b99e, 0xb3bea0),
                            (0xb3ba48, 0xb3bf40), (0xb3bf4e, 0xc01b60),
@@ -1356,7 +1358,8 @@ def collect(native, args, output):
     result["jointReports"] = list(synced(native, ragdoll=True, managed=True, powered="reports"))
     result["contactLive"] = list(synced(native, ragdoll=True, managed=True, powered="patches"))
     result["contactCallbacks"] = list(synced(native, ragdoll=True, managed=True, powered="callbacks"))
-    from native_manifold import lifetimes, coefficients
+    from native_manifold import lifetimes, coefficients, capsule_features
+    result["capsuleFeatures"] = list(capsule_features(native))
     result["contactCoefficients"] = list(coefficients(native))
     result["contactLifetimes"] = list(lifetimes(native))
     result["changingContacts"] = list(synced(native, ragdoll=True, managed=True, powered="changing"))
@@ -1366,6 +1369,7 @@ def collect(native, args, output):
     result["sphereDiscovery"] = list(synced(native, ragdoll=True, managed=True, powered="discovery"))
     result["supportCluster"] = list(synced(native, ragdoll=True, managed=True, powered="cluster"))
     result["articulatedSupport"] = list(synced(native, ragdoll=True, managed=True, powered="articulated"))
+    result["capsuleSupport"] = list(synced(native, ragdoll=True, managed=True, powered="capsules"))
     from native_channels import channels
     result["channels"] = list(channels(native))
     from native_channels import bindings
