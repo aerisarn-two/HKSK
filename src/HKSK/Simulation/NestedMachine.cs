@@ -27,7 +27,7 @@ internal sealed class NestedMachine
     private readonly Func<State, StateClip> clip;
     internal sealed record ForcedEntry(int State, ForcedEntry? Child = null);
     internal delegate NestedMachine Factory(hkbStateMachine machine, int? entry, NestedMachine? sibling = null,
-        ForcedEntry? below = null);
+        ForcedEntry? below = null, Func<hkbGenerator, MotionPlayer?>? reuse = null);
     internal delegate BlenderPlayer TreeFactory(hkbGenerator group, Factory create, int? entry,
         MotionPlayer? owner = null);
     private readonly TreeFactory tree;
@@ -79,7 +79,8 @@ internal sealed class NestedMachine
         List<NestedLifetime> lifetimes, List<NestedUpdate> updates,
         Action<MotionClip, bool> activation, Func<hkbGenerator?, MotionPlayer, StateModifiers?> activate,
         hkbStateMachine[] ancestors, HashSet<hkbStateMachine>? pendingChanges, BehaviorLinks? links,
-        ModifierContext context, NestedMachine? sibling = null, ForcedEntry? below = null)
+        ModifierContext context, NestedMachine? sibling = null, ForcedEntry? below = null,
+        Func<hkbGenerator, MotionPlayer?>? reuse = null)
     {
         if (ancestors.Any(a => ReferenceEquals(a, machine)))
             throw new NotSupportedException($"Recursive state machine {machine.m_name}.");
@@ -87,8 +88,8 @@ internal sealed class NestedMachine
         var scope = links?.Of(machine);
         Events = new(queue, scope);
         Referenced = scope != null && !ReferenceEquals(scope, links!.Of(ancestors[^1]));
-        create = (child, start, peer, path) => new(child, start, words, clip, tree, mode, queue, lifetimes, updates,
-            activation, activate, [.. ancestors, machine], pendingChanges, links, context, peer, path);
+        create = (child, start, peer, path, lookup) => new(child, start, words, clip, tree, mode, queue, lifetimes, updates,
+            activation, activate, [.. ancestors, machine], pendingChanges, links, context, peer, path, lookup);
         this.pendingChanges = pendingChanges;
         this.machine = machine;
         this.clip = clip;
@@ -104,6 +105,13 @@ internal sealed class NestedMachine
             machine.m_states.TakeWhile(s => s.m_stateId != entry).Count()));
         Drain(false);
         var saved = MachineRuntime.Playback(Runtime.Current);
+        if (saved != null && below == null && reuse?.Invoke(saved) is { } existing)
+        {
+            Player = existing;
+            Player.ActivationChanged = activation;
+            Runtime.Nested = Player.DestinationMachine?.Runtime;
+            return;
+        }
         var generator = BehaviorLinks.Generator(saved, links);
         bool shared = sibling != null && ReferenceEquals(generator, sibling.Saved);
         if (shared && saved is not (hkbStateMachine or hkbModifierGenerator
@@ -218,39 +226,44 @@ internal sealed class NestedMachine
         }
     }
 
-    public PoseFrame Advance(float dt, float frameTime, bool suppressed, bool retiringBranch, List<ClipUpdate>? clips,
+    public IReadOnlyList<Crossing> Advance(float dt, float frameTime, bool suppressed, bool retiringBranch, List<ClipUpdate>? clips,
         Action<Crossing>? cue, bool deferRetirement, bool? overlaySuppressed = null, bool wrapper = false)
     {
         // When both levels retire together the old active list determines
         // the order, including the child's destination before its source.
         Player.CueRaised = cue;
         float[] steps = new float[Runtime.ActiveCount];
-        var pose = Player.Step(dt, true, steps, clips, sharedClock, suppressAll: suppressed,
-            retiringBranch: retiringBranch, frameTime: frameTime, deferRetirement: deferRetirement,
-            overlaySuppressed: overlaySuppressed, wrapper: wrapper, updateMachine: () =>
+        void UpdateMachine()
+        {
+            // AF7CE0 starts the waiting edge during the machine update.
+            // The old leaf already advanced. Leave activation to the
+            // common rebuild before the second queue pass.
+            if (Runtime.Update(dt, steps, reenter, forcedState, wrapper) is { } started)
             {
-                // AF7CE0 starts the waiting edge during the machine update.
-                // The old leaf already advanced. Leave activation to the
-                // common rebuild before the second queue pass.
-                if (Runtime.Update(dt, steps, reenter, forcedState, wrapper) is { } started)
-                {
-                    if (sharesDirectChild)
-                        throw new NotSupportedException("An update-time edge cannot change common child ownership.");
-                    if (deferRetirement || retiringBranch || Player.Destination == null || !reenter && steps.Length != 0 ||
-                        Player.DestinationModifiers != null || MachineRuntime.Playback(Runtime.Current) is not hkbClipGenerator)
-                        throw new NotSupportedException("An update-time child transition requires two direct clips.");
-                    pending = started;
-                    ReentryChange = reenter;
-                }
-                updates.Add(new(machine.m_name, dt, steps) { EntryIndex = !reenter || forcedState == null ? null :
-                    machine.m_states.TakeWhile(s => s.m_stateId != forcedState).Count() });
-                if (reenter) forcedState = null;
-                reenter = false;
-                Drain(suppressed);
-            });
+                if (sharesDirectChild)
+                    throw new NotSupportedException("An update-time edge cannot change common child ownership.");
+                if (deferRetirement || retiringBranch || Player.Destination == null || !reenter && steps.Length != 0 ||
+                    Player.DestinationModifiers != null || MachineRuntime.Playback(Runtime.Current) is not hkbClipGenerator)
+                    throw new NotSupportedException("An update-time child transition requires two direct clips.");
+                pending = started;
+                ReentryChange = reenter;
+            }
+            updates.Add(new(machine.m_name, dt, steps) { EntryIndex = !reenter || forcedState == null ? null :
+                machine.m_states.TakeWhile(s => s.m_stateId != forcedState).Count() });
+            if (reenter) forcedState = null;
+            reenter = false;
+            Drain(suppressed);
+        }
+        // A shared group already ran in the parent's ordered active list.
+        // Generation reads that record later, after all machines update.
+        IReadOnlyList<Crossing> crossings = [];
+        if (Player.SharedGroup != null) UpdateMachine();
+        else crossings = Player.Step(dt, true, steps, clips, sharedClock, suppressAll: suppressed,
+            retiringBranch: retiringBranch, frameTime: frameTime, deferRetirement: deferRetirement,
+            overlaySuppressed: overlaySuppressed, wrapper: wrapper, updateMachine: UpdateMachine).Crossings;
         sharedClock = null;
         Runtime.Nested = Player.DestinationMachine?.Runtime;
-        return pose;
+        return crossings;
     }
 
     // Reset calls AF2950 directly. There is no B2A240 output copy

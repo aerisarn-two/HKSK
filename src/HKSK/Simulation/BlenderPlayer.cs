@@ -205,9 +205,9 @@ public sealed partial class BlenderPlayer
             Live = target;
             Borrowed = true;
         }
-        public void Enter(NestedMachine? sibling = null)
+        public void Enter(NestedMachine? sibling = null, Func<hkbGenerator, MotionPlayer?>? reuse = null)
         {
-            Live ??= create(saved, entry, sibling);
+            Live ??= create(saved, entry, sibling, reuse: reuse);
             entry = null;
         }
         public void Leave()
@@ -344,7 +344,7 @@ public sealed partial class BlenderPlayer
     private bool MachinePair => arms.Length == 2 && root.Children is [MachineArm, MachineArm];
     internal bool Directional { get; }
     private MachineArm[] liveArms = [];
-    private Dictionary<MachineArm, (GeneratorPose Pose, BoneTransform Delta)>? wrapperOutputs;
+    private Dictionary<Node, (GeneratorPose Pose, BoneTransform Delta)>? sharedOutputs;
     internal bool PublishesMachineClock => MachinePair || Directional || arms.Length > 0 && (root.Selector != null || root.Master == 0 || root.Split);
     private bool Parallel => MachinePair && root.Selector == null;
     private MachineArm FirstLiveArm => arms[MachinePair && !Parallel ? root.Slots[0] : 0];
@@ -1142,7 +1142,20 @@ public sealed partial class BlenderPlayer
                 group.Resolve();
             }
             else if (node is MachineArm machine)
-                machine.Enter(Parallel && machine == arms[1] ? arms[0].Live : null);
+            {
+                MotionPlayer? Reuse(hkbGenerator saved)
+                {
+                    if (next.Find(n => n is Branch { Master: -1, Synchronized: false } b &&
+                        ReferenceEquals(b.SharedKey, saved)) is not Branch group) return null;
+                    group.SharedPath = true;
+                    // ACE720 still links the last inner machine for state
+                    // guards and cascading exit, without a second dispatch.
+                    var target = group.Children.OfType<MachineArm>().LastOrDefault()?.Live;
+                    return new(rig, group, target, machine.Saved.m_maxSimultaneousTransitions);
+                }
+                machine.Enter(Parallel && machine == arms[1] ? arms[0].Live : null,
+                    root is { Synchronized: false, Master: -1 } && next.Count > 0 ? Reuse : null);
+            }
             else
             {
                 var leaf = (Leaf)node;
@@ -1156,6 +1169,8 @@ public sealed partial class BlenderPlayer
             c.Sync = GraphClock.From(c.Clip, c.Clock.Local, rate: c.Rate, start: c.Start, returning: c.Clock.Returning);
         else if (node is MachineArm live)
         {
+            if (live.Live!.Player.SharedGroup is { } group && !next.Contains(group))
+                throw new NotSupportedException($"Changing the owner of shared group {group.Name}.");
             if (live.Borrowed && root.Switch && arms[0].Live!.Player.DestinationMachine != live.Live)
                 throw new NotSupportedException($"Changing the default owner of a shared bone switch arm: {live.Name}.");
             if (!live.Borrowed) live.Live!.Player.RetainArm();
@@ -1248,8 +1263,8 @@ public sealed partial class BlenderPlayer
     {
         // C41730 runs the shared wrapper only once per generation, even
         // across nested groups. Each parent still applies its own mask.
-        if (node == root) wrapperOutputs?.Clear();
-        if (node is MachineArm repeated && wrapperOutputs?.TryGetValue(repeated, out var output) == true)
+        if (node == root) sharedOutputs?.Clear();
+        if (sharedOutputs?.TryGetValue(node, out var output) == true)
             return output;
         var (pose, delta) = ChildPose(node, weight, weights, clocks, generateModifiers);
         if (generateModifiers && node.Mirror != null) node.Controls = node.Mirror.Controls;
@@ -1267,8 +1282,8 @@ public sealed partial class BlenderPlayer
             }
             if (modifiers.GeneratedWorld is { } world) pose = pose with { World = world };
         }
-        if (node is MachineArm { SharedPath: true, Wrapper: not null } shared)
-            (wrapperOutputs ??= [])[shared] = (pose, delta);
+        if (node.SharedPath && node is MachineArm { Wrapper: not null } or Branch { SharedKey: not null })
+            (sharedOutputs ??= [])[node] = (pose, delta);
         return (pose, delta);
     }
 
@@ -1306,6 +1321,11 @@ public sealed partial class BlenderPlayer
         if (node is MachineArm machine)
         {
             var player = machine.Live!.Player;
+            if (player.SharedGroup is { } group)
+            {
+                if (generateModifiers) machine.Controls = group.Controls;
+                return sharedOutputs![group];
+            }
             // A dormant descriptor can refer to a sibling's active clip.
             // Check for simultaneous ownership only after reconciliation.
             var other = active.OfType<Leaf>().Select(l => l.Clip);

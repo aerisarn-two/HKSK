@@ -657,6 +657,21 @@ def install(native, graph, states, spec, tracks):
                     put(destination+384+48, "Q", second)
             if config.get("directDefault"):
                 put(CHILD+0x258, "Q", GRAND)
+            elif config.get("borrowGroup"):
+                if config.get("timedGroup"):
+                    wrapper = inner+768
+                    timer = wrapper+128
+                    native.u.mem_write(wrapper, bytes(256))
+                    put(wrapper, "Q", native.base+0x19de798)
+                    put(wrapper+40, "B", 1)
+                    put(wrapper+72, "QQ", timer, inner)
+                    put(timer, "Q", native.base+0x19e1ef0)
+                    put(timer+40, "B", 1)
+                    put(timer+72, "B", 1)
+                    put(timer+80, "f4xi", .125, 71)
+                    put(descriptor+48, "Q", wrapper)
+                    inner = wrapper
+                put(GRAND+0x258, "Q", inner)
             elif config.get("directSibling"):
                 put(GRAND+0x258, "Q", CHILD)
             elif config.get("clipSibling"):
@@ -1640,7 +1655,7 @@ def split_machines(native, unwrap=False):
 
 
 def parallel_arms(native, shared=False, switch=False, default_turn=False, mixed=False, latch=False, direct=False,
-                  hands=False, inner=False, alias=False, clip_sibling=False):
+                  hands=False, inner=False, alias=False, clip_sibling=False, borrow_group=False):
     """A machine with a second machine or clip under a fixed blender or bone switch."""
     for master, dt, markers, seconds, mode, fade, simultaneous in itertools.product(
             (-1, 0), (.0625, 1/30), (0, 2), (0, .25), (1, 2, 3), (False, True), (False, True)):
@@ -1681,6 +1696,12 @@ def parallel_arms(native, shared=False, switch=False, default_turn=False, mixed=
             events = {1: [1], 5: [16], 15: [4]}
             if simultaneous:
                 events[10] = [16]
+        elif borrow_group:
+            assert inner and not mixed
+            spec.update(target=-1, guard=-1)
+            spec["parallel"].update(borrowGroup=True, timedGroup=simultaneous,
+                                    innerWeight=.375 if markers else 0, event=16, fade=False)
+            events = {1: [1], 5: [2], 15: [4]}
         elif clip_sibling:
             if master != -1:
                 continue

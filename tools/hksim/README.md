@@ -628,6 +628,15 @@ machine supplies the delta edge until its cut. Both machines receive
 the same incoming step here. Changing the first path's control while
 the other still depends on it is unsupported.
 
+A state can also consume an independent blender that has already
+entered through an earlier descriptor. Reuse its generated tracks,
+including any enclosing modifier, without activating its children again.
+Keep the inner machine link for the cascading exit: the second parent
+exits before the inner machine even though only the first path owns its
+update. `sharedGroups` covers 56 schedules with 1,400 frames, 2,484
+clocks, 3,524 deliveries, 3,544 machine updates and 20 timer deliveries.
+Changing the owning path or synchronizing the shared group is not covered.
+
 Both kinds of parallel parents may also point directly to the **same
 child machine**. The first path owns the child and its visitor entry.
 The second consumes its output without another update, dispatch or

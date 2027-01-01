@@ -1913,6 +1913,7 @@ def collect(native, args, output):
     result["wrapperAliases"] = list(parallel_arms(native, mixed=True, latch=True, alias=True))
     result["directSiblings"] = list(parallel_arms(native, shared=True, direct=True))
     result["siblingClips"] = list(parallel_arms(native, clip_sibling=True))
+    result["sharedGroups"] = list(parallel_arms(native, inner=True, borrow_group=True))
     result["nestedMachines"].extend(selected_machines(native))
     result["nestedMachines"].extend(selected_machines(native, mixed=True))
     result["nestedMachines"].extend(native_shared_drives.nested_vectors(native))

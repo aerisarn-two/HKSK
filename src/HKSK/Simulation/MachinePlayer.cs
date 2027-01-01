@@ -273,13 +273,13 @@ public sealed class MachinePlayer
     }
 
     private NestedMachine CreateNested(hkbStateMachine machine, int? entry, NestedMachine? sibling = null,
-        NestedMachine.ForcedEntry? below = null)
+        NestedMachine.ForcedEntry? below = null, Func<hkbGenerator, MotionPlayer?>? reuse = null)
     {
         // AD022D writes the dormant machine itself. A later cut can remove
         // its layer before AF8D6A consumes it. AF7339 may overwrite it.
         if (deferredEntries.Remove(machine, out int saved)) entry ??= saved;
         return new(machine, entry, variables, Clip, Tree, defaultEvents, queue, lifetimes, nestedUpdates, Activation, Activate,
-            [root], pendingChanges, links, modifierContext, sibling, below);
+            [root], pendingChanges, links, modifierContext, sibling, below, reuse);
     }
 
     /// <summary>Published leaf clocks in native active-record order, newest destination first.</summary>

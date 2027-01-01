@@ -192,6 +192,7 @@ public sealed class MotionPlayer
         // A second path may consume a sibling's pose and clock. Only the
         // owning path enumerates, updates and retires the shared records.
         public MotionPlayer? ClipOwner;
+        public BlenderPlayer.Node? SharedGroup;
         public bool Borrowed => borrowed || ClipOwner != null;
         private readonly NestedMachine[] direct = nested == null || borrowed ? [] : [nested];
         public NestedMachine[] Machines => Tree?.Machines ?? direct;
@@ -201,7 +202,7 @@ public sealed class MotionPlayer
         public IEnumerable<MotionClip> ActiveClips => Borrowed || RepeatedClip || UnwrappedBy != null ? [] : Nested?.Player.ActiveLeaves ?? Tree?.ActiveClips ?? [Clip];
         public IEnumerable<MotionClip> Clips => Tree?.Clips ?? ActiveClips;
         public GraphClock Published(IReadOnlyCollection<string>? markers) =>
-            SeekClocks?[0] ?? Nested?.Player.PublishedClock ?? (UnwrappedBy ?? this).Tree?.Sync ??
+            SeekClocks?[0] ?? SharedGroup?.Published ?? Nested?.Player.PublishedClock ?? (UnwrappedBy ?? this).Tree?.Sync ??
                 GraphClock.From(Clip, Clock!.Local, markers, (float)Rate, Start, Clock.Returning);
         public double Time = time, Weight, Share, Speed, Before, Rate = clip?.Rate ?? 1;
         public long BeforeCycles;
@@ -289,6 +290,7 @@ public sealed class MotionPlayer
     }
     internal NestedMachine? DestinationMachine => layers[^1].Machine;
     internal bool Borrowed => layers[^1].Borrowed;
+    internal BlenderPlayer.Node? SharedGroup => layers[^1].SharedGroup;
     private ClipClock? SingleControl(MotionClip clip)
     {
         if (layers is not [{ Modifiers: null, Borrowed: false } only]) return null;
@@ -588,6 +590,14 @@ public sealed class MotionPlayer
         limit = capacity;
         nativeClocks = true;
         layers.Add(new(null, 0, nested: initial, borrowed: borrowed));
+    }
+
+    internal MotionPlayer(Skeleton rig, BlenderPlayer.Node shared, NestedMachine? target, int capacity)
+    {
+        Rig = rig;
+        limit = capacity;
+        nativeClocks = true;
+        layers.Add(new(null, 0, nested: target, borrowed: true) { SharedGroup = shared });
     }
 
     private Layer Create(MotionClip clip, double? start, BlenderBindings? inputs = null)
@@ -1433,9 +1443,8 @@ public sealed class MotionPlayer
                 float childStep = layer.Tree?.MachineStep(j, zeroGraphStep) ?? step;
                 bool mutedChild = i > 0 && layer.Tree?.Transferred(j) == true ? mutedSource : mutedLayer;
                 bool leaving = !retiring && layer.Tree?.LeavingSelectedMachine() == true;
-                var pose = child.Advance(childStep, frameTime ?? (float)dt, mutedChild, retiring || leaving,
-                    updates, CueRaised, deferRetirement: layer.Tree != null, overlaySuppressed: overlayMute, wrapper: wrapper);
-                events.AddRange(pose.Crossings);
+                events.AddRange(child.Advance(childStep, frameTime ?? (float)dt, mutedChild, retiring || leaving,
+                    updates, CueRaised, deferRetirement: layer.Tree != null, overlaySuppressed: overlayMute, wrapper: wrapper));
             }
             if (layer.Nested != null || layer.UnwrappedBy != null)
             {
