@@ -60,6 +60,7 @@ public sealed class JointRagdoll : RagdollIsland
     public ReadOnlySpan<RagdollPatch> Patches => patches;
     internal bool Owns(RagdollPatch patch) => Array.IndexOf(patches,patch) >= 0;
     internal int[] JointChildren(int body) => children.Where(child => joints[parentJoint[child]].Parent == body).ToArray();
+    internal int RigCount => rigs?.Length ?? 1;
     internal bool Drives(JointRagdoll rig) => rigs == null ? this == rig : rigs.Contains(rig);
 
     // The animation driver addresses the original rigs even after

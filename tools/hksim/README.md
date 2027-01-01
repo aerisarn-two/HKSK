@@ -1557,8 +1557,8 @@ with minima 4–11. Supply the live constraint counts, action lists,
 stable entity IDs and internal or fixed agent links. `B62160` uses
 the larger of body and constraint counts for an existing candidate.
 Reacquire owners after each preparation: even a child still waiting
-in the dirty list can be absorbed. This covers structural migration
-with supplied masters, not consolidation of live skeletal solvers.
+in the dirty list can be absorbed. This comparison uses supplied
+masters. For live skeletal solvers see `groupedRigs` below.
 
 `joinedIslands` extends this path through two live graph drivers.
 Register each `JointRagdoll` as its own key, in skeleton
@@ -1614,13 +1614,21 @@ Across 480 frames, enabling maintenance changed solver grouping but
 preserved every solved velocity, published local, world and transform
 event from `warmIslands`.
 
-`sleepingSeparate` combines both paths. Run `SplitActive(true)` after
+`sleepingSeparate` combines both paths. Run `SplitJoints(selection)` after
 the graph drives and before `AdvanceJoints` on each positive step.
 Use the first body of each current island to identify its leading
 driver, including for a sleeping group. After the first rig sleeps,
 the second rig can absorb it and occupy solver indices 0–3. During
 the next separation the second rig may therefore retain the old
 island. Keep graph and solver indices distinct in both directions.
+
+`groupedRigs` supplies a positive `MinimumIslandSize` on the same pair.
+Run `SplitJoints` with the pre-step selection and `AdvanceJoints` with
+deactivation enabled. A cancellation or a wake can merge the rigs
+during preparation, before the solve. Read the resulting solver and
+its contact lists in the solve callback. `DrainJoints` still handles
+later collision-driven joins. These fixtures use two intact rigs with
+common solver settings, automatic dynamic contacts and no actions.
 
 `sphereDiscovery` continues through the contact manager factory and
 discrete narrowphase. For this path, put an empty manager-backed
@@ -2823,7 +2831,7 @@ For an enabled powered or all-bone rigid writer on a direct clip state:
 
 The live comparisons keep the bodies in the same world through both
 callbacks and supply the `BD72C0` temporary pool. `freeLive`,
-`jointLive`, `sleepingLive`, `sleepingSupport`, `sleepingInternal`, `sleepingBridge`, `sleepingPair`, `sleepingSeparate`, `jointReports`, `contactLive`, `contactCallbacks`, `limitedSupport`, `movingContacts`,
+`jointLive`, `sleepingLive`, `sleepingSupport`, `sleepingInternal`, `sleepingBridge`, `sleepingPair`, `sleepingSeparate`, `groupedRigs`, `jointReports`, `contactLive`, `contactCallbacks`, `limitedSupport`, `movingContacts`,
 `changingContacts`, `growingContacts`, `refitContacts`, `sweptIslands`, `linkedIslands`, `islandMerges`, `islandActions`, `islandSleep`, `agentWake`, `sleepWorld`, `smallIslands`, `sleepMerges`, `islandSplits`, `splitActivity`, `splitGrouping`, `splitConsolidation`, `joinedIslands`, `joinedMixed`, `warmIslands`, `separateIslands`,
 `sphereDiscovery`, `supportCluster`, `articulatedSupport`, `capsuleSupport`,
 `internalContacts`, `mixedContacts`, `constraintStorage`,
@@ -4547,6 +4555,7 @@ in memory for comparisons that use several groups together.
 | `B6DF68`, `B5EF92`, `B5F228` | [Collision wake](native_registration.py): 480 frames, 12 merges, four sleeps followed by collision-driven wakes in the same interval, 13 warped agents, 88 four-body and 573 eight-body solves. Supplied the second rig with a near-threshold counter and high speed-history peak. Clearing only world `+155` reproduced `warmIslands` and changed 147 poses and 44 Actor frames. |
 | `B6E286`, `B4B03B`, `B6E63E` | [Combined sleep](native_registration.py): 480 frames, 566 eight-body solves, five sleeps and wakes, seven positive steps with no active islands and zero budget. The 58 waking agents retained 55 points including 38 nonzero impulses. Clearing only world `+155` reproduced `warmIslands` and changed 81 poses and three Actor frames. |
 | `B6CE74`, `B6095B`, `B5EF92`, `B889C0` | [Separation with deactivation](native_registration.py): 480 frames, 24 splits, 32 joins, 11 same-step rejoins, 14 sleeps, nine preparation wakes and three collision wakes. Of 443 combined solves, 75 started with the second rig. One split propagated pending sleep to both components and both slept. Disabling only world `+155` reproduced `separateIslands` and changed 165 poses and seven Actor frames. |
+| `C12900`, `B62160`, `B5EEF0` | [Grouped live rigs](native_registration.py): six minimum sizes, 480 frames, 28 remaps, 23 splits, 24 searches, four preparation merges (three cancellations and one wake), 30 collision merges, 487 combined solves and 6,871 solved point histories. Compared with zero minimum, 32 poses, four world tracks and one Actor frame changed at identical times. |
 | `B892A1`, `B6C6B0`, `B5C350`, `B6AC60` | [Joint notifications](native_registration.py): 480 paired frames, 619 world steps, 4,404 impulse batch callbacks and 12,820 pivot callbacks exact. Includes partially filled queues supplied after `104B047`, 38 excess entries, repeated listeners and null slots. `B6CFBA` drained the queue before `104B056` in every positive step. |
 | `B889C0`, `C243C0`, `C269E7`, `BC9920` | [Persistent contacts](native_registration.py): 480 paired frames, 522 graph updates, 619 positive steps, 142 zero callbacks, 1,238 island solves, 4,942 point histories, 2,476 manifold histories and 960 late publications exact. Omitting only the support entries at solver entry changed 450 frames of locals, 211 world tracks (frame comparisons) and 121 frames of Actor transforms. All clocks matched; the no-contact control reproduced `jointLive`. |
 | `B88E08`, `B8D310`, `B53110`, `B8D671`, `B8D78C` | [Contact callbacks](native_registration.py): 480 paired frames, 925 new points, 2,692 retained notifications, 14,468 ordered observer calls and 4,942 pre-compilation point histories exact. Includes negative and positive separating speeds, null listener slots, initial tangent index 3 and 376 solves where the compiler reversed callback patch order. |

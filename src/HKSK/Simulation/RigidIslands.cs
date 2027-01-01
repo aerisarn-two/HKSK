@@ -161,7 +161,7 @@ public sealed partial class RigidIslands<T> where T : class
 
     private IslandBudget<T> PrepareCore(Action<RigidIsland<T>?>? cleanup, IslandActivity<T>? activity, bool joints)
     {
-        if (MinimumIslandSize > 0 && dirty.Count > 0 && (pending.Count != 0 ||
+        if (!joints && MinimumIslandSize > 0 && dirty.Count > 0 && (pending.Count != 0 ||
             active.Concat(inactive).Any(i => i.Key is RagdollIsland ||
                 agents.Track(i.Key).Any(e => e.Support != null || e.PendingManager != null ||
                     !Internal(i,e.First) || !Internal(i,e.Second)))))
@@ -325,9 +325,12 @@ public sealed partial class RigidIslands<T> where T : class
         bool deactivationEnabled, Action<RigidIsland<T>>? changed = null, Action<RigidIsland<T>,int>? solved = null)
     {
         if (!(step.Duration > 0)) throw new ArgumentOutOfRangeException(nameof(step));
-        if (pending.Count != 0 || MinimumIslandSize != 0 ||
+        if (pending.Count != 0 || MinimumIslandSize < 0 ||
+            MinimumIslandSize > 0 && (!deactivationEnabled ||
+                active.Concat(inactive).Sum(i => i.Key is JointRagdoll r ? r.RigCount : 0) > 2) ||
             active.Concat(inactive).Any(i => i.Key is not JointRagdoll ||
                 i.Actions.Count != 0 || agents.Track(i.Key).Any(e => e.Support == null ||
+                    MinimumIslandSize > 0 && e.Support.Partner == null ||
                     !ReferenceEquals(agents.Collidable(e.First).Island,i.Key) ||
                     !agents.Collidable(e.Second).Fixed && !ReferenceEquals(agents.Collidable(e.Second).Island,i.Key))))
             throw new NotSupportedException("Expected joint islands with fixed or internal contacts, no actions or pending merges.");
@@ -428,7 +431,7 @@ public sealed partial class RigidIslands<T> where T : class
         Action<RigidIsland<T>,RigidIsland<T>>? merging = null)
     {
         if (pending.Count == 0) return;
-        if (!(step.Duration > 0) || MinimumIslandSize != 0 || active.Count+inactive.Count != 2 || active.Count == 0 ||
+        if (!(step.Duration > 0) || MinimumIslandSize < 0 || active.Count+inactive.Count != 2 || active.Count == 0 ||
             active.Concat(inactive).Any(i => i.Key is not JointRagdoll || i.Actions.Count != 0) ||
             pending.Any(p => owners[p.Moving].Sleeping))
             throw new NotSupportedException("Expected discrete crossings from an active rig to one other rig.");

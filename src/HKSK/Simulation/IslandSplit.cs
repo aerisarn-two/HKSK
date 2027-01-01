@@ -6,6 +6,17 @@ public readonly record struct IslandMaster<T>(T First, T Second, int Schema, int
 
 public sealed partial class RigidIslands<T>
 {
+    /// <summary>Maintenance for articulated worlds with deactivation.
+    /// Call after the drives, with the selection before AdvanceJoints.
+    /// The motion histories come from the original rig of each body.</summary>
+    public void SplitJoints(PhysicsSelection selection, Action<RigidIsland<T>>? visit = null,
+        Action<IReadOnlyList<int>>? remap = null)
+    {
+        if (active.Any(i => i.Key is not JointRagdoll))
+            throw new NotSupportedException("Expected articulated islands.");
+        SplitActive(true,visit:visit,activity:JointActivity(0,selection,null),remap:remap);
+    }
+
     /// <summary>B80A80 before Prepare. Supply world +148, current master
     /// lists and action entity queries. The original island keeps the
     /// largest component. With world +155 set, supply activity using the
@@ -24,10 +35,11 @@ public sealed partial class RigidIslands<T>
             if ((island.Flags31&3) == 0) continue;
             bool joint = island.Key is JointRagdoll;
             if (MinimumIslandSize < 0 ||
-                (joint && (masters != null || island.Actions.Count != 0 || MinimumIslandSize != 0 || (island.Flags31&12) != 0)) ||
+                (joint && (masters != null || island.Actions.Count != 0 ||
+                    activity == null && (MinimumIslandSize != 0 || (island.Flags31&12) != 0))) ||
                 agents.Track(island.Key).Any(e => e.PendingManager != null ||
                     (joint ? e.Support?.Partner == null : e.Support != null)))
-                throw new NotSupportedException("Expected supplied topology or ungrouped intact rigs with automatic dynamic contacts.");
+                throw new NotSupportedException("Expected supplied topology or intact rigs with automatic dynamic contacts and grouping histories.");
             visit?.Invoke(island);
             Split(island,masters,entities,edge,moved,activity,remap);
         }

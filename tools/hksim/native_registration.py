@@ -1868,6 +1868,37 @@ class SleepingSeparateRegistration(SleepingSupportRegistration,SeparateRegistrat
     sleep_before_merge = False
 
 
+class GroupedRegistration(SleepingSeparateRegistration):
+    """Keep the live joint and contact constraints through both B5F3D0
+    component grouping and B61B50 preparation-time consolidation."""
+    def __init__(self,native,wrappers,get,stack,seed,hinges):
+        super().__init__(native,wrappers,get,stack,seed,hinges)
+        minimum = (9,11,13,16,19,24)[seed%6]
+        native.movement.put(self.physics+0x124,"I",minimum)
+        self.specs[0]["sweep"]["minimum"] = minimum
+        base = native.base
+
+        def watch(u,at,size,_):
+            row = self.passes[-1]
+            if at == base+0xc12900:
+                ptr,count = get(u.reg_read(x.UC_X86_REG_RDX),"QI")
+                row.setdefault("remap",[]).extend(get(ptr,f"{count}I"))
+            elif at == base+0xb62160:
+                caller = get(u.reg_read(x.UC_X86_REG_RSP))[0]-base
+                i = self.solver_islands.index(u.reg_read(x.UC_X86_REG_R9))
+                row.setdefault("searches",[]).append([i,u.reg_read(x.UC_X86_REG_R8D),
+                                                     int(caller in (0xb5ec88,0xb5ecd1))])
+            elif "budget" not in row:
+                # The combined master lists are already needed by this
+                # step's solver, before narrowphase refreshes them.
+                a,b = [self.solver_islands.index(u.reg_read(reg)) for reg in (x.UC_X86_REG_RBX,x.UC_X86_REG_RDI)]
+                row["consolidation"] = [a,b]
+                self.patches[a].extend(self.patches[b])
+                self.patches[b] = []
+        for r in (0xc12900,0xb62160,0xb5ef36):
+            stack.callback(native.u.hook_del,native.u.hook_add(UC_HOOK_CODE,watch,begin=base+r,end=base+r))
+
+
 class StorageRegistration(MixedRegistration):
     """Relocate actual B82800 master and slave arrays during discovery.
     Start with borrowed buffers, then use the exact-size scratch heap."""

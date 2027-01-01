@@ -8416,15 +8416,26 @@ internal static class NativeComparison
             ? (JointRagdoll)topology.Active[0].Key : null;
         public int Lead => Joined == null ? -1 : Array.IndexOf(handles,topology!.Active[0].Bodies[0])/4;
         private readonly List<(int A,int B,ushort[] Features,int Delay,ContactHistory[] History)> warped = [];
-        public void Maintain(JsonElement pass, Action<string, double, double, double> check)
+        private readonly List<int> searches = [], consolidation = [];
+        public void Maintain(JsonElement pass, Action<string, double, double, double> check, PhysicsSelection? selection = null)
         {
             if (pass.TryGetProperty("maintenance",out var expected))
             {
                 var previous = Joined;
                 int visited = 0;
                 bool any = pass.TryGetProperty("checks",out var checks);
-                topology!.SplitActive(true,visit:i =>
-                    check("B608C0 live split visit",i.Slot,checks[visited++].GetInt32(),0));
+                void Visit(RigidIsland<object> i) => check("B608C0 live split visit",i.Slot,checks[visited++].GetInt32(),0);
+                if (selection is { } current)
+                {
+                    int count = 0;
+                    bool mapped = pass.TryGetProperty("remap",out var remap);
+                    topology!.SplitJoints(current,Visit,map =>
+                    {
+                        foreach (int id in map) check("C12900 joint grouping",id,remap[count++].GetInt32(),0);
+                    });
+                    if (count != (mapped ? remap.GetArrayLength() : 0)) throw new InvalidDataException("Joint remapping.");
+                }
+                else topology!.SplitActive(true,visit:Visit);
                 if (visited != (any ? checks.GetArrayLength() : 0) ||
                     topology.Active.Count+topology.Inactive.Count != expected.GetArrayLength())
                     throw new InvalidDataException("Island maintenance traversal.");
@@ -8617,7 +8628,14 @@ internal static class NativeComparison
             }
             if (join || rigs[0].TryGetProperty("sleep",out _))
             {
-                topology = new(agents!);
+                int Driver(RigidIsland<object> i) => Array.IndexOf(handles,i.Bodies[0])/4;
+                bool grouped = spec.TryGetProperty("minimum",out var minimum);
+                topology = new(agents!)
+                {
+                    MinimumIslandSize = grouped ? minimum.GetInt32() : 0,
+                    Searching = grouped ? (i,size,wake) => searches.AddRange([Driver(i),size,wake ? 1 : 0]) : null,
+                    Consolidating = grouped ? (a,b) => consolidation.AddRange([Driver(a),Driver(b)]) : null
+                };
                 for (int i = 0; i < islands.Length; i++)
                     topology.Add(islands[i],handles[(4*i)..(4*i+4)],new(spec.TryGetProperty("separate",out _) ? 768 : 0,0x900,0,128,3),flags32:5);
             }
@@ -8715,6 +8733,19 @@ internal static class NativeComparison
             int Count(string key) => pass.TryGetProperty(key,out var v) ? v.GetArrayLength() : 0;
             if (topology != null)
             {
+                if (topology.MinimumIslandSize > 0)
+                {
+                    int pos = 0;
+                    if (pass.TryGetProperty("searches",out var calls))
+                        foreach (var call in calls.EnumerateArray())
+                            Match("B62160 joint search",call,searches[pos++],searches[pos++],searches[pos++]);
+                    if (pos != searches.Count || Count("consolidation") != consolidation.Count)
+                        throw new InvalidDataException("Joint consolidation count.");
+                    if (consolidation.Count > 0)
+                        Match("B5EF36 joint consolidation",pass.GetProperty("consolidation"),consolidation.ToArray());
+                    searches.Clear();
+                    consolidation.Clear();
+                }
                 int drained = 0;
                 SweepPair<object> current = default;
                 void Merge(RigidIsland<object> a,RigidIsland<object> b) =>
@@ -9088,6 +9119,7 @@ internal static class NativeComparison
     {
         private readonly RigidIslands<object> world;
         private PhysicsSelection selection;
+        public PhysicsSelection Selection => selection;
         private readonly JointRagdoll[] drivers;
         private readonly object[] roots;
         private readonly List<(int,int)> offers = [], requests = [];
@@ -9676,7 +9708,7 @@ internal static class NativeComparison
                         listener.Before(physicsWorld, step.Fraction, step.Delta, Before);
                         if (sleeping != null)
                         {
-                            if (step.Delta > 0) bodySweep?.Maintain(pass,check);
+                            if (step.Delta > 0) bodySweep?.Maintain(pass,check,sleeping.Selection);
                             sleeping.Step(step,pass,CheckIsland);
                             if (step.Delta > 0) bodySweep?.Update(pass,check,step,sleeping);
                             for (int i = 0; i < islands!.Length; i++)
@@ -11781,6 +11813,7 @@ internal static class NativeComparison
         RagdollManagerCases(data.GetProperty("sleepingBridge"), Check);
         RagdollManagerCases(data.GetProperty("sleepingPair"), Check);
         RagdollManagerCases(data.GetProperty("sleepingSeparate"), Check);
+        RagdollManagerCases(data.GetProperty("groupedRigs"), Check);
         RagdollManagerCases(data.GetProperty("jointReports"), Check);
         RagdollManagerCases(data.GetProperty("contactLive"), Check);
         RagdollManagerCases(data.GetProperty("contactCallbacks"), Check);
@@ -12256,7 +12289,7 @@ internal static class NativeComparison
         Console.WriteLine($"PE {data.GetProperty("sha256")}");
         foreach (var (key, stat) in stats)
             Console.WriteLine($"{key}: {stat.Count} comparisons, peak error {stat.Peak:G6}");
-        return stats.Count == (stock ? 1028 : 1006) && stats.All(s => s.Value.Count > 0 &&
+        return stats.Count == (stock ? 1031 : 1009) && stats.All(s => s.Value.Count > 0 &&
             s.Value.Peak < (s.Key == "composed clocks" ? 1e-5 : 2e-6)) ? 0 : 1;
     }
 
