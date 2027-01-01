@@ -16,7 +16,8 @@ public readonly record struct ProxyCastHit(int SurfaceId, Vector3 Position, Vect
 /// callbacks; the proxy matches contacts by geometry and velocity.</summary>
 public readonly record struct ProxyContact(int SurfaceId, ProxyPoint Point);
 
-internal sealed class ProxyContacts(float sensitivity, IReadOnlyList<ProxyContact>? previous)
+internal sealed class ProxyContacts(float sensitivity, IReadOnlyList<ProxyContact>? previous,
+    ProxyCollectorHistory? history)
 {
     private readonly List<ProxyContact> manifold = previous == null ? [] : [.. previous];
     private readonly List<ProxyContact> near = [];
@@ -80,6 +81,7 @@ internal sealed class ProxyContacts(float sensitivity, IReadOnlyList<ProxyContac
             if (hit.Hits.Separation is float gap)
             {
                 if (!start || !float.IsFinite(gap)) throw new InvalidDataException("Invalid start separation.");
+                history?.Add(new(hit.SurfaceId, hit.Position, hit.Normal, gap), 1, (uint)hit.Layer);
                 near.Add(new(hit.SurfaceId, point with { Distance = gap }));
             }
             if (hit.Hits.Fraction is float f)

@@ -146,6 +146,7 @@ class Native:
                                             ("hkpSphereCapsuleAgent", 0x1a1a370, 5, 0xcc1d30),
                                             ("hkpClosestCdPointCollector", 0x19568f0, 1, 0xb3b650),
                                             ("bhkCharacterPointCollector", 0x1a96730, 1, 0x10dd570),
+                                            ("bhkCharacterPointCollector", 0x1a96730, 2, 0x10dd880),
                                             ("hkpSphereShape", 0x19e7178, 7, 0xb3a9c0),
                                             ("hkpSphereShape", 0x19e7178, 8, 0xb3a9f0),
                                             ("hkp3AxisSweep", 0x1a0ff38, 5, 0xc08250),
@@ -343,6 +344,10 @@ class Native:
                            (0x1098f53, 0xb9d340), (0xb9d4aa, 0xba1790), (0xb9d66c, 0xba0990),
                            (0x1097be5, 0x1067e90), (0x1097e5a, 0x1067d50), (0x1097e8f, 0x1066110),
                            (0x1098db9, 0xb9d280), (0xb9d296, 0xb9e4e0), (0xb9f66a, 0xb65eb0),
+                           (0x1098d8f, 0x10dd3d0), (0x1098dc1, 0x10dd8a0), (0x1098dcc, 0x10dd460),
+                           (0x10dd6b5, 0xaa26b0), (0x10dd6de, 0xce0a20), (0x10dd9fe, 0xaa2770),
+                           (0x10dda5e, 0xce0980), (0x10dd504, 0xce1470), (0x10de0cc, 0xce1250),
+                           (0x10de115, 0xce12e0), (0xce13d0, 0x10c1d0), (0x10c229, 0x15a97f2),
                            (0xb9efee, 0xba0990), (0xb9f465, 0xba0ae0), (0xb9f058, 0xb9ffa0),
                            (0xb9eb14, 0xb3a110), (0xb9f1da, 0xb3a110), (0x7e9969, 0x7e9810),
                            (0xb9fac9, 0xba18f0), (0xb9fc64, 0xba06a0), (0xb9fd5d, 0xba06a0),
@@ -775,7 +780,7 @@ class Native:
                        (0x1096000, 0x1099000), (0x1a89000, 0x1a8a000), (0x1a96000, 0x1a97000),
                        (0x109a000, 0x109c000), (0xc03000, 0xc05000),
                        (0x21a3000, 0x21a4000),
-                       (0x10dd000, 0x10de000), (0xce1000, 0xce2000), (0x3ff000, 0x400000),
+                       (0x10dd000, 0x10df000), (0xce1000, 0xce2000), (0x3ff000, 0x400000),
                        (0x1067000, 0x1069000),
                        (0x1063000, 0x1064000), (0x1099000, 0x109a000), (0x1868000, 0x1869000),
                        (0x10c9000, 0x10cb000), (0x10a0000, 0x10a1000), (0x1a8a000, 0x1a8b000),
@@ -1164,6 +1169,8 @@ def collect(native, args, output):
     result["solidCorners"] = list(native_proxy.integration(native, multiple=True, solid=True))
     result["negativeCasts"] = list(native_proxy.integration(native, multiple=True, solid=True, grazing=True))
     result["capsuleCorners"] = list(native_proxy.integration(native, multiple=True, solid=True, capsules=True))
+    from native_collector import histories
+    result["collectorHistory"] = list(histories(native))
     result["capsulePairs"] = list(linear_casts(native, "capsules"))
     result["sphereCapsules"] = list(linear_casts(native, "sphereCapsule"))
     result["capsuleBoxSeeds"] = list(capsule_box_seeds(native))

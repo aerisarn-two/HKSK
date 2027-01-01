@@ -85,6 +85,8 @@ public sealed record ProxyScene(Vector3 Gravity, Func<ProxySweep, IEnumerable<Pr
     public FootRayScene? LocalRays { get; init; }
     /// <summary>When set, use the attached agents instead of Cast.</summary>
     public ProxyBroadphase? Broadphase { get; init; }
+    /// <summary>Optional persistent start-contact history for this controller.</summary>
+    public ProxyCollectorHistory? History { get; init; }
 
     internal void Store(QuadrupedBody body, Matrix4x4 frame, bool full)
     {
@@ -223,7 +225,7 @@ public sealed record QuadrupedProxy(QuadrupedBody Body, Matrix4x4 Phantom, Vecto
             supported = dispatch.Supported;
             var integration = ProxyIntegration.Step(settings, phantom.Translation, dispatch.State.Motion.Velocity,
                 old, plan.StepDelta, Body.Sensitivity, cast, !plan.Still, frame.QuickSim, CanStep,
-                manifold, Observe, orientation, controller.Mode);
+                manifold, Observe, orientation, controller.Mode, history: scene.History);
             steps[i] = new(refresh, contact, dispatch, integration, Enumerable.Range(0, 4).Select(orientation!.Height).ToArray());
             var last = integration.Advances[^1];
             contact = contact with

@@ -477,6 +477,7 @@ def proxy_scene(native, quad):
     own_tls = not any(lo <= tls <= hi for lo, hi, _ in u.mem_regions())
     if own_tls:
         u.mem_map(tls, 4096)
+        put(tls+0xc98, "I", 2)
     hooks = []
     saved = bytes(u.mem_read(STUB+32, 8))
     atan = base+0x17c8e50
@@ -658,24 +659,18 @@ def integration(native, multiple=False, rotating=False, quad=False, solid=False,
                 outputs.append(read(u.reg_read(x.UC_X86_REG_RBP)+0x30, "3f4x3f4xf"))
         if solid:
             from native_linear import dispatcher, corner_world
+            from native_collector import history_heap, snapshot
             assert multiple and not rotating and not quad
             table = dispatcher(native, shared)
+            shared.enter_context(history_heap(native, ctx))
+            persistent = controller+0x350
             seed = 0
             def trace(u, at, size, _):
                 dst = u.reg_read(x.UC_X86_REG_RDX)
-                if at == base+0x1098d94:
-                    # Preallocated bhkCharacterPointCollector history, up
-                    # to four bodies in each of the two separate arrays.
-                    temp = u.reg_read(x.UC_X86_REG_RSP)+0x50
-                    put(temp+0x228, "QI", arena+0x5400, 4)
-                elif at == base+0x10dd504:
-                    ptr = u.reg_read(x.UC_X86_REG_RCX)
-                    assert read(ptr, "Q")[0] == arena+0x5400
-                    put(ptr, "QI", 0, 0)
-                    u.reg_write(x.UC_X86_REG_RIP, at+size)
-                elif at == base+0xb661d0:
+                if at == base+0xb661d0:
                     collector = u.reg_read(x.UC_X86_REG_R9)
                     near, = read(u.reg_read(x.UC_X86_REG_RSP)+40, "Q")
+                    assert near in (0, persistent) and collector != persistent
                     casts.append(dict(query=(bool(near), read(dst, "3f"), read(u.reg_read(x.UC_X86_REG_R8), "3f")),
                                       limit=read(collector+8, "f")[0], agents=[], hits=[]))
                     collectors[:] = [near, collector]
@@ -689,7 +684,7 @@ def integration(native, multiple=False, rotating=False, quad=False, solid=False,
                 else:
                     target = collectors.index(u.reg_read(x.UC_X86_REG_RCX))
                     casts[-1]["hits"].append((target, (read(dst+56, "Q")[0]-body-32)//0x400, read(dst, "3f4x4f")))
-            for r in (0x1098d94, 0x10dd504, 0xb661d0, 0xb6f9f0, 0xcc1d30, 0x10dd570):
+            for r in (0xb661d0, 0xb6f9f0, 0xcc1d30, 0x10dd570):
                 hooks.append(u.hook_add(UC_HOOK_CODE, trace, begin=base+r, end=base+r))
         for at in (stub+16, base+0x1067e90, base+0xc2cf30, base+0xb9f004, base+0xb9f488):
             hooks.append(u.hook_add(UC_HOOK_CODE, observe, begin=at, end=at))
@@ -759,8 +754,10 @@ def integration(native, multiple=False, rotating=False, quad=False, solid=False,
             if solid:
                 stores, collectors = [], []
                 if not frame:
+                    if seed:
+                        native.call(0x10dd460, persistent)
+                        native.call(0x10dd3d0, persistent, 0)
                     stack.close()
-                    put(controller+0x350+0x228, "QI4xI", arena+0x5000, 4, 0)
                     spec = corner_world(native, ctx, stack, seed, origin, surfaces, table,
                                         grazing=grazing, capsules=capsules)
                     seed += 1
@@ -788,6 +785,8 @@ def integration(native, multiple=False, rotating=False, quad=False, solid=False,
                 scene = dict(frame=frame, surfaces=surfaces, sensitivity=sensitivity, probes=probes, refreshed=refreshed)
                 if solid:
                     scene["stores"] = stores
+                    if capsules:
+                        scene["history"] = snapshot(read, persistent, body, 0x400)
                     if not frame:
                         scene["solid"] = spec
                 if rotating:
@@ -807,6 +806,8 @@ def integration(native, multiple=False, rotating=False, quad=False, solid=False,
                        **scene, moving=moving, advances=advances,
                        casts=casts, inputs=inputs, outputs=outputs, result=read(phantom+0x120, "3f"),
                        final=read(proxy+0x60, "3f4x3f"), fast=bool(read(controller+0x598, "B")[0]))
+        if solid:
+            native.call(0x10dd460, persistent)
 
 
 def rotation(native):

@@ -19,8 +19,10 @@ def stride(native, jumping=False, actor_call=False, impulses=False, attached=Fal
             raise ValueError("Core penetration requires the solid stride fixture")
         if solid:
             from native_linear import dispatcher
+            from native_collector import history_heap
             assert attached and jumping and not actor_call and not impulses
             dispatch = dispatcher(native, shared)
+            shared.enter_context(history_heap(native, scene))
             # Keep proxy_scene's GS:[58] TLS; CC5310 also probes GS:[10].
             native.movement.put(scene.arena+0x10, "Q", 0x100000)
         yield from with_materials(native, run(native, scene, jumping, step, impulses, attached=attached,
@@ -93,14 +95,6 @@ def run(native, scene, jumping, step, impulses, worker=None, attached=False, dis
                 near, = read(u.reg_read(x.UC_X86_REG_RSP)+40, "Q")
                 casts.append((bool(near), read(dst, "3f"), read(u.reg_read(x.UC_X86_REG_R8), "3f")))
                 collectors[:] = [near, u.reg_read(x.UC_X86_REG_R9)]
-            elif rva == 0x1098d94:
-                temp = u.reg_read(x.UC_X86_REG_RSP)+0x50
-                put(temp+0x228, "QI", arena+0x4e00, 4)
-            elif rva == 0x10dd504:
-                ptr = u.reg_read(x.UC_X86_REG_RCX)
-                assert read(ptr, "Q")[0] == arena+0x4e00
-                put(ptr, "QI", 0, 0)
-                u.reg_write(x.UC_X86_REG_RIP, at+size)
             elif rva == 0x10dd570:
                 kind = collectors.index(u.reg_read(x.UC_X86_REG_RCX))
                 hits.append((len(agents)-1, kind, bodies.index(read(dst+56, "Q")[0]-32), read(dst, "3f4x4f")))
@@ -210,7 +204,7 @@ def run(native, scene, jumping, step, impulses, worker=None, attached=False, dis
                 u.reg_write(x.UC_X86_REG_RIP, stub+17)
         extra_hooks = (stub+144, base+0xb661d0, base+0xb6f9f0, base+0x1096bd0, base+0x1096df3) if attached else ()
         if dispatch:
-            extra_hooks += tuple(base+r for r in (0x1098d94, 0x10dd504, 0x10dd570, 0xcc1d30, 0xcc2a58,
+            extra_hooks += tuple(base+r for r in (0x10dd570, 0xcc1d30, 0xcc2a58,
                                                   0xc97d30, 0xc9671b, 0xb669e4, 0xcc3320))
         for at in (stub+16, stub+64, *extra_hooks, *(base+r for r in (0x10c9ca0, 0x1067e90, 0x1098c90, 0x106591f,
                                                         0x6b21b0, 0x2f60c0, 0xcca610, 0xcc95d0, 0x2f5860, 0x685a30))):
@@ -258,7 +252,9 @@ def run(native, scene, jumping, step, impulses, worker=None, attached=False, dis
             put(proxy+0x200, "8fQi4xQi", 0, 0, .95, 0, *UP, .05, phantom+0x20, -1, body+0x20, -1)
             if dispatch:
                 put(proxy+0x208, "f", 1.2)
-                put(c+0x350+0x228, "QI4xI", arena+0x4c00, 4, 0)
+                if i:
+                    native.call(0x10dd460, c+0x350)
+                    native.call(0x10dd3d0, c+0x350, 0)
             put(proxy+0x60, "8f", *ZERO, 0, *ZERO, 0)
             put(phantom+0xf0, "16f", 1, 0, 0, 0, 0, 1, 0, 0, 0, 0, 1, 0, 0, 0, 1.25, 0)
             if worker:
@@ -365,7 +361,9 @@ def run(native, scene, jumping, step, impulses, worker=None, attached=False, dis
                            **extra, yaw=yaw, force=force, fractions=fractions, checks=checks, casts=casts, steps=steps,
                            probes=probes, rays=rays, tests=tests, event=events[0], actor=read(actor+0x54, "3f"),
                            basis=read(phantom+0xf0, "3f4x3f4x3f"), tilt=read(c+0x24c, "3f"),
-                           timers=read(c+0x224, "3f"), material=read(c+0x304, "II"))
+                            timers=read(c+0x224, "3f"), material=read(c+0x304, "II"))
+        if dispatch:
+            native.call(0x10dd460, c+0x350)
     finally:
         attachment.close()
         for at, value in saved:

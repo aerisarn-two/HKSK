@@ -86,7 +86,7 @@ public static class ProxyIntegration
         bool moving, bool quick = false, Func<ProxyContact, bool>? canStep = null,
         IReadOnlyList<ProxyContact>? previous = null, Action<ProxyContact>? onSupport = null,
         QuadrupedTilt? orientation = null, ControllerMode mode = ControllerMode.Grounded,
-        ControllerMode previousMode = ControllerMode.Grounded)
+        ControllerMode previousMode = ControllerMode.Grounded, ProxyCollectorHistory? history = null)
     {
         if (!(delta > 1.1920929e-7f) || !float.IsFinite(delta) || !float.IsFinite(position.LengthSquared()) ||
             !float.IsFinite(previousDisplacement.LengthSquared()) || !float.IsFinite(velocity.LengthSquared()) ||
@@ -94,7 +94,7 @@ public static class ProxyIntegration
             throw new InvalidDataException("Invalid proxy integration input.");
         if (previous != null)
             foreach (var contact in previous) ProxyContacts.Validate(contact.Point);
-        var manifold = new ProxyContacts(sensitivity, previous);
+        var manifold = new ProxyContacts(sensitivity, previous, history);
         float speed2 = Dot(velocity, velocity);
         bool fast = speed2 > 500;
         float minimum = speed2 == 0 ? 0 : ReciprocalRoot(speed2) * settings.KeepDistance * .5f;
@@ -150,6 +150,7 @@ public static class ProxyIntegration
                 OrientationAnchors = orientation == null ? [] : orientation.Anchors.ToArray()
             });
         }
+        history?.Finish();
         return new(position, advances[^1].Solve.Velocity, previousDisplacement, remaining, fast, advances.ToArray());
     }
 }

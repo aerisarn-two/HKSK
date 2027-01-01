@@ -6225,6 +6225,54 @@ internal static class NativeComparison
         }
     }
 
+    private static ProxyCollectorPoint HistoryPoint(JsonElement row, int id, int offset) =>
+        new(id, SweepVector(row, offset), SweepVector(row, offset+3), row[offset+6].GetSingle(),
+            row[offset+7].GetUInt32(), row[offset+8].GetUInt32());
+
+    private static void CheckHistory(ProxyCollectorHistory history, JsonElement snapshot)
+    {
+        var expected = snapshot[1].EnumerateArray().Select(row =>
+            new ProxyTouch(HistoryPoint(row, row[0].GetInt32(), 2), (ProxyTouchState)row[1].GetInt32()));
+        if (history.Capacity != snapshot[0].GetInt32() || !history.Entries.SequenceEqual(expected))
+            throw new InvalidDataException($"Collector {history.Capacity}: {string.Join("; ", history.Entries)} vs {snapshot}");
+    }
+
+    private static void CollectorCases(JsonElement cases, Action<string, double, double, double> check)
+    {
+        List<ProxyTouch> calls = [];
+        ProxyCollectorHistory history = null!;
+        JsonElement layers = default;
+        bool enabled = false;
+        foreach (var row in cases.EnumerateArray())
+        {
+            if (row.GetProperty("frame").GetInt32() == 0)
+                history = new() { ListenerFilter = id => enabled ? layers[id].GetUInt32() : null, Notify = calls.Add };
+            calls.Clear();
+            enabled = row.GetProperty("enabled").GetBoolean();
+            layers = row.GetProperty("layers");
+            var accepted = row.GetProperty("accepted").EnumerateArray().Select(v => v.GetInt32()).ToHashSet();
+            int i = 0;
+            foreach (var offer in row.GetProperty("offers").EnumerateArray())
+            {
+                var point = HistoryPoint(offer, offer[0].GetInt32(), 1);
+                bool result = history.Add(point, offer[10].GetInt32(), offer[11].GetUInt32());
+                check("10DD570 point acceptance", result ? 1 : 0, accepted.Contains(i++) ? 1 : 0, 0);
+            }
+            CheckHistory(history, row.GetProperty("before"));
+            history.Finish();
+            CheckHistory(history, row.GetProperty("after"));
+            var expected = row.GetProperty("calls").EnumerateArray().Select(c =>
+                new ProxyTouch(HistoryPoint(c, c[1].GetInt32(), 2), (ProxyTouchState)c[0].GetInt32()));
+            if (!calls.SequenceEqual(expected)) throw new InvalidDataException($"History callbacks: {row}");
+            int id = 0;
+            foreach (var count in row.GetProperty("refs").EnumerateArray())
+            {
+                check("10DD8A0 retained bodies", history.Entries.Count(e => e.Point.BodyId == id), count.GetInt32(), 0);
+                id++;
+            }
+        }
+    }
+
     private static void CornerCases(JsonElement cases, Action<string, double, double, double> check)
     {
         static Vector3 V(JsonElement v, int i = 0) => new(v[i].GetSingle(), v[i+1].GetSingle(), v[i+2].GetSingle());
@@ -6234,11 +6282,13 @@ internal static class NativeComparison
         ControllerTilt tilt = default;
         Vector3 origin = default;
         SolidCorners? solid = null;
+        ProxyCollectorHistory? history = null;
         foreach (var test in cases.EnumerateArray())
         {
             bool first = test.GetProperty("frame").GetInt32() == 0;
             if (first) origin = V(test.GetProperty("position"));
             if (first) solid = test.TryGetProperty("solid", out var spec) ? new(spec, origin) : null;
+            if (first) history = test.TryGetProperty("history", out _) ? new() : null;
             var surfaces = test.GetProperty("surfaces");
             bool rotating = test.TryGetProperty("rotations", out var rotations);
             var start = first ? origin : previous.Position;
@@ -6289,11 +6339,17 @@ internal static class NativeComparison
                 first ? V(test.GetProperty("old")) : previous.PreviousDisplacement, dt,
                 test.GetProperty("sensitivity").GetSingle(), Cast, test.GetProperty("moving").GetBoolean(),
                 test.GetProperty("quick").GetBoolean(), Step, first ? null : previous.Advances[^1].Manifold,
-                quad == null ? null : quad.Observe, quad?.Orientation);
+                quad == null ? null : quad.Observe, quad?.Orientation, history: history);
             if (calls != casts.GetArrayLength() || !probes.SequenceEqual(test.GetProperty("probes").EnumerateArray().Select(p => p.GetInt32())))
                 throw new InvalidDataException($"Corner probes: {test}, managed {string.Join(", ", probes)}");
             CompareIntegration(test, result, true, check);
             solid?.Store(result.Position, test.GetProperty("stores"));
+            if (history != null)
+            {
+                var snapshot = test.GetProperty("history");
+                CheckHistory(history, snapshot);
+                check("1098DC1 start history", history.Entries.Count, snapshot[1].GetArrayLength(), 0);
+            }
             if (quad != null) tilt = quad.Verify(result, first ? null : tilt, dt, check);
             previous = result;
         }
@@ -6810,6 +6866,7 @@ internal static class NativeComparison
         CornerCases(data.GetProperty("solidCorners"), Check);
         CornerCases(data.GetProperty("negativeCasts"), Check);
         CornerCases(data.GetProperty("capsuleCorners"), Check);
+        CollectorCases(data.GetProperty("collectorHistory"), Check);
         LinearCastCases(data.GetProperty("capsulePairs"), Check);
         LinearCastCases(data.GetProperty("sphereCapsules"), Check);
         CapsuleBoxSeeds(data.GetProperty("capsuleBoxSeeds"), Check);
@@ -7997,7 +8054,7 @@ internal static class NativeComparison
         Console.WriteLine($"PE {data.GetProperty("sha256")}");
         foreach (var (key, stat) in stats)
             Console.WriteLine($"{key}: {stat.Count} comparisons, peak error {stat.Peak:G6}");
-        return stats.Count == (stock ? 747 : 725) && stats.All(s => s.Value.Count > 0 &&
+        return stats.Count == (stock ? 750 : 728) && stats.All(s => s.Value.Count > 0 &&
             s.Value.Peak < (s.Key == "composed clocks" ? 1e-5 : 2e-6)) ? 0 : 1;
     }
 
