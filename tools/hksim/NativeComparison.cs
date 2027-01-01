@@ -3779,6 +3779,86 @@ internal static class NativeComparison
             Reference(history[0]), Reference(history[1]));
     }
 
+    private static SolverVelocities[] SolveRows(JsonElement group, VelocityAccumulator[] bodies,
+        Action<string, double, double, double> check)
+    {
+        var solver = group.GetProperty("solver");
+        var loop = new SolverIteration(solver.GetProperty("steps").GetInt32(), SweepVector(solver.GetProperty("gravity")),
+            solver.GetProperty("threshold").GetSingle(), solver.GetProperty("scale").GetSingle(),
+            solver.GetProperty("inverse").GetSingle());
+        var rows = group.GetProperty("rows");
+        var states = new SolverVelocities[bodies.Length];
+        var damping = new SolverDamping[bodies.Length];
+        for (int i = 0; i < bodies.Length; i++)
+        {
+            var d = solver.GetProperty("classes")[bodies[i].DeactivationClass ?? 0];
+            damping[i] = new(d[0].GetSingle(), d[1].GetSingle(), d[2].GetSingle(), d[3].GetSingle());
+            states[i] = loop.Begin(bodies[i], out var orientation);
+            if (i == 0) continue;
+            var q = rows[i-1].GetProperty("orientation");
+            if (orientation != new Quaternion(SweepVector(q), q[3].GetSingle()))
+                throw new InvalidDataException($"Core orientation {i}: {orientation} vs {q}.");
+            check("C1365B core orientation", orientation.W, q[3].GetSingle(), 0);
+        }
+
+        List<(int First, int Second, AngularJacobian Row)> constraints = [];
+        List<AngularImpulse> scratch = [];
+        int repeats = 0;
+        if (group.TryGetProperty("groups", out var groups))
+        {
+            repeats = group.GetProperty("repeats").GetInt32();
+            foreach (var header in groups.EnumerateArray())
+            foreach (var row in header.GetProperty("rows").EnumerateArray())
+            {
+                var axes = row.GetProperty("axes");
+                var e = row.GetProperty("extra").Deserialize<float[]>()!;
+                var r = row.GetProperty("initial").Deserialize<float[]>()!;
+                constraints.Add((header.GetProperty("first").GetInt32(), header.GetProperty("second").GetInt32(),
+                    new(row.GetProperty("op").GetByte(), SweepVector(axes), SweepVector(axes, 4),
+                        axes[3].GetSingle(), axes[7].GetSingle(), e.ElementAtOrDefault(0), e.ElementAtOrDefault(1),
+                        e.ElementAtOrDefault(2), e.ElementAtOrDefault(3), e.ElementAtOrDefault(4))));
+                scratch.Add(new(r[0], r.Length > 1 ? r[1] : 1, r.ElementAtOrDefault(2)));
+            }
+        }
+        for (int k = 0; k < loop.Steps; k++)
+        {
+            for (int pass = 0; pass < repeats; pass++)
+            {
+                var expected = group.GetProperty("passes")[k*repeats+pass];
+                var results = expected.GetProperty("results");
+                int slot = 0;
+                for (int j = 0; j < constraints.Count; j++)
+                {
+                    var (a,b,row) = constraints[j];
+                    var actual = scratch[j] = row.Apply(ref states[a], ref states[b], bodies[a].Inverse,
+                        bodies[b].Inverse, scratch[j], pass == 0, group.GetProperty("damping").GetSingle(), loop.InverseScale);
+                    AngularImpulse observed = new(results[slot++].GetSingle(), row.Opcode >= 14 ? results[slot++].GetSingle() : 1,
+                        row.Opcode == 15 ? results[slot++].GetSingle() : 0);
+                    if (actual != observed)
+                        throw new InvalidDataException($"Angular {k}:{pass}:{j} {row}: {actual} vs {observed}.");
+                    check("C136C0 angular impulses", actual.Total, observed.Total, 0);
+                }
+                if (slot != results.GetArrayLength()) throw new InvalidDataException("Mismatched angular scratch length.");
+                for (int i = 0; i < states.Length; i++)
+                {
+                    var v = SweepVector(expected.GetProperty("velocities")[i]);
+                    if (states[i].Angular != v) throw new InvalidDataException($"Angular velocity {k}:{pass}:{i}.");
+                    check("C16813 angular velocities", states[i].Angular.Z, v.Z, 0);
+                }
+            }
+            for (int i = 0; i < states.Length; i++)
+            {
+                var state = states[i] = loop.End(bodies[i], damping[i], k, states[i]);
+                if (i == 0) continue;
+                var r = rows[i-1].GetProperty("iterations")[k];
+                SolverVelocities observed = new(SweepVector(r), SweepVector(r, 3), SweepVector(r, 6), SweepVector(r, 9));
+                if (state != observed) throw new InvalidDataException($"Solver step {i}:{k}: {state} vs {observed}.");
+                check("C16884 solver iteration", state.SumLinear.Z, observed.SumLinear.Z, 0);
+            }
+        }
+        return states;
+    }
+
     private static void AccumulatorCases(JsonElement cases, Action<string, double, double, double> check)
     {
         int index = 0;
@@ -3807,6 +3887,7 @@ internal static class NativeComparison
             PhysicsSelection selection = new(flags[0].GetByte(), flags[1].GetByte(), 0);
             Compare(VelocityAccumulator.Fixed, group.GetProperty("fixed"));
             int minimum = int.MaxValue;
+            List<(SolverMotion Motion, FreeMotionSettings Settings, JsonElement Row)> batch = [];
             foreach (var row in group.GetProperty("rows").EnumerateArray())
             {
                 var f = row.GetProperty("factors");
@@ -3821,33 +3902,20 @@ internal static class NativeComparison
                 var damped = row.GetProperty("damped");
                 if (input.Damped.Linear != SweepVector(damped) || input.Damped.Angular != SweepVector(damped, 3))
                     throw new InvalidDataException($"Solver damping {index}.");
+                batch.Add((input, settings, row));
+            }
+            var solved = group.TryGetProperty("solver", out _)
+                ? SolveRows(group, [VelocityAccumulator.Fixed, .. batch.Select(b => b.Motion.Accumulator!.Value)], check) : null;
+            int slot = 0;
+            foreach (var (input, settings, row) in batch)
+            {
                 var final = row.GetProperty("final");
                 var sums = row.GetProperty("sums");
-                SolverVelocities ReadVelocity(JsonElement r) =>
-                    new(SweepVector(r), SweepVector(r, 3), SweepVector(r, 6), SweepVector(r, 9));
                 SolverVelocities velocities = new(SweepVector(final), SweepVector(final, 3), SweepVector(sums), SweepVector(sums, 3));
-                if (group.TryGetProperty("solver", out var solver))
+                if (solved != null)
                 {
-                    var loop = new SolverIteration(solver.GetProperty("steps").GetInt32(), SweepVector(solver.GetProperty("gravity")),
-                        solver.GetProperty("threshold").GetSingle(), solver.GetProperty("scale").GetSingle(),
-                        solver.GetProperty("inverse").GetSingle());
-                    var body = input.Accumulator!.Value;
-                    var d = solver.GetProperty("classes")[body.DeactivationClass ?? 0];
-                    SolverDamping damping = new(d[0].GetSingle(), d[1].GetSingle(), d[2].GetSingle(), d[3].GetSingle());
-                    var state = loop.Begin(body, out var orientation);
-                    var q = row.GetProperty("orientation");
-                    if (orientation != new Quaternion(SweepVector(q), q[3].GetSingle()))
-                        throw new InvalidDataException($"Core orientation {index}: {orientation} vs {q}.");
-                    check("C1365B core orientation", orientation.W, q[3].GetSingle(), 0);
-                    for (int k = 0; k < loop.Steps; k++)
-                    {
-                        state = loop.End(body, damping, k, state);
-                        var observed = ReadVelocity(row.GetProperty("iterations")[k]);
-                        if (state != observed) throw new InvalidDataException($"Solver step {index}:{k}: {state} vs {observed}.");
-                        check("C16884 solver iteration", state.SumLinear.Z, observed.SumLinear.Z, 0);
-                    }
-                    if (state != velocities) throw new InvalidDataException($"Solver output {index}.");
-                    velocities = state;
+                    if (solved[++slot] != velocities) throw new InvalidDataException($"Solver output {index}.");
+                    velocities = solved[slot];
                 }
                 var (next, inactive) = input.WriteBack(settings, step, selection, velocities);
                 var expected = ReadFree(row.GetProperty("result"));
@@ -9479,6 +9547,7 @@ internal static class NativeComparison
         FreeMotionCases(data.GetProperty("freeWorld"), Check);
         AccumulatorCases(data.GetProperty("accumulators"), Check);
         AccumulatorCases(data.GetProperty("solverSteps"), Check);
+        AccumulatorCases(data.GetProperty("angularRows"), Check);
         RigidDriveCases(data.GetProperty("rigidDrive"), Check);
         RigidControllerCases(data.GetProperty("rigidControllers"), Check);
         ReactivationCases(data.GetProperty("reactivate"), Check);
@@ -9918,7 +9987,7 @@ internal static class NativeComparison
         Console.WriteLine($"PE {data.GetProperty("sha256")}");
         foreach (var (key, stat) in stats)
             Console.WriteLine($"{key}: {stat.Count} comparisons, peak error {stat.Peak:G6}");
-        return stats.Count == (stock ? 863 : 841) && stats.All(s => s.Value.Count > 0 &&
+        return stats.Count == (stock ? 865 : 843) && stats.All(s => s.Value.Count > 0 &&
             s.Value.Peak < (s.Key == "composed clocks" ? 1e-5 : 2e-6)) ? 0 : 1;
     }
 

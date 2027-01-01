@@ -1280,6 +1280,7 @@ def collect(native, args, output):
     from native_rigid import hierarchy, controllers, free_motion, accumulators
     result["accumulators"] = list(accumulators(native))
     result["solverSteps"] = list(accumulators(native, solve=True))
+    result["angularRows"] = list(accumulators(native, solve=True, angular=True))
     result["freeMotion"] = list(free_motion(native))
     result["thinMotion"] = list(free_motion(native, thin=True))
     result["freeWorld"] = list(free_motion(native, timed=True))

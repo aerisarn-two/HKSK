@@ -13,9 +13,41 @@ def motion_state(get, m):
                           *get(m+18+j*2, "H")) for j in range(2)])
 
 
-def accumulators(native, solve=False):
+def angular_stream(native, get, stream, scratch, count, seed):
+    """Prebuilt Jacobians. Byte zero of the first float also carries the
+    opcode; use the actual packed axis for the differential."""
+    put = native.movement.put
+    groups, cursor, results = [], stream, scratch
+    for j in range(1+seed%3):
+        first = 1+(seed+j)%count
+        second = (first+1)%(count+1)
+        if j == 0 and seed%2:
+            first, second = second, first
+        put(cursor, "B3xHH", 1, first, second)
+        cursor += 32
+        rows = []
+        for k in range(1+(seed//3+2*j)%5):
+            n = seed+3*j+k
+            op = 12+(n if seed%5 else seed+j)%4
+            put(cursor, "8f", .3+.02*k, -.6, .25, .17+.02*j, -.42, .35, -.55, .25*(n%9-4))
+            put(cursor, "B", op)
+            extra = {12: (), 13: (.125, .375, .6), 14: (.25*(n%4),),
+                     15: (.17, -.23, .125*(n%3-1), .65, .35)}[op]
+            put(cursor+32, f"{len(extra)}f", *extra)
+            nr = (1, 1, 2, 3)[op-12]
+            put(results, f"{nr}f", *(.03125*(n%5-2), 1, .2)[:nr])
+            rows.append(dict(op=op, axes=get(cursor, "8f"), extra=get(cursor+32, f"{len(extra)}f"),
+                             initial=get(results, f"{nr}f")))
+            results += nr*4
+            cursor += (32, 48, 48, 64)[op-12]
+        groups.append(dict(first=first, second=second, rows=rows))
+    put(cursor, "B", 0)
+    return groups, (results-scratch)//4
+
+
+def accumulators(native, solve=False, angular=False):
     """Run the B889C0 boundaries with supplied velocities or the real
-    C12E20 iteration loop and an empty constraint stream."""
+    C12E20 iteration loop and an empty or angular constraint stream."""
     import math
     from native_movement import bits
     u, base, put = native.u, native.base, native.movement.put
@@ -41,11 +73,18 @@ def accumulators(native, solve=False):
             u.mem_map(base+0x3271000, 4096)
             stack.callback(u.mem_unmap, base+0x3271000, 4096)
             def observe(u, at, size, _):
+                if at == base+0xc16813:
+                    passes.append(dict(results=get(scratch, f"{size_results}f"),
+                        velocities=[get(output+128*j+32, "3f") for j in range(count+1)]))
+                    return
                 for j, row in enumerate(rows):
                     a = output+128*(j+1)
                     row["iterations"].append(get(a+16, "3f4x3f20x3f4x3f"))
             at = base+0xc16884
             stack.callback(u.hook_del, u.hook_add(UC_HOOK_CODE, observe, begin=at, end=at))
+            if angular:
+                at = base+0xc16813
+                stack.callback(u.hook_del, u.hook_add(UC_HOOK_CODE, observe, begin=at, end=at))
         for i in range(384):
             count = 1+i%8
             start, dt = (i%32)*.0625, (.015625, .03125, .0625)[i%3]
@@ -81,12 +120,12 @@ def accumulators(native, solve=False):
                     speed = (0, .03125, .25, 1, 4, 21, 1e6)[k%7]
                     put(m+0xe0, "8f", speed, .04*j, -.3*speed, 0, .5*speed, -speed, .01*j, 0)
                 factors = ((0, .125, 2, 128)[k%4], .25*(k%6), (0, .5, 1, 1.25)[k%4], .5*(k%5-1))
-                linear, angular = (31*k+7)%256, (47*k+5)%256
-                put(m+0xc0, "f3H3B", .75, *(bits(v)>>16 for v in factors[:3]), linear, angular, j%5)
+                linear_limit, angular_limit = (31*k+7)%256, (47*k+5)%256
+                put(m+0xc0, "f3H3B", .75, *(bits(v)>>16 for v in factors[:3]), linear_limit, angular_limit, j%5)
                 put(m+0x132, "H", bits(factors[3])>>16)
                 put(info+0x74+28*(j%5), "ffHH", 1, 1e5, 0x3e80, 0x4100)
                 rows.append(dict(kind=kind, factors=factors, inverse=get(m+0xd0, "4f"), quality=j%5,
-                    limits=[get(base+0x19ba8c0+4*b, "f")[0] for b in (linear, angular)],
+                    limits=[get(base+0x19ba8c0+4*b, "f")[0] for b in (linear_limit, angular_limit)],
                     initial=motion_state(get, m)))
             for reg, value in ((x.UC_X86_REG_RSP, rsp), (x.UC_X86_REG_RBP, rbp), (x.UC_X86_REG_R10, 0)):
                 u.reg_write(reg, value)
@@ -120,11 +159,19 @@ def accumulators(native, solve=False):
                 put(info+0x114, "IIff", n, 1+i%3, 1/(1+i%3), 1/n)
                 for j in range(5):
                     put(info+0x64+28*j, "4f", .25*j, .5, .25+.125*j, .03125*j)
-                put(rbp-0x80, "Q", arena+0xb00)
-                put(rsp+0x50, "Q", arena+0xa00)
+                stream, scratch = arena+0x3000, arena+0xb00
+                if angular:
+                    passes = []
+                    put(info+8, "f", .7)
+                    groups, size_results = angular_stream(native, get, stream, scratch, count, i)
+                    extra.update(groups=groups, passes=passes, repeats=1+i%3, damping=get(info+8, "f")[0])
+                put(rbp-0x80, "Q", scratch)
+                put(rsp+0x50, "Q", stream)
                 segment(0xb8918f, 0xb891b2)
                 assert u.reg_read(x.UC_X86_REG_EAX) == 1
                 assert all(len(r["iterations"]) == n for r in rows)
+                if angular:
+                    assert len(passes) == n*(1+i%3)
                 extra["solver"] = dict(steps=n, gravity=get(info+16, "3f"), threshold=get(info, "f")[0],
                     scale=get(info+48, "f")[0], inverse=get(info+64, "f")[0],
                     classes=[get(info+0x64+28*j, "4f") for j in range(5)])
