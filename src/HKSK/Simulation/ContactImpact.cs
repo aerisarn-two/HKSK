@@ -4,6 +4,40 @@ using static HKSK.Simulation.MovementArbiter;
 
 namespace HKSK.Simulation;
 
+/// <summary>Impact-stage modifier atoms in constraint chain order.
+/// Soft uses X, Mass uses local inertia XYZ and inverse mass W,
+/// Surface uses world XYZ and Center uses body-local XYZ.</summary>
+public enum ImpactAtom { Soft = 26, Mass = 27, Surface = 29, Ignore = 30, Center = 31 }
+public readonly record struct ImpactModifier(ImpactAtom Atom, Vector4 Value)
+{
+    internal Vector3 Offset(Vector3 normal, Matrix4x4 frame)
+    {
+        Vector3 v = new(Value.X,Value.Y,Value.Z);
+        // B708F7 multiplies the dot by the supplied velocity, not by the normal.
+        return Atom == ImpactAtom.Surface ? v - v*RagdollMapper.Dot(normal,v) : Rotate(v,frame);
+    }
+
+    internal Matrix4x4 ScaleInertia(Matrix4x4 inertia, Matrix4x4 frame)
+    {
+        if (Value.X == Value.Y && Value.Y == Value.Z)
+            return Matrix4x4.Multiply(inertia,Value.X);
+        // B70632..B70697: retain off-diagonal terms from the frame change.
+        var transpose = Matrix4x4.Transpose(frame);
+        var local = Append(Append(transpose,inertia),frame);
+        local.M11 *= Value.X;
+        local.M22 *= Value.Y;
+        local.M33 *= Value.Z;
+        return Append(frame,Append(local,transpose));
+    }
+}
+
+/// <summary>Body rotation at +170, distinct from the accumulator basis.
+/// This describes the immediate response only, not the later schema.</summary>
+public sealed record ImpactModifiers(Matrix4x4 BodyFrame, params ImpactModifier[] Chain)
+{
+    internal bool Ignored => Chain is [{ Atom: ImpactAtom.Ignore }, ..];
+}
+
 /// <summary>B8AC70 response before constraint compilation. Impulse is in
 /// contact coordinates (normal, two tangents). Angular is in world axes,
 /// CoreAngular in accumulator axes.</summary>
@@ -13,13 +47,17 @@ public readonly record struct ContactImpact(Vector3 Impulse, bool Sliding, Vecto
     /// <summary>B8D634 requests one immediate report if any stage
     /// exceeded the cap, even if a later stage reduced the impulse.</summary>
     public bool Breached { get; init; }
+    /// <summary>Residual linear velocity written to accumulator zero,
+    /// not to the fixed body, after unwinding the modifier chain.</summary>
+    public Vector3 FixedLinear { get; init; }
 
     /// <summary>C27690 and C27CE0 for a dynamic accumulator against
-    /// a stationary fixed body, without modifiers. Use the decoded
+    /// a stationary fixed body. Use the decoded
     /// properties byte for ImpulseLimit; zero code means null.</summary>
-    public static ContactImpact Solve(VelocityAccumulator a, ContactNormal point, float speed, byte restitution)
+    public static ContactImpact Solve(VelocityAccumulator a, ContactNormal point, float speed, byte restitution,
+        ImpactModifiers? modifiers = null)
     {
-        if (a.Type != 0 || point.Disabled || point.ImpulseLimit is <= 0 ||
+        if (a.Type != 0 || point.Disabled || modifiers is { Ignored: true } || point.ImpulseLimit is <= 0 ||
             !(speed < 0 && point.Coefficient >= 0) || restitution <= 38)
             throw new ArgumentException("Expected a high-restitution impact on a dynamic body.");
         var n = point.Normal;
@@ -27,9 +65,6 @@ public readonly record struct ContactImpact(Vector3 Impulse, bool Sliding, Vecto
         u *= ReciprocalRoot(Dot(u,u));
         var v = Cross(n,u);
         var arm = point.Position-a.Center;
-        var x = Cross(arm,n);
-        var y = Cross(arm,u);
-        var z = Cross(arm,v);
         var basis = a.WorldToCore;
         var world = Matrix4x4.Transpose(basis);
         var omega = Rotate(a.Angular,world);
@@ -38,6 +73,42 @@ public readonly record struct ContactImpact(Vector3 Impulse, bool Sliding, Vecto
         // multiplying by the three angular Jacobians.
         var scaled = Matrix4x4.CreateScale(inverse.X,inverse.Y,inverse.Z);
         var inertia = Append(Append(world,scaled),basis);
+        var linear = a.Linear;
+        Vector3 fixedLinear = default, saved = default, savedFixed = default;
+        if (modifiers != null)
+        {
+            if (modifiers.Chain.Length > 16) throw new NotSupportedException("External modifier stack.");
+            foreach (var m in modifiers.Chain)
+            {
+                switch (m.Atom)
+                {
+                    case ImpactAtom.Soft:
+                        // B704C9 uses one global snapshot, even for nested soft atoms.
+                        saved = linear;
+                        savedFixed = fixedLinear;
+                        break;
+                    case ImpactAtom.Mass:
+                        inertia = m.ScaleInertia(inertia,modifiers.BodyFrame);
+                        inverse.W *= m.Value.W;
+                        break;
+                    case ImpactAtom.Surface:
+                        fixedLinear += m.Offset(n,modifiers.BodyFrame);
+                        break;
+                    case ImpactAtom.Ignore:
+                        // B8D564 tests only the chain head.
+                        break;
+                    case ImpactAtom.Center:
+                        var offset = m.Offset(n,modifiers.BodyFrame);
+                        arm -= offset;
+                        linear -= Cross(offset,omega);
+                        break;
+                    default: throw new NotSupportedException($"Unknown impact atom {m.Atom}.");
+                }
+            }
+        }
+        var x = Cross(arm,n);
+        var y = Cross(arm,u);
+        var z = Cross(arm,v);
         var dx = Rotate(x,inertia);
         var dy = Rotate(y,inertia);
         var dz = Rotate(z,inertia);
@@ -47,7 +118,8 @@ public readonly record struct ContactImpact(Vector3 Impulse, bool Sliding, Vecto
         var col2 = Project(dz) + new Vector3(0,0,inverse.W);
         var adj = Cross(col1,col2);
         float invDet = 1f/MathF.Max(1e-33f,Dot(col0,adj));
-        var relative = Project(omega) + new Vector3(Dot(n,a.Linear),Dot(u,a.Linear),Dot(v,a.Linear));
+        var delta = linear - fixedLinear;
+        var relative = Project(omega) + new Vector3(Dot(n,delta),Dot(u,delta),Dot(v,delta));
         float approach = -MathF.Min(relative.X,speed);
         float bounce = approach*(restitution*(1f/128));
         var rhs = new Vector3(approach+bounce,-relative.Y,-relative.Z);
@@ -96,8 +168,31 @@ public readonly record struct ContactImpact(Vector3 Impulse, bool Sliding, Vecto
             }
             impulse = new(normal,t,s);
         }
-        var linear = a.Linear + ((n*impulse.X+u*impulse.Y)+v*impulse.Z)*inverse.W;
+        linear += ((n*impulse.X+u*impulse.Y)+v*impulse.Z)*inverse.W;
         var angular = omega + ((dx*impulse.X+dy*impulse.Y)+dz*impulse.Z);
-        return new(impulse,sliding,linear,angular,Rotate(angular,basis)) { Breached = breached };
+        // B8D110 unwinds in reverse, after the impulse has been recorded.
+        if (modifiers != null)
+        {
+            for (int i = modifiers.Chain.Length-1; i >= 0; i--)
+            {
+                var m = modifiers.Chain[i];
+                switch (m.Atom)
+                {
+                    case ImpactAtom.Soft:
+                        float f = m.Value.X;
+                        linear = saved*(1-f) + linear*f;
+                        angular = omega*(1-f) + angular*f;
+                        fixedLinear = savedFixed*(1-f) + fixedLinear*f;
+                        break;
+                    case ImpactAtom.Surface:
+                        fixedLinear -= m.Offset(n,modifiers.BodyFrame);
+                        break;
+                    case ImpactAtom.Center:
+                        linear += Cross(m.Offset(n,modifiers.BodyFrame),angular);
+                        break;
+                }
+            }
+        }
+        return new(impulse,sliding,linear,angular,Rotate(angular,basis)) { Breached = breached, FixedLinear = fixedLinear };
     }
 }

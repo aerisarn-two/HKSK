@@ -8,9 +8,9 @@ from unicorn import x86_const as x
 from native_movement import bits
 
 
-def impact_limits(native):
+def impact_limits(native, *, modifiers=False):
     """B8D310 through the immediate B6C6B0 report, before C243C0.
-    A fresh point against fixed accumulator zero, no modifier chain."""
+    A fresh point against fixed accumulator zero, optional modifier chain."""
     u, put, base = native.u, native.movement.put, native.base
     def get(p,fmt="Q"):
         return struct.unpack("<"+fmt,u.mem_read(p,struct.calcsize("<"+fmt)))
@@ -26,6 +26,11 @@ def impact_limits(native):
         stack.callback(u.mem_unmap,arena,0x2000)
         u.mem_map(base+0x3271000,4096)
         stack.callback(u.mem_unmap,base+0x3271000,4096)
+        if modifiers:
+            u.mem_map(base+0x3265000,4096)
+            stack.callback(u.mem_unmap,base+0x3265000,4096)
+            put(first+0x170,"12f",.8,.6,0,0,-.6,.8,0,0,0,0,1,0)
+            put(fixed+0x170,"12f",1,0,0,0,0,.8,.6,0,0,-.6,.8,0)
         put(data,"Q",base+0x19f6090)
         put(data+0x38,"QQ",constraint,atom)
         put(constraint+0x18,"Q",data)
@@ -61,7 +66,7 @@ def impact_limits(native):
                 result["sliding"] = True
             else:
                 result["speed"] = get(reg(x.UC_X86_REG_RSP)+0x58,"f")[0]
-        for at in (stub,base+0xc27bc0,base+0xc27e45,base+0xb8d5a0):
+        for at in (stub,base+0xc27bc0,base+0xc27e45,base+0xb8d549):
             stack.callback(u.hook_del,u.hook_add(UC_HOOK_CODE,watch,begin=at,end=at))
         for i in range(2048):
             code = (38,39,64,128)[i%4] if i<128 else (39,64,96,128)[i%4]
@@ -80,10 +85,40 @@ def impact_limits(native):
             put(first+0x22c,"f3f4x3f",.5,*linear,*angular)
             put(acc+16,"3f4x3f4x4f",*linear,*angular,1,1.25,2,.5)
             result = dict(position=get(point,"3f"),initial=get(acc+16,"3f4x3f"),codes=[mu,code,cap],reports=[])
+            if modifiers:
+                # The body frames need not match the sampled accumulator bases.
+                kinds = ((26,),(27,),(29,),(31,),(26,27,29,31),(31,29,27,26),
+                         (29,31,26),(31,26,29),(26,31,27),(27,26,31),(29,26,31,27),(27,29),
+                         (30,26),(26,30,31),(26,31,26),(29,26,29,26))[(i+i//16)%16]
+                basis = (1,0,0,0,0,.8,-.6,0,0,.6,.8,0) if i%3 else (1,0,0,0,0,1,0,0,0,0,1,0)
+                put(acc+64,"12f",*basis)
+                result.update(chain=[],frame=get(first+0x170,"12f"),basis=get(acc+64,"12f"))
+                ptr = arena+0xc00
+                put(constraint+32,"Q",ptr)
+                for j,kind in enumerate(kinds):
+                    put(ptr,"H22xQ",kind,ptr+0x60 if j+1<len(kinds) else atom)
+                    if kind == 26:
+                        put(ptr+48,"4f",(0,.25,.6,1)[(i//12+j)%4],0,0,0)
+                    elif kind == 27:
+                        factors = (.7,.7,.7) if i//12%2 else (.25,.75,1.5)
+                        put(ptr+48,"8f",*factors,(.25,1,1.5)[i//24%3],1,1,1,1)
+                    else:
+                        put(ptr+48,"8f",*vector(.5),0,*vector(.5),0)
+                    result["chain"].append([kind,*get(ptr+48,"4f")])
+                    ptr += 0x60
+                put(zero+16,"8f",*([0]*8))
+                if i%5:
+                    put(point+16,"3f",0,.6,.8)
+                result["normal"] = get(point+16,"3f")
             native.call(0xb8d310,data,query,atom,2)
             assert get(entry+0x22,"B")[0] == 0 and not get(props+19,"B")[0]
             result.update(history=get(props,"2f16xf"),velocity=get(acc+16,"3f4x3f"))
-            assert result["velocity"] == get(first+0x230,"3f4x3f")
+            if modifiers:
+                assert get(zero+32,"3f") == (0,)*3
+                result["fixed"] = get(zero+16,"3f")
+                result["body"] = get(first+0x230,"3f4x3f")
+            else:
+                assert result["velocity"] == get(first+0x230,"3f4x3f")
             yield result
 
 

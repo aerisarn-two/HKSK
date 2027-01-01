@@ -2508,6 +2508,17 @@ For an enabled powered or all-bone rigid writer on a direct clip state:
   immediate report per breached impact, independently of later solver
   export. Impact initialization clears impulse and offset but preserves
   the previous error. Apply the returned velocities before the next point.
+* For the isolated immediate response pass `ImpactModifiers` to
+  `InitializePoint` with the current body rotation and atoms in chain
+  order. `B8CF20` applies them before solving; `B8D030` unwinds them
+  in reverse after recording the impulse. Atom 30 suppresses initialization
+  only at the head. Atom 26 uses a **single** velocity snapshot even
+  when repeated. Atom 27 scales the diagonal in the body frame, which
+  can differ from the accumulator basis. Atom 29 adds `v - dot(n,v)*v`
+  to the second velocity. Atom 31 shifts the arm and corrects linear
+  velocity using the incoming and outgoing angular velocities. Read
+  `FixedLinear` for the accumulator-zero residual; the fixed body does
+  not receive it. This comparison stops before modifier schema generation.
 * For capped support, set `ContactNormal.ImpulseLimit` to the decoded
   nonzero byte or null. Supply `RagdollPatch.PropertiesAddress` for a
   leading schema-19 breach (see the stream alias above). On a notified
@@ -4303,6 +4314,7 @@ in memory for comparisons that use several groups together.
 | `B8D4F4`, `B8D530`, `B8D7FF`, `B8D83B` | [Pre-solver edits](native_registration.py): 559 fresh and 2,246 retained notices, 8,415 ordered calls and 4,396 solved histories exact. Listeners edit separation, friction, restitution, disabled flags and speed. Omitting only speed writes raises the impact count from 68 to 148 and changes 450 of 480 poses, 153 world tracks, 160 transform events and 87 Actor transforms with identical clocks. |
 | `B8D62F`, `B8AC70`, `C27690`, `C27CE0`, `C23041` | [Pre-solver impacts](native_registration.py): 143 responses (93 sliding), eight island solves with repeated impacts on one body. All contact impulses, world and core velocities, joint runtimes and publications exact. Raising only the threshold to `1e20` removes all impacts and changes 411 of 480 poses, 143 world tracks, 149 transform events and 69 Actor transforms at identical times. |
 | `B8D5A0`, `C27DF3`, `C27E45`, `B8D663` | [Impact limits](native_manifold.py): 2,048 fresh points, 1,942 impacts (1,010 sliding), 1,191 breaches and 3,573 ordered listener calls. Exact history and velocity checks include restitution codes 38/39 and both float32 neighbors of the speed threshold. |
+| `B8D564`, `B8CF20`, `B8D030`, `B704C0`–`B70946` | [Impact modifiers](native_manifold.py): 2,048 cases across 16 chain layouts, 1,713 impacts, 993 sliding, 1,061 breaches and 3,183 ordered listener calls. Exact world and accumulator velocities, including 117 nonzero fixed-accumulator residuals. |
 | `B8D53D`, `B8D85A`, `B8D663`, `B892A1` | [Limited support](native_registration.py): 1,238 island solves, 227 impacts, 155 immediate reports, 540 point and 2,117 socket records after solving. 361 batches mix both kinds. All 4,032 listener calls exact, including their order relative to point notices. Clearing only contact caps changes 453 of 480 poses, 185 world tracks, 191 transform events and 104 Actor transforms at identical times. |
 | `BF0897`, `AA4D50`, `AA4A50` | [Limited hinges](native_motors.py): 4,096 exact relative rotations, swings and signed angles, including 538 parallel and 278 opposite cases. [Mixed live joints](native_registration.py): 1,920 hinge and 1,920 ragdoll snapshots exact; 122 disabled hinge snapshots retained nonzero angles. |
 | `AC81F5`, `B9A9C0`, `B4F5D0`, `B4F5F0` | [Hard keyframes](native_motors.py): 4,096 isolated velocity pairs and 512 full steps. 827 explicit and 409 reconstructed targets, all 2,048 body velocity pairs and 42 fully keyframed flags exact. |

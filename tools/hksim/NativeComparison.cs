@@ -7442,12 +7442,21 @@ internal static class NativeComparison
             var linear = SweepVector(initial);
             var angular = SweepVector(initial,3);
             var cap = codes[2].GetByte();
-            ContactNormal point = new(position,Vector3.UnitZ,-.125f,ImpulseLimit:cap == 0 ? null : HavokByte.Decode(cap),
+            ImpactModifiers? modifiers = row.TryGetProperty("chain",out var chain) ?
+                new(BodyBasis(row.GetProperty("frame")),chain.EnumerateArray().Select(m =>
+                    new ImpactModifier((ImpactAtom)m[0].GetInt32(),new(SweepVector(m,1),m[4].GetSingle()))).ToArray()) : null;
+            Vector3 normal = modifiers == null ? Vector3.UnitZ : SweepVector(row.GetProperty("normal"));
+            ContactNormal point = new(position,normal,-.125f,ImpulseLimit:cap == 0 ? null : HavokByte.Decode(cap),
                 Coefficient:HavokByte.Decode(codes[0].GetByte()));
-            VelocityAccumulator a = new(0,0,0,linear,angular,new(1,1.25f,2,.5f),Matrix4x4.Identity,default);
-            float speed = linear.Z + (angular.X*position.Y - angular.Y*position.X);
+            var basis = modifiers == null ? Matrix4x4.Identity : BodyBasis(row.GetProperty("basis"));
+            VelocityAccumulator a = new(0,0,0,linear,angular,new(1,1.25f,2,.5f),basis,default);
+            // Vector3.Cross can fuse a multiply-subtract. B53110 rounds each product.
+            Vector3 cross = new(angular.Y*position.Z-angular.Z*position.Y,
+                angular.Z*position.X-angular.X*position.Z,angular.X*position.Y-angular.Y*position.X);
+            var projected = (linear+cross)*normal;
+            float speed = projected.X+projected.Y+projected.Z;
             var history = RagdollPatch.InitializePoint(a,point,new(new(.25f,.375f),-.5f),
-                speed,.0078125f,codes[1].GetByte(),1,out var impact,observers);
+                speed,.0078125f,codes[1].GetByte(),1,out var impact,observers,modifiers);
             var h = row.GetProperty("history");
             var v = row.GetProperty("velocity");
             if (!reports.SequenceEqual(row.GetProperty("reports").EnumerateArray().Select(i => i.GetInt32())) ||
@@ -7458,6 +7467,15 @@ internal static class NativeComparison
                 throw new InvalidDataException($"Impact limit {impact} {history} vs {row}.");
             check("B8D5A0 impact gate",speed,row.GetProperty("speed").GetSingle(),0);
             check("B8D663 immediate reports",reports.Count,row.GetProperty("reports").GetArrayLength(),0);
+            if (modifiers != null)
+            {
+                var residual = impact?.FixedLinear ?? default;
+                var body = row.GetProperty("body");
+                if (residual != SweepVector(row.GetProperty("fixed")) ||
+                    (impact?.Linear ?? linear) != SweepVector(body) || (impact?.Angular ?? angular) != SweepVector(body,3))
+                    throw new InvalidDataException($"Unwind {impact}, fixed {residual} vs {row}.");
+                check("B8D110 modifier unwind",residual.X,row.GetProperty("fixed")[0].GetSingle(),0);
+            }
         }
     }
 
@@ -10838,6 +10856,7 @@ internal static class NativeComparison
         RagdollManagerCases(data.GetProperty("responseSupport"), Check);
         ImpactCases(data.GetProperty("impactSupport"), Check);
         ImpactLimitCases(data.GetProperty("impactLimits"), Check);
+        ImpactLimitCases(data.GetProperty("impactModifiers"), Check);
         RagdollManagerCases(data.GetProperty("impactSupport"), Check);
         FeedbackCases(data.GetProperty("feedback"), Check);
         FeedbackCases(data.GetProperty("actionFeedback"), Check);
@@ -11270,7 +11289,7 @@ internal static class NativeComparison
         Console.WriteLine($"PE {data.GetProperty("sha256")}");
         foreach (var (key, stat) in stats)
             Console.WriteLine($"{key}: {stat.Count} comparisons, peak error {stat.Peak:G6}");
-        return stats.Count == (stock ? 948 : 926) && stats.All(s => s.Value.Count > 0 &&
+        return stats.Count == (stock ? 949 : 927) && stats.All(s => s.Value.Count > 0 &&
             s.Value.Peak < (s.Key == "composed clocks" ? 1e-5 : 2e-6)) ? 0 : 1;
     }
 

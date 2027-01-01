@@ -655,6 +655,10 @@ class Native:
                            (0xb88e08, 0xb8d310), (0xb8d475, 0xb53110), (0xb8d4f4, 0xb6b0a0),
                            (0xb8d62f, 0xb8ac70), (0xb8af35, 0xc27690), (0xb8af52, 0xc27ce0),
                            (0xb8d663, 0xb6c6b0),
+                           (0xb8cff4, 0xb704c0), (0xb8cfd7, 0xb70590), (0xb8cfba, 0xb708d0),
+                           (0xb8cf9d, 0xb70700), (0xb8d148, 0xb707f0), (0xb8d167, 0xb70910),
+                           (0xb8d186, 0xb706f0), (0xb8d1a5, 0xb70500), (0xb70618, 0xaab1e0),
+                           (0xb70632, 0xaaaf50), (0xb70644, 0xaaae50), (0xb70687, 0xaaaeb0), (0xb70697, 0xaaae50),
                            (0xc27d37, 0xc27ab0), (0xc28003, 0xc27bc0),
                            (0xb7d1d9, 0xb8d230), (0xb7d44a, 0xb8cd10), (0xb7d481, 0xb7e370),
                            (0xb7e3ca, 0xaa4190), (0xb8cd50, 0xb8c8b0), (0xb8ce9b, 0xb8d890),
@@ -1373,6 +1377,7 @@ def collect(native, args, output):
     result["limitedSupport"] = list(synced(native, ragdoll=True, managed=True, powered="limited"))
     from native_manifold import lifetimes, coefficients, capsule_features, impact_limits
     result["impactLimits"] = list(impact_limits(native))
+    result["impactModifiers"] = list(impact_limits(native,modifiers=True))
     result["capsuleFeatures"] = list(capsule_features(native))
     result["contactCoefficients"] = list(coefficients(native))
     result["contactLifetimes"] = list(lifetimes(native))

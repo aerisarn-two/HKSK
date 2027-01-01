@@ -171,17 +171,17 @@ public sealed class RagdollPatch
     /// Breach observers run immediately, independently of solver export.</summary>
     public static ContactHistory InitializePoint(VelocityAccumulator accumulator, ContactNormal point,
         ContactHistory previous, float speed, float iterationDuration, byte restitution, float? threshold,
-        out ContactImpact? impact, List<Action<ContactImpact>?>? breaches = null)
+        out ContactImpact? impact, List<Action<ContactImpact>?>? breaches = null, ImpactModifiers? modifiers = null)
     {
         impact = null;
-        if (point.Disabled) return default;
+        if (point.Disabled || modifiers is { Ignored: true }) return default;
         if (restitution > 38)
         {
             if (threshold is not (>= 0 and < float.PositiveInfinity))
                 throw new NotSupportedException("High restitution requires an impact threshold.");
             if (speed < -threshold)
             {
-                var response = ContactImpact.Solve(accumulator,point,speed,restitution);
+                var response = ContactImpact.Solve(accumulator,point,speed,restitution,modifiers);
                 impact = response;
                 if (response.Breached && breaches != null) JointReports.Notify(breaches,response);
                 // B8D668 clears impulse and offset, preserving the old error.
