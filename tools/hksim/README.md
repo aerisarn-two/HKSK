@@ -3414,8 +3414,20 @@ attachment order. Keyframing to quality 1 drops the fixed links, removes
 the points and shifts the master entries. Restoring dynamic motion
 with a full query creates new managers. A matching quality retains
 the point IDs and process countdown. A change to quality 9 reopens
-these pairs at class 3 with empty manifolds. The contact fixture supplies
-the motion for each visit and does not integrate a constrained solve.
+these pairs at class 3 with empty manifolds.
+
+`solvedConversions` continues from the last discrete visit with physical
+integration. Use `Prepare()` for admission and `IntegrateFixedSupports`
+once per admitted interval, with the same motion states and selection
+used by `ApplyMotion`. The **master count**, not the number of links,
+selects free integration or the constraint solver. The managers retain
+normal and friction history. Refit and publish the expanded bounds with
+`AxisSweep.UpdateContinuous`, dispatch removals and additions, then call
+`agents.ProcessFixedSupports` with the updated `MotionSlot` and class-1
+`GskDiscrete` settings. This track feeds the next solve. Use one awake
+body per island, phase 255, damping class zero and no pending operations.
+The keyframed intervals have no links. The fixture supplies velocities
+for departure, return and settling, and uses fixed positive intervals.
 
 On always-active free islands, build `RagdollHardDrive.Locked` from
 the current `state.Body.Motion` sweeps and `state.Settings.Type` values.
@@ -5279,6 +5291,7 @@ in memory for comparisons that use several groups together.
 | `B4D436`, `B61450`, `B61891`, `B6140A` | [Motion conversions](native_motors.py): 1,152 requests, half queued. 336 box saves and 336 restores (126 restored quality 9), 80 missing saves, 953 refreshes and 553 empty broadphase queries. Checked live and saved motion, inverse properties, deactivation histories, references and notification order. Supplied heap and empty overlap results, no external listeners. |
 | `B573D3`, `B57410`, `B5744A`, `B5752C`, `B5754A` | [Linked conversions](native_motors.py): 1,152 requests, 1,145 filter entries, 713 queries, 475 retained-child calls, 2,357 offers, 1,497 creations and 1,180 destructions. 232 nonzero replacements including 128 without a query. All four mode combinations, pair qualities 0–6, 2,143 final link snapshots. Published bounds and layer edits supplied. |
 | `10D5280`, `B82A45`, `B82DEF`, `B6140A` | [Contact-bearing conversions](native_motors.py): 128 worlds, 1,280 track visits, 1,856 agent queries, 1,733 point snapshots and 384 retained-child calls. 960 removals at keyframing (901 points); 256 class-1 to class-3 replacements (231 points). Master order differed from discovery order in 417 visits. Checked delay, geometry, material, reverse links, storage, high-water mark and priority across conversions. |
+| `B6E1B0`, `B889C0`, `B838A0`, `10D4790`, `10D5280` | [Solved conversions](native_motors.py): 128 worlds × 15 steps, 862 constrained and 1,058 free integrations. 3,343 solved point histories, 1,920 compressed refits, 464 broadphase removals and 464 recreations. Checked selection, saved and live motion, master order, normal and friction history, published bounds and subsequent contacts across keyframing and recovery. Supplied solver storage and successful reservations. |
 | `10D5D44`, `B7F018`, `10D46D0` | [Filter after predictive casts](native_motors.py): 512 natural class-3 offers and 172 endpoint contacts after conversion. Added 512 duplicate records and 512 controls with identical bodies but a different manager. Two refreshes per world discarded 1,024 records across 512 teardowns, preserving all controls in exact slot order without removal notices. |
 | `10D49C9`, `10D4CA7`, `B7B51C`, `10D4DD1` | [Predictive crossings](native_motors.py): 512 refits, 398 reservations, 512 removals and 512 recreations. Each generation produced 512 TOIs and 172 endpoint contacts; offer order changed in 96 of 128 worlds. The filter discarded only the 512 new offers, preserving all 1,536 earlier records including synthetic duplicates and controls. |
 | `AC81F5`, `B7FB7D`, `B6E384`, `B838A0` | [Live conversions](native_motors.py): 16 schedules of 32 drives on four persistent, unlinked bodies. 1,024 hard writes, 254 conversions to keyframes, 208 restores, 583 filter calls and 2,048 integrated sweeps with both histories exact. 1,007 untargeted body steps carried nonzero velocities. Supplied positive steps, no constraints, overlaps, sleeping or outer frame clears. |

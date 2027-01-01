@@ -7,7 +7,7 @@ from unicorn import x86_const as x
 from native_tracks import transform
 
 
-def conversions(native, cases=128, linked=False, contacts=False, predictive=False, crossings=False):
+def conversions(native, cases=128, linked=False, contacts=False, predictive=False, crossings=False, solving=False):
     """Unlocked B4D3F0 and real operation-4 drains. Optionally keep the
     actual sweep, fixed partners, managers and agent track across requests."""
     from native_machine import STUB
@@ -22,6 +22,7 @@ def conversions(native, cases=128, linked=False, contacts=False, predictive=Fals
     assert not contacts or linked
     assert not predictive or contacts
     assert not crossings or predictive
+    assert not solving or contacts and not predictive
 
     def get(p,fmt="Q"):
         return struct.unpack("<"+fmt,u.mem_read(p,struct.calcsize("<"+fmt)))
@@ -69,6 +70,8 @@ def conversions(native, cases=128, linked=False, contacts=False, predictive=Fals
                     points.append([*get(point,"3f4x4f"),*get(point+32*capacity,"2f8x4B4xf")])
             result["links"].append(dict(partner=partner,delay=get(mgr+0x22,"H")[0],slot=slot,
                                          priority=get(mgr+0xb0,"B")[0],points=points))
+            if solving and n:
+                result["links"][-1]["friction"] = get(atom+16,"HHf4H4f")
         return result
 
     def collide(i,delta=.03125):
@@ -85,6 +88,46 @@ def conversions(native, cases=128, linked=False, contacts=False, predictive=Fals
 
     def pending():
         return [get(world+0x8100+144*j+40,"B")[0] for j in range(get(world+0x8048,"I")[0])]
+
+    def integrate():
+        # B6E1B0 selects the free or constrained path from live membership.
+        # Publish the refitted sweep before revisiting the actual manifolds.
+        info = world+0x2c0
+        steps,micro = (2,3,4,6)[seed//2%4],1+seed//8%2
+        put(info,"3f",.01,.6,.9)
+        put(info+0x30,"8f",*([1.]*8))
+        put(info+0x50,"4f",1,.6,.95,.4)
+        put(info+0x64,"4f",1,.5,.875,.001)
+        put(info+0x114,"IIff",steps,micro,1/micro,1/steps)
+        put(world+32,"4f",.125,-9.81,-.25,0)
+        put(world+0x40,"QII",world+0x700,1,1)
+        put(world+0x700,"Q",island)
+        put(island+0x60,"QII",world+0x710,1,1)
+        put(world+0x710,"Q",body)
+        result = dict(steps=steps,micro=micro,gravity=get(world+32,"3f"),frames=[])
+        for j in range(15):
+            events.clear()
+            target = 4 if j==3 else 1 if j==5 else 0
+            if target:
+                native.call(0xb4d3f0,body,target,1,0,limit=500000)
+            # Two steps out, two back, then let the new contacts settle.
+            # Only supply velocities; every transform comes from integration.
+            if j in (8,10,12):
+                speed = (32+seed%5*2) * {8:1,10:-1,12:0}[j]
+                put(m+0xe0,"3f",.125,speed,-.125)
+            start = 33.3125+j*.03125
+            put(inputs+96,"4f",start,start+.03125,.03125,32)
+            frame = dict(target=target,before=snapshot(),masters=get(body+0x108,"H")[0])
+            if j in (8,10,12): frame["linear"] = get(m+0xe0,"3f")
+            native.call(0xb6e1b0,world+0x8000,inputs+96,limit=1000000)
+            frame.update(after=snapshot(),selection=get(world+0x3e5,"3B"),solved=support())
+            put(world+0xf8,"I",1)
+            put(native.stack+40,"Q",0)  # no parallel completion flag
+            native.call(0x10d4790,world+0x8000,world+0x710,1,world,limit=500000)
+            put(world+0xf8,"I",0)
+            frame.update(published=support(),collided=collide(10+j),events=events.copy())
+            result["frames"].append(frame)
+        return result
 
     def cross(result,center,end,q):
         # Stress the two destruction paths with the original queue still
@@ -103,6 +146,7 @@ def conversions(native, cases=128, linked=False, contacts=False, predictive=Fals
             put(world+0x2b00,"Q",body)
             events.clear()
             put(world+0xf8,"I",1)
+            put(native.stack+40,"Q",0)
             native.call(0x10d4790,world+0x8000,world+0x2b00,1,world,limit=500000)
             put(world+0xf8,"I",0)
             result["crossings"].append(dict(state=state(m),events=events.copy(),after=support(),pending=pending()))
@@ -213,6 +257,12 @@ def conversions(native, cases=128, linked=False, contacts=False, predictive=Fals
             events.append([14,handles.index(b)])
         elif at==world+0x2810:
             events.append([15,reg(x.UC_X86_REG_EDX)])
+        elif at==base+0xb889c0:
+            assert reg(x.UC_X86_REG_R9)==island
+            put(reg(x.UC_X86_REG_RSP)+40,"QI",world+0x9000,0x4000)
+            events.append([16])
+        elif at==base+0xb838a0:
+            events.append([17])
         else:
             assert at==base+0xb4c373 and reg(x.UC_X86_REG_R8D)==320
             events.append([5])
@@ -260,7 +310,7 @@ def conversions(native, cases=128, linked=False, contacts=False, predictive=Fals
                 for r in (0x10d46d0,0x10d4760,0xb7db50):
                     stack.callback(u.hook_del,u.hook_add(UC_HOOK_CODE,watch,begin=base+r,end=base+r))
             grid = [(v,)*3 for v in (8,8,134209536)]
-            if crossings:
+            if crossings or solving:
                 for i,v in enumerate(grid): put(inputs+48+16*i,"3f",*v)
                 put(world+0x41c,"I",64)
                 stack.callback(u.mem_write,base+0x325bb70,bytes(u.mem_read(base+0x325bb70,8)))
@@ -270,6 +320,15 @@ def conversions(native, cases=128, linked=False, contacts=False, predictive=Fals
                 u.mem_write(world+0x2810,b"\xb8\x01\x00\x00\x00\xc3")
                 for addr in (base+0xc0b130,base+0xb7b4f0,world+0x2810):
                     stack.callback(u.hook_del,u.hook_add(UC_HOOK_CODE,watch,begin=addr,end=addr))
+            if solving:
+                u.mem_map(world+0x9000,0x4000)
+                stack.callback(u.mem_unmap,world+0x9000,0x4000)
+                put(world+0x2a38,"Q",world+0x2810)
+                put(world+0x288,"Q",world+0x2400)
+                put(inputs+128,"Q",world+0x2600)
+                put(world+0x2670,"f",1)
+                for r in (0xb889c0,0xb838a0):
+                    stack.callback(u.hook_del,u.hook_add(UC_HOOK_CODE,watch,begin=base+r,end=base+r))
             sweep = stack.enter_context(axis_sweep(native,[-8]*3+[8]*3,grid))
             put(world+0x88,"Q",sweep)
             for j,h in enumerate(handles):
@@ -278,6 +337,13 @@ def conversions(native, cases=128, linked=False, contacts=False, predictive=Fals
                 native.call(0xc08250,sweep,h,sweep+0x200,sweep+0x3000)
             cursor = get(STUB+32)[0]
         for seed in range(cases):
+            if solving and seed:
+                # Reset only the reused sweep between independent worlds.
+                for ptr in (sweep+0x3000,sweep+0x4000): put(ptr,"Qii",ptr+16,0,64)
+                put(sweep+0x200,"8f",-1,-1,-1,0,1,1,1,0)
+                put(native.stack+40,"QQ",sweep+0x3000,sweep+0x4000)
+                put(sweep+0x2000,"Q",handles[0])
+                native.call(0xc0a2f0,sweep,sweep+0x2000,sweep+0x200,1,limit=500000)
             u.mem_write(body,bytes(0x300))
             put(STUB+32,"Q",cursor if linked else native.machine_scratch)
             put(body+8,"HH4xQ",0x300,2,world)
@@ -339,6 +405,10 @@ def conversions(native, cases=128, linked=False, contacts=False, predictive=Fals
                 put(m+0xc0,"f3H3B",.5+i,0x3e00,0x3d00+i,0x3f80,k%256,k*3%256,k%4)
                 put(m+0xe0,"8f",k*.1,i,-3,0,.4,.3,-k*.05,0)
                 put(m+0x100,"8fII",k,2,3,4,5,6,k+.5,8,0xabcdef00+k,0x85432100+k)
+                if solving and i==8:
+                    put(m+17,"B",255)
+                    put(m+0xc0,"f3H3B",.875,0x3e00,0x3d00,0x3f80,128,96,0)
+                    put(m+0xe0,"8f",.25,-.375,.5,0,.125,.25,-.5,0)
                 events = []
                 if linked and i==0:
                     native.call(0xb56fd0,world,body,0,1,limit=500000)
@@ -383,6 +453,8 @@ def conversions(native, cases=128, linked=False, contacts=False, predictive=Fals
                     rows[-1].update(links=slots,flags=get(island+0x31,"B")[0])
             if contacts:
                 events = []
+                if solving: rows[-1]["solve"] = integrate()
+                events.clear()
                 put(world+0xf8,"I",1)
                 put(body+0x4a,"B",9)
                 native.call(0xb56fd0,world,body,0,1)

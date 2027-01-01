@@ -77,6 +77,24 @@ public sealed class GskCastTrace
 
 public sealed partial class RigidAgents<T> where T : class
 {
+    /// <summary>10D5280 for a standalone moving capsule. Process the
+    /// current track in storage order, after all broadphase batches.</summary>
+    public void ProcessFixedSupports(T handle, MotionSlot motion, float tolerance, GskDiscrete config,
+        ToiQueue queue, bool fast = false)
+    {
+        CheckMotionLinks(handle);
+        var track = tracks[bodies[handle].Island];
+        if (track.Count != links[handle].Count || track.Any(e => e.Route.Quality != CollisionClass.Discrete ||
+            e.Support?.Manager == null || !ReferenceEquals(e.First,handle)))
+            throw new NotSupportedException("Expected a single-body track of material-backed discrete fixed supports.");
+        if (track.Count == 0) return;
+        var first = GskBody.FromMotion(motion.Motion,motion.Settings.Radius,0);
+        var moving = new ToiMotion(motion.Settings.Type,motion.Motion,new(motion.Settings.InverseInertia,motion.InverseMass));
+        foreach (var e in track)
+            ProcessCapsuleBox(e,first,default,config.Interval,tolerance,new(CollisionClass.Discrete,0,config.KeepDistance),
+                config.CreateDistance,config.CreateDistance4,CapsuleBoxManager(e,moving,fast),queue);
+    }
+
     /// <summary>Bind the current motion to a material-backed class-1–6
     /// link for one ProcessCapsuleBox visit. Refresh after a motion change.
     /// The manifold, delay and solver attachment belong to the link.</summary>

@@ -4241,7 +4241,7 @@ internal static class NativeComparison
     {
         WorldChanged = 1, BodyChanged = 2, Query = 3, Save = 4, Restore = 5, Offer = 6, Added = 7,
         Create = 8, Destroy = 9, Retained = 10, BeforeDiscard = 11, AfterDiscard = 12,
-        Expanded = 13, Removed = 14, Reserve = 15, Filter = 19
+        Expanded = 13, Removed = 14, Reserve = 15, Constrained = 16, Free = 17, Filter = 19
     }
 
     private static void ConversionCases(JsonElement cases, Action<string,double,double,double> check)
@@ -4274,6 +4274,8 @@ internal static class NativeComparison
             int Id(object b) => Array.IndexOf(handles,b);
             FixedRefresh<object>? refresh = null;
             var grid = new SweepGrid(new(8),new(8),new(134209536));
+            var half = new Vector3(.25f,.25f,.5f);
+            var capsule = new RigidPrimitive(RigidShape.Capsule,.125f,half,-half);
             void Agent(ConversionEvent code,RigidAgent<object> e) =>
                 Event(code,Id(e.Second),(byte)e.Route.Command,(byte)e.Route.Slot,(byte)e.Route.Quality);
             void Lifetime(bool add,RigidAgent<object> e)
@@ -4290,8 +4292,7 @@ internal static class NativeComparison
                 filter.SetPair(4,6,false);
                 foreach (int i in Enumerable.Range(0,handles.Length))
                 {
-                    var half = new Vector3(.25f,.25f,.5f);
-                    var shape = i == 0 || !contacts && i%2 == 0 ? new RigidPrimitive(RigidShape.Capsule,.125f,half,-half) :
+                    var shape = i == 0 || !contacts && i%2 == 0 ? capsule :
                         new RigidPrimitive(RigidShape.Box,.125f,half);
                     agents.Register(handles[i],new(i == 0 ? key : fixedKey,i == 0 ? 0x10004u : i == 4 ? 0x20006u : 0x20004u,
                         i == 0 ? (BodyQuality)schedule[0].GetProperty("quality").GetByte() : BodyQuality.Fixed,shape,
@@ -4356,6 +4357,8 @@ internal static class NativeComparison
                         throw new InvalidDataException($"Conversion contacts at step {step}, partner {Id(e.Second)}.");
                     check("B82A45 conversion master",e.Support.Priority,entry.GetProperty("priority").GetInt32(),0);
                     check("B7D840 conversion delay",manager.ProcessCountdown,entry.GetProperty("delay").GetInt32(),0);
+                    if (entry.TryGetProperty("friction",out var friction) && manager.Friction != ReadManifold(friction))
+                        throw new InvalidDataException($"Conversion friction at step {step}: {manager.Friction} vs {ReadManifold(friction)}");
                     for (int j = 0; j < manager.Points.Count; j++)
                     {
                         var p = manager.Points[j];
@@ -4367,19 +4370,36 @@ internal static class NativeComparison
                     }
                 }
             }
+            void Publish(JsonElement expected)
+            {
+                var motion = state.Current.Motion;
+                var bounds = capsule.Bounds(motion.Frame.Current,.025f);
+                var keys = new int[6];
+                var deltas = new byte[6];
+                BodyRefit.Create(motion,bounds,state.Settings.Radius,.05f).Encode(grid,keys,deltas,out int shift);
+                BodyRefit.ExpandKeys(keys,deltas,shift);
+                Event(ConversionEvent.Expanded,keys);
+                void Notice(bool add,SweepPair<object> pair) =>
+                    Event(add ? ConversionEvent.Added : ConversionEvent.Removed,Id(pair.Other));
+                refresh!.Sweep.UpdateContinuous([body],_ => keys,
+                    removed => agents.Dispatch(removed,[],Notice,lifetime:Lifetime),
+                    bytes => { Event(ConversionEvent.Reserve,bytes); return true; },
+                    added =>
+                    {
+                        foreach (var pair in added) Event(ConversionEvent.Offer,Id(pair.Other));
+                        agents.Dispatch([],added,Notice,lifetime:Lifetime);
+                    });
+                if (at != events.GetArrayLength()) throw new InvalidDataException("Broadphase callbacks.");
+                Support(expected);
+            }
             void Collide(JsonElement expected)
             {
                 var gsk = schedule[0].GetProperty("gsk");
                 float start = 33+step++*.03125f;
-                var m = state.Current;
-                foreach (var e in agents.Track(key))
-                {
-                    var manager = agents.CapsuleBoxManager(e,new(m.Settings.Type,m.Motion,
-                        new(m.Settings.InverseInertia,m.InverseMass)),schedule[0].GetProperty("fast").GetBoolean());
-                    if (agents.ProcessCapsuleBox(e,GskBody.FromMotion(m.Motion,m.Settings.Radius,0),default,
-                        new(start,start+.03125f),.05f,new(CollisionClass.Discrete,0,gsk[2].GetSingle()),gsk[1].GetSingle(),gsk[0].GetSingle(),
-                        manager,queue)) throw new InvalidDataException("Unexpected discrete TOI.");
-                }
+                agents.ProcessFixedSupports(body,state.Current,.05f,
+                    new(new(start,start+.03125f),gsk[0].GetSingle(),gsk[1].GetSingle(),gsk[2].GetSingle()),
+                    queue,schedule[0].GetProperty("fast").GetBoolean());
+                if (queue.Pending.Count != 0) throw new InvalidDataException("Unexpected discrete TOI.");
                 Support(expected);
             }
             if (linked)
@@ -4468,6 +4488,39 @@ internal static class NativeComparison
                             check("B5754A converted links",actual[k],links[j][k].GetInt32(),0);
                     }
                 }
+                if (row.TryGetProperty("solve",out var solve))
+                {
+                    JointSolver solver = new(solve.GetProperty("steps").GetInt32(),solve.GetProperty("micro").GetInt32(),
+                        .01f,.6f,.9f,1,.6f,new(1,.5f,.875f,.001f),FrictionScale:.95f,FrictionGain:.4f)
+                        { ImpactThreshold = 1 };
+                    var gravity = SweepVector(solve.GetProperty("gravity"));
+                    foreach (var frame in solve.GetProperty("frames").EnumerateArray())
+                    {
+                        events = frame.GetProperty("events");
+                        at = 0;
+                        var target = (MotionType)frame.GetProperty("target").GetByte();
+                        if (target != MOTION_INVALID) Dispatch(RigidRequest<object>.Motion(body,target));
+                        if (frame.TryGetProperty("linear",out var linear))
+                            state.Body.Motion = state.Body.Motion with { Linear = SweepVector(linear) };
+                        Match(state.Current,agents.Quality(body),frame.GetProperty("before"),"B6E1B0 contact input");
+                        int count = island.Usage.Constraints;
+                        check("B6E609 contact masters",count,frame.GetProperty("masters").GetInt32(),0);
+                        Event(ConversionEvent.Reserve,world.Prepare().PeakBytes);
+                        Event(count == 0 ? ConversionEvent.Free : ConversionEvent.Constrained);
+                        float start = 33+step*.03125f;
+                        world.IntegrateFixedSupports(new(1,.03125f,start,start,start+.03125f),ref selection,_ => state,solver,gravity);
+                        var expected = frame.GetProperty("selection");
+                        if (selection != new PhysicsSelection(expected[0].GetByte(),expected[1].GetByte(),expected[2].GetByte()))
+                            throw new InvalidDataException("Contact integration schedule.");
+                        Match(state.Current,agents.Quality(body),frame.GetProperty("after"),"B889C0 contact writeback");
+                        if ((state.Saved != null) != frame.GetProperty("after").TryGetProperty("saved",out var savedSlot))
+                            throw new InvalidDataException("Saved box lifetime during integration.");
+                        if (state.Saved is { } held) Match(held.Slot,held.Quality,savedSlot,"B61800 saved motion");
+                        Support(frame.GetProperty("solved"));
+                        Publish(frame.GetProperty("published"));
+                        Collide(frame.GetProperty("collided"));
+                    }
+                }
                 if (row.TryGetProperty("replace",out var replacement))
                 {
                     events = replacement;
@@ -4521,32 +4574,12 @@ internal static class NativeComparison
             }
             if (cast.TryGetProperty("crossings",out var crossings))
             {
-                var half = new Vector3(.25f,.25f,.5f);
-                var capsule = new RigidPrimitive(RigidShape.Capsule,.125f,half,-half);
-                void Notice(bool add,SweepPair<object> pair) =>
-                    Event(add ? ConversionEvent.Added : ConversionEvent.Removed,Id(pair.Other));
                 foreach (var visit in crossings.EnumerateArray())
                 {
                     state.Current = ReadSlot(visit.GetProperty("state"));
-                    var motion = state.Current.Motion;
-                    var bounds = capsule.Bounds(motion.Frame.Current,.025f);
-                    var keys = new int[6];
-                    var deltas = new byte[6];
-                    BodyRefit.Create(motion,bounds,state.Settings.Radius,.05f).Encode(grid,keys,deltas,out int shift);
-                    BodyRefit.ExpandKeys(keys,deltas,shift);
                     events = visit.GetProperty("events");
                     at = 0;
-                    Event(ConversionEvent.Expanded,keys);
-                    refresh!.Sweep.UpdateContinuous([body],_ => keys,
-                        removed => agents.Dispatch(removed,[],Notice,lifetime:Lifetime),
-                        bytes => { Event(ConversionEvent.Reserve,bytes); return true; },
-                        added =>
-                        {
-                            foreach (var pair in added) Event(ConversionEvent.Offer,Id(pair.Other));
-                            agents.Dispatch([],added,Notice,lifetime:Lifetime);
-                        });
-                    if (at != events.GetArrayLength()) throw new InvalidDataException("Broadphase callbacks.");
-                    Support(visit.GetProperty("after"));
+                    Publish(visit.GetProperty("after"));
                     if (!Pending().SequenceEqual(visit.GetProperty("pending").Deserialize<int[]>()!))
                         throw new InvalidDataException("Broadphase changed pending records.");
                 }
@@ -14874,6 +14907,7 @@ internal static class NativeComparison
         ConversionCases(data.GetProperty("contactConversions"), Check);
         ConversionCases(data.GetProperty("filterCasts"), Check);
         ConversionCases(data.GetProperty("crossingCasts"), Check);
+        ConversionCases(data.GetProperty("solvedConversions"), Check);
         LiveConversionCases(data.GetProperty("liveConversions"), Check);
         LiveConversionCases(data.GetProperty("timedDrive"), Check);
         HierarchyCases(data.GetProperty("hierarchy"), Check);
@@ -15401,7 +15435,7 @@ internal static class NativeComparison
         Console.WriteLine($"PE {data.GetProperty("sha256")}");
         foreach (var (key, stat) in stats)
             Console.WriteLine($"{key}: {stat.Count} comparisons, peak error {stat.Peak:G6}");
-        return stats.Count == (stock ? 1221 : 1199) && stats.All(s => s.Value.Count > 0 &&
+        return stats.Count == (stock ? 1224 : 1202) && stats.All(s => s.Value.Count > 0 &&
             s.Value.Peak < (s.Key == "composed clocks" ? 1e-5 : 2e-6)) ? 0 : 1;
     }
 

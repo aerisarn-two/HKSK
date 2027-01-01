@@ -48,7 +48,7 @@ public readonly record struct GskPrediction(GskPath Path, bool Sampled, Vector4 
 public readonly record struct GskContact(ushort Id, CapsuleBoxFeatures Features, ProxyClosestPoint Point);
 
 /// <summary>Class-1 dispatcher values at +4, +8 and +C for an
-/// articulated capsule against a fixed box.</summary>
+/// moving capsule against a fixed box.</summary>
 public readonly record struct GskDiscrete(ToiInterval Interval, float CreateDistance4, float CreateDistance,
     float KeepDistance);
 

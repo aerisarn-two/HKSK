@@ -95,6 +95,23 @@ public sealed class JointRagdoll : RagdollIsland
     /// <summary>Pre-solver impacts during the last positive step, in callback order.</summary>
     public IReadOnlyList<(int Body, int Point, ContactImpact Response)> Impacts => impacts;
 
+    // B889C0 uses the same rows and writeback for a lone body with
+    // contact masters. The managers own the history across conversions.
+    internal JointRagdoll(MotionSlot body, JointSolver solver, RagdollPatch[] ordered)
+        : base([body.Settings],[body.Motion],MOTION_BOX_INERTIA)
+    {
+        this.solver = solver;
+        inverseMass = [body.InverseMass];
+        joints = [];
+        constraints = [];
+        children = [];
+        parentJoint = [-1];
+        SetPatches(ordered);
+        prepared = new SolverMotion[1];
+        accumulators = [VelocityAccumulator.Fixed,default];
+        damping = [solver.Class,solver.Class];
+    }
+
     public JointRagdoll(ReadOnlySpan<FreeMotionSettings> settings, ReadOnlySpan<FreeMotion> initial,
         ReadOnlySpan<float> inverseMass, JointSolver solver, ReadOnlySpan<JointSettings> joints,
         RagdollMotors motors, ReadOnlySpan<RagdollPatch> patches = default) : base(settings, initial, MOTION_BOX_INERTIA)

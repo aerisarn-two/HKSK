@@ -1,3 +1,4 @@
+using System.Numerics;
 using HKX2;
 using static HKX2.MotionType;
 
@@ -90,6 +91,48 @@ public sealed record MotionServices<T>(Func<T,RigidMotionState> State, Action<T,
 
 public sealed partial class RigidIslands<T>
 {
+    /// <summary>B6E1B0 after admission for single-body islands with fixed
+    /// box partners. The same selection drives free and constrained paths.
+    /// Publish bounds and process the agent tracks after this call.</summary>
+    public void IntegrateFixedSupports(PhysicsSubstep step, ref PhysicsSelection selection,
+        Func<T,RigidMotionState> state, JointSolver solver, Vector3 gravity)
+    {
+        if (!(step.Duration > 0) || solver.Steps <= 0 || solver.Microsteps <= 0 || !(solver.Tau > 0))
+            throw new ArgumentException("Expected a positive solver interval and iteration settings.");
+        if (Pending != 0 || inactive.Count != 0 || dirty.Count != 0 || step.Rebase != null)
+            throw new NotSupportedException("Expected prepared awake islands with no pending operations or rebase.");
+        foreach (var island in active)
+        {
+            if (island.Bodies.Count != 1 || island.Key is RagdollIsland || island.Actions.Count != 0 || !island.ActiveRequested)
+                throw new NotSupportedException("Expected one awake standalone body per island.");
+            var handle = island.Bodies[0];
+            var slot = state(handle).Current;
+            var masters = agents.FixedMasters(handle);
+            agents.CheckMotionLinks(handle);
+            if (slot.Motion.Phase != byte.MaxValue || slot.DeactivationClass != 0 ||
+                slot.Settings.Type is not (MOTION_BOX_INERTIA or MOTION_KEYFRAMED) ||
+                slot.Settings.Type == MOTION_KEYFRAMED && agents.Links(handle).Count != 0 ||
+                masters.Count != island.Usage.Constraints ||
+                agents.Links(handle).Any(e => e.Route.Quality != CollisionClass.Discrete || e.Support?.Manager == null))
+                throw new NotSupportedException("Expected always-active box motion with discrete fixed contacts or an unlinked keyframe.");
+        }
+        selection = selection.Next();
+        for (int j = active.Count-1; j >= 0; j--)
+        {
+            var handle = active[j].Bodies[0];
+            var body = state(handle);
+            var masters = agents.FixedMasters(handle);
+            if (masters.Count == 0)
+            {
+                body.Body.Motion = body.Body.Motion.Step(body.Settings,step,gravity,selection,out _).Next;
+                continue;
+            }
+            var contacts = new JointRagdoll(body.Current,solver,masters.Select(e => e.Support!).ToArray());
+            contacts.Solve(step,gravity,selection);
+            body.Body.Motion = contacts.Motions[0];
+        }
+    }
+
     /// <summary>Refresh one moving capsule against fixed boxes and capsules.
     /// Mode 1 only visits existing links. Child mode 1 calls C05C10 on
     /// retained links. Supply the new filter and quality if changed.</summary>
