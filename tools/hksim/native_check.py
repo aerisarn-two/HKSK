@@ -1842,6 +1842,7 @@ def collect(native, args, output):
     import native_twist
     result["twists"] = list(native_twist.vectors(native, args.stock))
     result["machineTwists"] = list(native_twist.machines(native))
+    result["innerLists"] = list(native_twist.inner_lists(native))
     import native_turn
     result["turns"] = list(native_turn.vectors(native))
     result["machineTurns"] = list(native_turn.machines(native))

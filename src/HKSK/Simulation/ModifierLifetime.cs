@@ -117,7 +117,7 @@ internal delegate void ModifierAction(ModifierPass pass, float delta, bool suppr
 
 /// <summary>Ordered actions below one gate. Child gates occupy their
 /// list slot in every pass, including generation on the shared wrapper output.</summary>
-internal sealed class ModifierScope(hkbEventDrivenModifier? gate = null)
+internal sealed class ModifierScope(hkbEventDrivenModifier? gate = null, bool generatedList = false)
 {
     public List<Action<ModifierPass, float, bool>> Leaves { get; } = [];
     public List<Action<int, List<ModifierEvent>>> OnEvent { get; } = [];
@@ -155,6 +155,16 @@ internal sealed class ModifierScope(hkbEventDrivenModifier? gate = null)
 
     public void Generate()
     {
+        if (generatedList)
+        {
+            // AEF019 reads enable during generation even when AD21E0
+            // suppressed update. Falling edges gate the call immediately.
+            // A rising edge only exposes children at the next rebuild:
+            // AEEFC3 cannot resolve a clone absent from the active list.
+            Control!.Run(ModifierPass.Generate, 0, false);
+            requested = Control.Enabled;
+            if (!requested) return;
+        }
         if (active) foreach (var action in Generators) action();
     }
 

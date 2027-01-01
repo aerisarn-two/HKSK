@@ -122,6 +122,24 @@ def vectors(native, archive):
 
 
 class TwistProbe(DampingProbe):
+    def wrap_leaf(self, native, node, spec, i):
+        group = super().wrap_leaf(native, node, spec, i)
+        if not spec.get("innerList"):
+            return group
+        # A fixed list contains damping plus a BOOL-bound sublist. Only
+        # the latter owns enable; the twist has a single REAL binding.
+        put = native.movement.put
+        inner, twist = group+512, group+128
+        self.bind(native, twist, twist+192, [(3, "twistAngle")])
+        put(inner, "Q", native.base+0x19e0e00)
+        put(inner+48, "Q", 1)
+        put(inner+72, "B", 1)
+        put(inner+80, "QIIQ", inner+96, 1, 1, twist)
+        self.bind(native, inner, inner+128, [(4, "enable")])
+        put(group+96+8*int(not spec["reverse"]), "Q", inner)
+        self.names[inner] = f"inner{i}"
+        return group
+
     def second(self, native, other, i):
         put = native.movement.put
         put(other, "Q", native.base+0x19e21d8)
@@ -221,6 +239,20 @@ def shared_jobs(native):
             spec["arms"] = [[0, 0], [1, 0], [2, 0], [2, 1]]
         frames = [([1] if i in (1, 9, 12) else [], 1/30, [.35, .2, 1, 0]) for i in range(24)]
         yield graph_steps(native, [], frames, [0, .2, .125, .25, 0, .1], seconds=.25, tree=tree, modifiers=spec)
+
+
+def inner_lists(native):
+    native.u.mem_map(JOB, 4096)
+    try:
+        Tracks(native, [IDENTITY]).output(JOB+256, [IDENTITY]*3)
+        for fade, reverse, clone, phase in itertools.product((0, .25), (True, False), (True, False), range(4)):
+            spec = dict(damping=[.2, .015, -.1], enableLeaf=False, clone=clone, userData=1, dynamic=False,
+                        reverse=reverse, twist=True, innerList=True)
+            frames = [([1] if i in (4, 10) else [], .0625, [45-i*3, .2, (i+phase)//2 % 2, 0])
+                      for i in range(18)]
+            yield graph_steps(native, [], frames, [0, .2, .125, .25], seconds=fade, modifiers=spec)
+    finally:
+        native.u.mem_unmap(JOB, 4096)
 
 
 def machines(native):

@@ -171,6 +171,18 @@ internal static class NativeComparison
                         { m_memberPath = path, m_variableIndex = 3, m_bitIndex = -1 }).ToList()
                 }
             };
+            if (spec.TryGetProperty("innerList", out _))
+            {
+                var twistInputs = feedback.m_variableBindingSet!;
+                twistInputs.m_indexOfBindingToEnable = -1;
+                twistInputs.m_bindings = [twistInputs.m_bindings[0]];
+                feedback = new hkbModifierList
+                {
+                    m_enable = true, m_userData = 1, m_name = $"inner{index}", m_modifiers = [feedback],
+                    m_variableBindingSet = new() { m_indexOfBindingToEnable = 0,
+                        m_bindings = [new() { m_memberPath = "enable", m_variableIndex = 4, m_bitIndex = -1 }] }
+                };
+            }
             if (spec.TryGetProperty("stack", out var stack) && stack.GetBoolean())
             {
                 child = new hkbModifierGenerator { m_generator = child, m_modifier = reverseList.GetBoolean() ? feedback : leaf };
@@ -1876,7 +1888,8 @@ internal static class NativeComparison
                         var q = observed[7];
                         var expectedPose = new Quaternion(q[0].GetSingle(), q[1].GetSingle(), q[2].GetSingle(), q[3].GetSingle());
                         if (frame[2][3].GetSingle() >= 0)
-                            check(spec.TryGetProperty("deltaClips", out _) ? "65198 delta twist pose" :
+                            check(spec.TryGetProperty("innerList", out _) ? "65198 nested list twist" :
+                                spec.TryGetProperty("deltaClips", out _) ? "65198 delta twist pose" :
                                 armModifiers ? "65198 arm twist pose" : "65198 twist pose",
                                 (result.Pose.Local[0].Rotation - expectedPose).Length(), 0, 0);
                     }
@@ -14752,6 +14765,7 @@ internal static class NativeComparison
         Graphs(speed.GetProperty("graphs"), rig, Check, VerifySpeed(speed, "63823 speed query").Blocks.Single());
         Graphs(data.GetProperty("machineDamping"), rig, Check);
         Graphs(data.GetProperty("machineTwists"), rig, Check);
+        Graphs(data.GetProperty("innerLists"), rig, Check);
         Graphs(data.GetProperty("machineTurns"), rig, Check);
         foreach (var test in data.GetProperty("turns").EnumerateArray())
         {
@@ -15942,7 +15956,7 @@ internal static class NativeComparison
         Console.WriteLine($"PE {data.GetProperty("sha256")}");
         foreach (var (key, stat) in stats)
             Console.WriteLine($"{key}: {stat.Count} comparisons, peak error {stat.Peak:G6}");
-        return stats.Count == (stock ? 1257 : 1235) && stats.All(s => s.Value.Count > 0 &&
+        return stats.Count == (stock ? 1258 : 1236) && stats.All(s => s.Value.Count > 0 &&
             s.Value.Peak < (s.Key == "composed clocks" ? 1e-5 : 2e-6)) ? 0 : 1;
     }
 

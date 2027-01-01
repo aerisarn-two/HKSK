@@ -6044,6 +6044,15 @@ and skips its own update and input copy from the very first step.
 Activation and live retirement can still copy the bindings. The children
 of an enabled list keep updating.
 
+During generation `B137C0` instead visits each saved child through
+`AEEF80`. For a nested bound list, `AEF019` reads enable again.
+Disabling suppresses the call immediately; enabling cannot resolve a
+missing twist record at `AEEFC3` until the next active-list rebuild.
+`native_twist.inner_lists` exercises both list orders, cloned and
+in-place nodes with update skipped, cuts and fades. All 576 generated
+poses, 192 twist samples and 672 damping samples match. This covers the
+BOOL-bound twist sublist used by the stock first-person switch.
+
 The fixture takes both maps from `ACCB40` and lets the scheduler clone
 the bound containers. Other nodes use fixture-owned identity entries;
 binding paths are pre-resolved. All 168 cloned traces matched in-place

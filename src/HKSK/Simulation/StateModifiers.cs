@@ -176,6 +176,18 @@ internal sealed class StateModifiers
             }
             if (node is hkbModifierList group)
             {
+                if (enable >= 0 && !container && bindings.Count == 0 &&
+                    context?.SkipUpdate(node) == true && !context.SkipGenerate(node) &&
+                    group.m_modifiers.All(m => m is hkbTwistModifier))
+                {
+                    var child = new ModifierScope(generatedList: true)
+                    {
+                        Control = new(node, () => words.Bool(enable), enables, context, null)
+                    };
+                    foreach (var member in group.m_modifiers) Add(member, child);
+                    scope.Include(child);
+                    return;
+                }
                 if ((enable >= 0 && !container) || bindings.Count != 0)
                     throw new NotSupportedException($"Expected a fixed inner modifier list: {node.m_name}.");
                 if (!bound)
