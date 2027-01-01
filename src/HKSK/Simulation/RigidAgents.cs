@@ -129,7 +129,7 @@ public sealed class RigidAgent<T> where T : class
     public RigidAgentRoute Route { get; }
     public RigidSupport? InitialSupport { get; internal init; }
     public RagdollPatch? Support { get; internal init; }
-    public ushort ProcessCountdown { get; internal set; }
+    public ushort ProcessCountdown => Support?.Manager?.ProcessCountdown ?? 0;
     public int FirstIndex { get; internal set; }
     public int SecondIndex { get; internal set; }
     public int TrackIndex { get; internal set; }
@@ -243,6 +243,7 @@ public sealed class RigidAgents<T>(SkyrimCollisionFilter filter, bool continuous
                     }
                     e.Features[k] = (ushort)manager.Add(new(p.Position,p.Normal,p.Distance),
                         island.ContactBody(patch.Body),default,false,fast);
+                    if (manager.Points.Count == 0) Detach(island,e);
                 }
                 else
                 {
@@ -256,9 +257,9 @@ public sealed class RigidAgents<T>(SkyrimCollisionFilter filter, bool continuous
             if (e.ProcessCountdown == 0)
             {
                 patch.RequestFullManifold = true;
-                e.ProcessCountdown = Math.Min(a.ProcessDelay,b.ProcessDelay);
+                manager.ProcessCountdown = Math.Min(a.ProcessDelay,b.ProcessDelay);
             }
-            else e.ProcessCountdown--;
+            else manager.ProcessCountdown--;
         }
     }
 
@@ -268,7 +269,12 @@ public sealed class RigidAgents<T>(SkyrimCollisionFilter filter, bool continuous
         var manager = patch.Manager!;
         manager.Remove(e.Features[feature]);
         e.Features[feature] = ushort.MaxValue;
-        if (manager.Points.Count != 0) return;
+        if (manager.Points.Count == 0) Detach(island,e);
+    }
+
+    private void Detach(JointRagdoll island, RigidAgent<T> e)
+    {
+        var patch = e.Support!;
         // B82D55 swaps the slave tail; B82DEF shifts the master list.
         var reverse = constraints[e.Second];
         reverse[e.ConstraintIndex] = reverse[^1];

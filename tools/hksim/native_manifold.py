@@ -135,9 +135,9 @@ def coefficients(native):
         yield [value, *codes]
 
 
-def lifetimes(native, *, growth=False):
+def lifetimes(native, *, growth=False, listeners=False):
     """Execute the constructor and add/remove virtuals. Supply the atom
-    heap, constraint owner services, one world listener and collision input."""
+    heap, constraint owner services, listener policies and collision input."""
     u, put, base = native.u, native.movement.put, native.base
     def get(p, fmt="Q"):
         return struct.unpack("<"+fmt, u.mem_read(p, struct.calcsize("<"+fmt)))
@@ -164,6 +164,35 @@ def lifetimes(native, *, growth=False):
         put(world+0x258, "QI", listener+8, 1)
         put(world+0xd8, "Q", dispatcher)
         put(output+8, "Q", owner)
+        if listeners:
+            for i in range(6):
+                put(listener+64+16*i,"Q",listener+16)
+        def contacts(at,arg):
+            observer = (u.reg_read(x.UC_X86_REG_RCX)-listener-64)//16
+            source = get(arg+(24 if at == added else 32))[0]
+            which = (first,second,0).index(source)
+            assert observer//2 == which
+            if at == added:
+                ident, delay = get(arg+88,"HH")
+                props = get(arg+48)[0]
+                notices.append([observer,ident,*get(props+16,"BBB"),delay,get(arg+60,"I")[0]])
+                if observer == 5:
+                    put(arg+90,"H",k%6)
+                    put(props+16,"BBB",24+k%20,0 if k%3 else 64,40 if k%4 else 0)
+                    if reject:
+                        put(arg+60,"I",1)
+                if observer == 1 and k%5 == 0:
+                    put(arg+60,"I",0)
+                    put(arg+90,"H",7)
+                    put(props+16,"BBB",48,32,0)
+                if observer == 3 and k%7 == 0:
+                    put(arg+60,"I",1)
+            else:
+                ident = get(arg,"H")[0]
+                props = get(arg+8)[0]
+                notices.append([observer,ident,*get(props+16,"BBB")])
+            if observer == 5:
+                events.append(["add",ident,get(arg+56,"f")[0]] if at == added else ["remove",ident])
         blocks = {}
         if growth:
             allocator = base+0x20bce08
@@ -199,6 +228,8 @@ def lifetimes(native, *, growth=False):
                 u.reg_write(x.UC_X86_REG_RAX, ptr)
             elif at == free:
                 assert blocks.pop(arg) == u.reg_read(x.UC_X86_REG_R8D)
+            elif listeners and at in (added,removed):
+                contacts(at,arg)
             elif at == added:
                 events.append(["add", get(arg+88,"H")[0], get(arg+56,"f")[0]])
                 if growth:
@@ -242,12 +273,21 @@ def lifetimes(native, *, growth=False):
             put(dispatcher+0x278c, "H", priority)
             native.call(0xb7d190, manager, world, first, second)
             assert get(manager+0xb0, "B") == (priority,)
+            if listeners:
+                arrays = []
+                for side,addr in enumerate((first+0x290,second+0x290,world+0x258)):
+                    items = [2*side,-1,2*side,2*side+1] if side == 2 or seed & (1<<side) else [-1] if seed & 4 else []
+                    ptr = listener+0x100+64*side
+                    put(addr,"QI" if side == 2 else "QH",ptr,len(items))
+                    put(ptr,f"{len(items)}Q",*(0 if i < 0 else listener+64+16*i for i in items))
+                    arrays.append(items)
             rows, live = [], []
             limit = get(get(manager+0x68)[0]+12,"H")[0]
             depth = limit+2 if growth else 8
             offers = {0:(limit-2,1), 2:(-1,), 3:(3-limit,), 17:(3,-2,-1)} if growth else {}
             for k in range(2*depth+32):
                 events = []
+                notices = []
                 reservations = []
                 for delta in offers.get(k,()):
                     native.call(0xb7d6f0,manager,delta & 0xffffffff)
@@ -300,8 +340,11 @@ def lifetimes(native, *, growth=False):
                 if growth:
                     rows[-1].update(reservations=reservations,idCapacity=get(manager+0x4c,"I")[0],
                         allocation=blocks[p])
+                if listeners:
+                    rows[-1].update(notices=notices,delay=get(manager+34,"H")[0],
+                        counts=[get(a,"H")[0] for a in (first+0x298,second+0x298,world+0x260)])
             if growth:
                 assert not live
                 native.call(0xb7ded0,manager+0x28)
                 assert not blocks and get(manager+0x40,"QII") == (0,0,0x80000000)
-            yield dict(materials=materials, rows=rows)
+            yield dict(materials=materials, rows=rows, **(dict(listeners=arrays) if listeners else {}))

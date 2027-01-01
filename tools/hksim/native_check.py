@@ -660,6 +660,8 @@ class Native:
                            (0xb7e3ca, 0xaa4190), (0xb8cd50, 0xb8c8b0), (0xb8ce9b, 0xb8d890),
                            (0xb8d8db, 0xaa3780), (0xb8cab5, 0xb8cc40), (0xb7def9, 0xb8cc40),
                            (0xb7d7ff, 0xb7d010), (0xb7d092, 0xb7e2b0), (0xb7d0c9, 0xb8c9b0),
+                           (0xb7d59b, 0xb6c830), (0xb7d5b2, 0xb68ab0), (0xb7d5c8, 0xb68ab0),
+                           (0xb7d7c1, 0xb6c9a0), (0xb7d7d8, 0xb68c30), (0xb7d7ef, 0xb68c30),
                            (0xb8d512, 0xb68940), (0xb8d530, 0xb68940), (0xb8d7ff, 0xb6b0a0),
                            (0xc1fbbf, 0xc23a40), (0xc1fcaa, 0xc23a40), (0xc2043e, 0xc23d10),
                            (0xb64438, 0xb64db0), (0xc2055d, 0xaabb90), (0xc1fe91, 0xaabb90),
@@ -1373,6 +1375,7 @@ def collect(native, args, output):
     result["contactCoefficients"] = list(coefficients(native))
     result["contactLifetimes"] = list(lifetimes(native))
     result["contactGrowth"] = list(lifetimes(native,growth=True))
+    result["contactListeners"] = list(lifetimes(native,listeners=True))
     result["changingContacts"] = list(synced(native, ragdoll=True, managed=True, powered="changing"))
     result["growingContacts"] = list(synced(native, ragdoll=True, managed=True, powered="growing"))
     result["refitContacts"] = list(synced(native, ragdoll=True, managed=True, powered="refit"))

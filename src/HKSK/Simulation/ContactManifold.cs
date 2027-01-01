@@ -16,6 +16,39 @@ public readonly record struct ContactBody(Vector3 Center, Vector3 Linear, Vector
 public enum ContactChange { Attach, Add, Request, Remove, Detach }
 public readonly record struct ContactOperation(ContactChange Change, int Id = -1, float Speed = 0);
 
+/// <summary>One shared discovery event. On Add, listeners may edit
+/// the point material, rejection and delay. Remove runs before compaction.</summary>
+public sealed class ContactEdit(ContactManifold manager, ManifoldPoint point, float? speed)
+{
+    public ContactManifold Manager { get; } = manager;
+    public ManifoldPoint Point { get; } = point;
+    public float? Speed { get; } = speed;
+    public bool Removing => Speed == null;
+    public bool Reject { get; set; }
+    public ushort Delay { get; set; } = manager.ProcessCountdown;
+    /// <summary>2 = world, 0/1 = body in manager order.</summary>
+    public int Source { get; internal set; }
+}
+
+/// <summary>Share the corresponding lists among managers in the same
+/// world or on the same body. Do not edit membership during dispatch.</summary>
+public sealed class ContactListeners
+{
+    public List<Action<ContactEdit>?> World { get; init; } = [];
+    public List<Action<ContactEdit>?> First { get; init; } = [];
+    public List<Action<ContactEdit>?> Second { get; init; } = [];
+
+    internal void Dispatch(ContactEdit edit, bool flipped)
+    {
+        edit.Source = 2;
+        JointReports.Notify(World,edit);
+        edit.Source = flipped ? 1 : 0;
+        JointReports.Notify(flipped ? Second : First,edit);
+        edit.Source = flipped ? 0 : 1;
+        JointReports.Notify(flipped ? First : Second,edit);
+    }
+}
+
 /// <summary>Persistent point identity. Slots move, IDs are recycled
 /// only after removal. Pairing belongs to the second point.</summary>
 public sealed class ManifoldPoint
@@ -24,7 +57,7 @@ public sealed class ManifoldPoint
     public required uint[] Keys { get; init; }
     public ContactNormal Geometry { get; set; }
     public ContactHistory History { get; set; }
-    public byte Restitution { get; init; }
+    public byte Restitution { get; set; }
     public bool Paired { get; internal set; }
     public bool Fresh { get; internal set; } = true;
 }
@@ -62,6 +95,8 @@ public sealed class ContactManifold
     public int SchemaBytes { get; private set; }
     public int ResultCount => points.Count + (points.Count > 1 ? 1 : 0);
     public Action<ContactOperation>? Observe { get; init; }
+    public ContactListeners? Listeners { get; init; }
+    public ushort ProcessCountdown { get; internal set; }
 
     public ContactManifold(ContactMaterial a, ContactMaterial b)
     {
@@ -85,6 +120,7 @@ public sealed class ContactManifold
         Capacity = 1;
         IdCapacity = 8;
         Reserved = 0;
+        ProcessCountdown = 0;
         PeakSchemaBytes = SchemaBytes = 0;
         CallbackPending = false;
         Friction = new(0,3,0,0,0,0,0) { Rolling = new(Friction.Rolling.Coefficient,0,0,0) };
@@ -145,12 +181,22 @@ public sealed class ContactManifold
         var relative = a.Velocity(point.Position)-b.Velocity(point.Position);
         float speed = Dot(flipped ? -relative : relative, point.Normal);
         Observe?.Invoke(new(ContactChange.Add, id, speed));
+        ushort delay = ProcessCountdown;
+        if (Listeners is { } listeners)
+        {
+            var edit = new ContactEdit(this,entry,speed) { Reject = reject };
+            listeners.Dispatch(edit,flipped);
+            reject = edit.Reject;
+            delay = edit.Delay;
+            fast &= listeners.First.Count == 0 && listeners.Second.Count == 0;
+        }
         if (reject)
         {
             Remove(id);
             return ushort.MaxValue;
         }
-        if (fast && restitution == 0)
+        ProcessCountdown = delay;
+        if (fast && entry.Restitution == 0)
         {
             float impulse = 1f / (a.InverseMass+b.InverseMass+1e-10f) * -.2f * speed;
             entry.History = new(new(impulse,0), point.Distance);
@@ -168,6 +214,8 @@ public sealed class ContactManifold
         if ((uint)id >= slots.Count || slots[id] == 255) throw new ArgumentOutOfRangeException(nameof(id));
         Observe?.Invoke(new(ContactChange.Remove,id));
         int slot = slots[id];
+        // B7D730 uses the manager's bodies even on a flipped Add rollback.
+        Listeners?.Dispatch(new(this,points[slot],null),false);
         slots[id] = 255;
         SchemaBytes -= SchemaDelta(points.Count);
         if (2*points.Count <= Capacity) Capacity /= 2;

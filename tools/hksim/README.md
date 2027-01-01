@@ -2504,7 +2504,13 @@ For an enabled powered or all-bone rigid writer on a direct clip state:
   `Add` returns `65535` after an observer rejection, including the
   corresponding `Remove`. The highest vacant ID is reused; surviving
   slots compact stably. Read `Slots` again after each operation.
-  Supply the fast-path gate including absence of body listeners.
+  Supply the collision input `+89` as `fast`. `ContactListeners` visits
+  the world first, then the bodies in agent order on add and manager
+  order on remove. This includes rollback of a flipped add. Lists run
+  backwards, preserve duplicates and compact nulls. The same `ContactEdit`
+  carries material edits, `Delay` and `Reject` through all add listeners.
+  Only accepted points commit `ProcessCountdown`. Fast initialization
+  checks the edited restitution and the remaining body listener counts.
   `HavokByte` encodes friction and decodes the common 256-value table.
   `TryReserve` checks the proposed count against `Limit-2`; `Add`
   checks the existing count including reservations, without consuming
@@ -2515,7 +2521,7 @@ For an enabled powered or all-bone rigid writer on a direct clip state:
   `Capacity` belongs to the atom and can shrink while the ID array stays
   external. `AllocationBytes` includes the TLS heap bucket rounding.
   The manager comparison supplies collision candidates, heap blocks,
-  owner callbacks and one world observer. It covers up to three shape
+  owner callbacks and listener policies. It covers up to three shape
   keys per side. Setting a cap during the add notice also prevents
   pairing of the next point at `B8CDA7`.
 * For changing support use `new RagdollPatch(body, priority, manager)`
@@ -4265,6 +4271,7 @@ in memory for comparisons that use several groups together.
 | `B88E08`, `B8D310`, `B53110`, `B8D671`, `B8D78C` | [Contact callbacks](native_registration.py): 480 paired frames, 925 new points, 2,692 retained notifications, 14,468 ordered observer calls and 4,942 pre-compilation point histories exact. Includes negative and positive separating speeds, null listener slots, initial tangent index 3 and 376 solves where the compiler reversed callback patch order. |
 | `B7D190`, `B7D3B0`, `B7D730`, `B8D890`, `AA4190` | [Manifold lifetime](native_manifold.py): 64 managers, 2,754 operations, 1,473 additions including 192 rejected, 1,473 removals, 535 capacity changes and 11,835 retained point records exact. Includes 311 immediate initializations and 970 owner requests. All 256 compact values and 768 neighboring encodings exact. |
 | `B7D6F0`, `B8D8DB`, `AA3780`, `B8CC40`, `B7DED0` | [External ID tables](native_manifold.py): four managers up to 255, 239, 203 and 185 simultaneous points. 1,877 operations, 28 reservation attempts, 21 capacity rejections, 12 observer rejections and 221,114 retained slots exact. Includes external table relocation, atom shrinkage and release of both allocations. |
+| `B6C830`, `B68AB0`, `B6C9A0`, `B68C30` | [Discovery listeners](native_manifold.py): 18,312 ordered callbacks on 1,516 additions and 1,516 removals, including 287 rejections. Bodies reverse 16 world rejections and reject 102 other points. Exact material bytes, delay, listener counts, 110 immediate initializations and 10,988 retained slots. |
 | `B8C8B0`, `B832E0`, `B889C0` | [Growing live support](native_registration.py): 1,500 insertions and 1,270 removals across 480 paired frames. 622 of 1,238 island solves exceed eight points, reaching 19. All 10,894 solved point histories exact; atom and ID capacities differ in 748 of 960 manager snapshots. |
 | `B7D3B0`, `B7D730`, `B889C0`, `BC9920` | [Changing contacts](native_registration.py): 480 paired frames, 532 insertions and 468 removals before world markers, including 284 changes on zero-only frames. All 5,120 before/after point properties, 3,309 solved histories, 1,238 manifold records and 960 late publications exact. The supplied schedule varies between zero and five points on the root. Owner services attach the real atom to the island; collision discovery and migration are external. |
 | `B8928B`, `B67210`, `B67BAC` | [Body refit](native_registration.py): 4,952 integrated refits across 480 paired frames, including 1,654 spheres, 1,654 boxes, 1,644 capsules and 312 clamped boxes. All 29,712 current keys, 29,712 expansion bytes and 4,952 shifts exact. Removing the extra observations reproduces `changingContacts` byte for byte. No child shape arrays. |

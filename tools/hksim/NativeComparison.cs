@@ -7528,8 +7528,53 @@ internal static class NativeComparison
                 m[2].GetSingle(),m[3].GetByte());
             List<ContactOperation> calls = [];
             byte cap = 0;
+            int step = -1, notice = 0;
+            bool reject = false;
+            JsonElement notices = default;
+            List<Action<ContactEdit>?> Register(JsonElement list,int side)
+            {
+                List<Action<ContactEdit>?> result = [];
+                foreach (var item in list.EnumerateArray())
+                {
+                    int index = item.GetInt32();
+                    result.Add(index < 0 ? null : edit =>
+                    {
+                        var p = edit.Point;
+                        var expected = notices[notice++];
+                        if (side != edit.Source || index != expected[0].GetInt32() || p.Id != expected[1].GetInt32() ||
+                            p.Geometry.Coefficient != HavokByte.Decode(expected[2].GetByte()) ||
+                            p.Restitution != expected[3].GetByte() ||
+                            (p.Geometry.ImpulseLimit ?? 0) != HavokByte.Decode(expected[4].GetByte()) ||
+                            edit.Removing != (expected.GetArrayLength() == 5))
+                            throw new InvalidDataException($"Discovery listener {index}, point {p.Id} vs {expected}.");
+                        check("B68AB0 discovery callbacks",index,expected[0].GetInt32(),0);
+                        if (edit.Removing) return;
+                        if (edit.Reject != (expected[6].GetInt32()!=0) || edit.Delay != expected[5].GetUInt16())
+                            throw new InvalidDataException("Discovery event edits.");
+                        if (index == 5)
+                        {
+                            edit.Delay = (ushort)(step%6);
+                            p.Geometry = p.Geometry with { Coefficient = HavokByte.Decode((byte)(24+step%20)),
+                                ImpulseLimit = step%4 == 0 ? null : HavokByte.Decode(40) };
+                            p.Restitution = (byte)(step%3 == 0 ? 64 : 0);
+                            edit.Reject = reject;
+                        }
+                        if (index == 1 && step%5 == 0)
+                        {
+                            edit.Reject = false;
+                            edit.Delay = 7;
+                            p.Geometry = p.Geometry with { Coefficient = HavokByte.Decode(48), ImpulseLimit = null };
+                            p.Restitution = 32;
+                        }
+                        if (index == 3 && step%7 == 0) edit.Reject = true;
+                    });
+                }
+                return result;
+            }
+            ContactListeners? listeners = test.TryGetProperty("listeners",out var lists) ? new()
+                { First = Register(lists[0],0), Second = Register(lists[1],1), World = Register(lists[2],2) } : null;
             ContactManifold manager = null!;
-            manager = new(Material(materials[0]),Material(materials[1])) { Observe = op =>
+            manager = new(Material(materials[0]),Material(materials[1])) { Listeners = listeners, Observe = op =>
             {
                 calls.Add(op);
                 if (cap != 0 && op.Change == ContactChange.Add)
@@ -7541,6 +7586,9 @@ internal static class NativeComparison
             foreach (var row in test.GetProperty("rows").EnumerateArray())
             {
                 calls.Clear();
+                step++;
+                notice = 0;
+                if (listeners != null) notices = row.GetProperty("notices");
                 if (row.TryGetProperty("reservations",out var reservations))
                     foreach (var request in reservations.EnumerateArray())
                     {
@@ -7551,6 +7599,7 @@ internal static class NativeComparison
                 if (row.TryGetProperty("add", out var point))
                 {
                     cap = row.TryGetProperty("cap",out var code) ? code.GetByte() : (byte)0;
+                    reject = row.GetProperty("reject").GetBoolean();
                     ContactBody Body(int i)
                     {
                         var input = row.GetProperty("inputs")[i];
@@ -7559,10 +7608,18 @@ internal static class NativeComparison
                     }
                     var id = manager.Add(new(SweepVector(point),SweepVector(point,4),point[7].GetSingle()),
                         Body(0),Body(1),row.GetProperty("flip").GetInt32()!=0,row.GetProperty("fast").GetInt32()!=0,
-                        row.GetProperty("reject").GetBoolean());
+                        listeners == null && reject);
                     check("B7D3B0 contact ID", id, row.GetProperty("result").GetInt32(), 0);
                 }
                 else manager.Remove(row.GetProperty("remove").GetInt32());
+                if (listeners != null)
+                {
+                    var counts = row.GetProperty("counts");
+                    if (notice != notices.GetArrayLength() || listeners.First.Count != counts[0].GetInt32() ||
+                        listeners.Second.Count != counts[1].GetInt32() || listeners.World.Count != counts[2].GetInt32())
+                        throw new InvalidDataException("Discovery listener counts.");
+                    check("B7D5F2 accepted delay",manager.ProcessCountdown,row.GetProperty("delay").GetUInt16(),0);
+                }
                 var events = row.GetProperty("events");
                 if (events.GetArrayLength() != calls.Count) throw new InvalidDataException("Contact lifetime calls.");
                 for (int j = 0; j < calls.Count; j++)
@@ -10674,6 +10731,7 @@ internal static class NativeComparison
         CapsuleFeatureCases(data.GetProperty("capsuleFeatures"), Check);
         ContactLifetimeCases(data.GetProperty("contactLifetimes"), Check);
         ContactLifetimeCases(data.GetProperty("contactGrowth"), Check);
+        ContactLifetimeCases(data.GetProperty("contactListeners"), Check);
         RagdollManagerCases(data.GetProperty("changingContacts"), Check);
         RagdollManagerCases(data.GetProperty("growingContacts"), Check);
         RagdollManagerCases(data.GetProperty("refitContacts"), Check);
@@ -11117,7 +11175,7 @@ internal static class NativeComparison
         Console.WriteLine($"PE {data.GetProperty("sha256")}");
         foreach (var (key, stat) in stats)
             Console.WriteLine($"{key}: {stat.Count} comparisons, peak error {stat.Peak:G6}");
-        return stats.Count == (stock ? 943 : 921) && stats.All(s => s.Value.Count > 0 &&
+        return stats.Count == (stock ? 945 : 923) && stats.All(s => s.Value.Count > 0 &&
             s.Value.Peak < (s.Key == "composed clocks" ? 1e-5 : 2e-6)) ? 0 : 1;
     }
 
