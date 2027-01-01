@@ -518,6 +518,7 @@ internal static class NativeComparison
             JsonElement reparentConfig = default;
             bool reparent = nested && hierarchy.TryGetProperty("reparent", out reparentConfig);
             bool reparentEntry = reparent && hierarchy.TryGetProperty("grand", out _);
+            bool reparentTree = reparent && reparentConfig.TryGetProperty("tree", out _);
             bool reparentDuration = reparent && reparentConfig.GetProperty("bound").GetBoolean();
             bool transferDuration = reparentDuration || machineBridge && bridge.GetProperty("bound").GetBoolean();
             test.TryGetProperty("modifiers", out var spec);
@@ -1307,7 +1308,24 @@ internal static class NativeComparison
                 void ShareChild(hkbStateMachine first, hkbStateMachine second)
                 {
                     int trigger = reparentEntry ? reparentConfig.GetProperty("trigger").GetInt32() : 18;
-                    var shared = Inner("common", 96, 80, trigger, false, nodes[1], nodes[5]);
+                    var common = Inner("common", 96, 80, trigger, false, nodes[1], nodes[5]);
+                    hkbGenerator shared = common;
+                    if (reparentTree)
+                    {
+                        var next = Inner("next", 95, 84, 17, false, nodes[3], nodes[4]);
+                        if (reparentConfig.GetProperty("inner").GetBoolean())
+                            common.m_states[0].m_generator = next.m_states[0].m_generator =
+                                Inner("shared", 94, 88, 19, false, nodes[1], nodes[3]);
+                        shared = new hkbBlenderGenerator
+                        {
+                            m_indexOfSyncMasterChild = -1,
+                            m_children = [
+                                new() { m_generator = shared, m_weight = reparentConfig.GetProperty("tree").GetSingle(),
+                                    m_worldFromModelWeight = 1 },
+                                new() { m_generator = next, m_weight = 1, m_worldFromModelWeight = 1 }
+                            ]
+                        };
+                    }
                     hkbModifierGenerator Latch(bool inverted) => new()
                     {
                         m_generator = shared, m_modifier = new BSIsActiveModifier
@@ -1538,7 +1556,8 @@ internal static class NativeComparison
                 var back = graph.m_states[2].m_transitions!.m_transitions[0];
                 back.m_eventId = 3;
                 bool deepWrapper = machineWrapper && hierarchy.TryGetProperty("grand", out _);
-                back.m_toStateId = machineBridge || machineWrapper && !deepWrapper ? 1 : 0;
+                back.m_toStateId = machineBridge || machineWrapper && !deepWrapper ||
+                    reparentTree && reparentConfig.GetProperty("returning").GetBoolean() ? 1 : 0;
                 if (machineWrapper)
                 {
                     bool reverse = !deepWrapper && wrapConfig.GetProperty("reverse").GetBoolean();
@@ -1804,7 +1823,7 @@ internal static class NativeComparison
                 if (deadlines) Scan();
                 bool state = player.Runtime.Current.m_stateId == row[0].GetInt32() &&
                     player.Runtime.TimeInState == row[1].GetSingle();
-                var clocks = trees ? player.ActiveClocks.Select(c => (int.Parse(c.Clip), c.Local)).ToArray() :
+                var clocks = trees || reparentTree ? player.ActiveClocks.Select(c => (int.Parse(c.Clip), c.Local)).ToArray() :
                     result.Pose.Clocks.Reverse().Select(c => (int.Parse(c.Clip), (float)c.Local)).ToArray();
                 bool clock = clocks.SequenceEqual(row[2].EnumerateArray().Select(c => (c[0].GetInt32(), c[1].GetSingle())));
                 if (ping) check("59253 ping-pong graph", clock ? 1 : 0, 1, 0);
@@ -1993,6 +2012,7 @@ internal static class NativeComparison
                     {
                         "child" => 1, "grand" or "sibling" or "direction0" => 2,
                         "common" or "source" or "direction1" => 3, "direction2" or "next" => 4,
+                        "shared" => 5,
                         _ => throw new InvalidDataException(name)
                     };
                     static IEnumerable<(int, int EventId)> Delivery(DispatchResult e)
@@ -2015,13 +2035,18 @@ internal static class NativeComparison
                         r.ValueKind == JsonValueKind.Array && c.Id == r[0].GetInt32() &&
                         c.TimeInState == r[1].GetSingle() && c.PreviousId == r[2].GetInt32() &&
                         c.Active.Zip(c.Ages).SequenceEqual(r[3].EnumerateArray().Select(v => (v[0].GetInt32(), v[1].GetSingle())));
-                    var second = siblings ? (child?.Machine == "sibling" ? child : null) :
+                    var second = siblings ? (child?.Machine == "sibling" ? child : child?.Sibling) :
                         parallel && !defaultTurn ? child?.Sibling : child?.Child;
                     if (reparent)
                     {
                         var owner = reparentEntry ? child?.Child : child;
                         if (!Matches(owner?.Child, observed[0][2]) || owner?.Sibling?.Child != null)
                             throw new InvalidDataException($"Reparented machine step {i}: native {observed}, managed {owner?.Child}.");
+                        if (reparentTree && !Matches(owner?.Child?.Sibling, observed[0][3]))
+                            throw new InvalidDataException($"Reparented blender step {i}: native {observed}, managed {owner?.Child}.");
+                        if (reparentTree && reparentConfig.GetProperty("inner").GetBoolean() &&
+                            (!Matches(owner?.Child?.Child, observed[0][4]) || owner?.Child?.Sibling?.Child != null))
+                            throw new InvalidDataException($"Shared descendant step {i}: native {observed}, managed {owner?.Child}.");
                         if (reparentEntry)
                         {
                             var next = owner?.Machine == "next" ? owner : owner?.Sibling;
@@ -2059,7 +2084,8 @@ internal static class NativeComparison
                         return Matches(live.GetValueOrDefault(3), observed[0][2]) && Matches(live.GetValueOrDefault(4), observed[0][3]);
                     }
                     bool multiple = wrappedGlobals || directional || triple || choices == "nested";
-                    if ((multiple ? !MatchSiblings() : !Matches(siblings && second != null ? second.Sibling : child, observed[0][0])) ||
+                    var first = siblings && child?.Machine == "sibling" ? child.Sibling : child;
+                    if ((multiple ? !MatchSiblings() : !Matches(first, observed[0][0])) ||
                         (!multiple && observed[0].GetArrayLength() > 1 && !Matches(second, observed[0][1])) ||
                         (commonPair ? !MatchPair() : commonChild && (!Matches(child?.Child, observed[0][2]) || second?.Child != null)) ||
                         !deliveries.SequenceEqual(observed[1].EnumerateArray().Select(v => (v[0].GetInt32(), v[1].GetInt32()))) ||
@@ -2072,7 +2098,7 @@ internal static class NativeComparison
                             .SequenceEqual(observed[4].EnumerateArray().Select(v => (v[0].GetInt32(), v[1].GetInt32()))))
                         throw new InvalidDataException($"Graph step {i}, nested {hierarchy}, native {observed}, managed " +
                             JsonSerializer.Serialize(new { child, result.Before, result.After, result.NestedLifetimes, result.NestedUpdates }));
-                    check(reparentEntry ? "ACE230 reparent entry" :
+                    check(reparentTree ? "AF175D reparent tree" : reparentEntry ? "ACE230 reparent entry" :
                         hierarchy.TryGetProperty("returnParents", out _) ? "AD0EA0 nested clip returns" :
                         hierarchy.TryGetProperty("repeatClip", out _) ? "B1BB97 child clip reentry" :
                         hierarchy.TryGetProperty("deferState", out _) ? "AF2690 deferred state" :
@@ -15200,6 +15226,7 @@ internal static class NativeComparison
         Graphs(data.GetProperty("machineWrappers"), rig, Check);
         Graphs(data.GetProperty("reparents"), rig, Check);
         Graphs(data.GetProperty("reparentEntries"), rig, Check);
+        Graphs(data.GetProperty("reparentTrees"), rig, Check);
         Graphs(data.GetProperty("graphs"), rig, Check);
         Graphs(data.GetProperty("machineNotifications"), rig, Check);
         Graphs(data.GetProperty("machineTrees"), rig, Check);
@@ -16429,7 +16456,7 @@ internal static class NativeComparison
         Console.WriteLine($"PE {data.GetProperty("sha256")}");
         foreach (var (key, stat) in stats)
             Console.WriteLine($"{key}: {stat.Count} comparisons, peak error {stat.Peak:G6}");
-        return stats.Count == (stock ? 1312 : 1290) && stats.All(s => s.Value.Count > 0 &&
+        return stats.Count == (stock ? 1313 : 1291) && stats.All(s => s.Value.Count > 0 &&
             s.Value.Peak < (s.Key == "composed clocks" ? 1e-5 : 2e-6)) ? 0 : 1;
     }
 

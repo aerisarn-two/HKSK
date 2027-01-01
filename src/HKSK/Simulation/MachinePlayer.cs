@@ -102,6 +102,7 @@ public sealed class MachinePlayer
     private readonly HashSet<MotionClip> live = [];
     private readonly HashSet<MotionClip> updating = [];
     private readonly HashSet<hkbStateMachine>? pendingChanges;
+    private readonly HashSet<hkbStateMachineStateInfo> cachedPairs = new(ReferenceEqualityComparer.Instance);
     private readonly Queue<GraphEvent> queue = [];
     private readonly BehaviorLinks? links;
     private readonly GraphEvents events;
@@ -198,7 +199,8 @@ public sealed class MachinePlayer
                 ModelUp = modelUp ?? ragdoll?.Up ?? System.Numerics.Vector3.UnitZ, LimbScene = limbScene };
         this.defaultEvents = defaultEvents;
         states = machine.m_states.ToDictionary(s => s.m_stateId);
-        RegisterGlobals(new(machine, null, -1), new(ReferenceEqualityComparer.Instance) { machine });
+        RegisterGlobals(new(machine, null, -1), new(ReferenceEqualityComparer.Instance) { machine },
+            new(ReferenceEqualityComparer.Instance));
         Runtime = new(machine, variables, graphClocks: true, allowNested: true, writes: modifierContext.MachineWrites,
             links: links, onEntry: modifierContext.EnterState);
         EnqueueNotifications();
@@ -241,14 +243,22 @@ public sealed class MachinePlayer
 
     // ACE720 retains the first parent descriptor. AD09B6 keeps the first
     // priority tie per event in each machine.
-    private void RegisterGlobals(Descriptor parent, HashSet<hkbStateMachine> seen)
+    private void RegisterGlobals(Descriptor parent, HashSet<hkbStateMachine> seen, HashSet<hkbBlenderGenerator> pairs)
     {
         foreach (var state in parent.Machine.m_states)
         {
-            var child = BehaviorLinks.Machine(MachineRuntime.Playback(state), links);
+            var saved = MachineRuntime.Playback(state);
+            // AD0C90 caches the first descriptor returned by the children.
+            // Later occurrences of the whole blender write that cached index
+            // at AD04EE instead of traversing and overwriting it a second time.
+            if (ActiveGenerators.Unwrap(saved) is hkbBlenderGenerator { m_indexOfSyncMasterChild: -1,
+                m_children: [{ m_generator: hkbStateMachine }, { m_generator: hkbStateMachine }] } pair &&
+                ActiveGenerators.FixedSlots(pair) &&
+                !pairs.Add(pair)) cachedPairs.Add(state);
+            var child = BehaviorLinks.Machine(saved, links);
             if (child == null || !seen.Add(child)) continue;
             var owner = new Descriptor(child, parent, state.m_stateId);
-            RegisterGlobals(owner, seen);
+            RegisterGlobals(owner, seen, pairs);
             foreach (var candidates in (child.m_wildcardTransitions?.m_transitions ?? [])
                 .Where(e => e.m_eventId >= 0 && (e.m_flags & (short)TransitionFlags.FLAG_IS_GLOBAL_WILDCARD) != 0)
                 .GroupBy(e => e.m_eventId))
@@ -285,7 +295,7 @@ public sealed class MachinePlayer
         // its layer before AF8D6A consumes it. AF7339 may overwrite it.
         if (deferredEntries.Remove(machine, out int saved)) entry ??= saved;
         return new(machine, entry, variables, Clip, Tree, defaultEvents, queue, lifetimes, nestedUpdates, Activation, Activate,
-            [root], pendingChanges, links, modifierContext, sibling, below, reuse);
+            [root], pendingChanges, links, modifierContext, cachedPairs, sibling, below, reuse);
     }
 
     /// <summary>Published leaf clocks in native active-record order, newest destination first.</summary>

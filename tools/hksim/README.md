@@ -226,6 +226,11 @@ MudcrabProject adds a forced entry above two locomotion machines that
 share `Standing_MG`. Six controls contribute on frame 3, three on
 frame 14. The plan completes 41 runs, 38 with both immediate transitions
 (6,311 frames, 9,539 clocks and 383 queued deliveries).
+NetchProject keeps `StandingLocomotionBlend` across both parent changes.
+The upper and lower body arms share one `MT_StandingBehavior` instance.
+With these supplied inputs the one active control is `NetchTurnRight180`,
+including during both fades. The plan completes 42 runs, 39 with both
+immediate transitions (6,459 frames, 9,687 clocks and 388 queued deliveries).
 
 | Scope | Evidence | What a pass does not establish |
 |---|---|---|
@@ -739,6 +744,20 @@ The return switches parents without the outer self transition. The
 5,520 poses, 6,240 clocks, 18,500 deliveries, 22,080 machine writes and
 4,296 latch writes. All 1,440 overlapping frames retain the older delta
 parent and event mask. Delivery comparison walks the nested chain recursively.
+
+`reparentTrees` transfers an independent fixed pair of machines as a
+unit. The two arms can themselves share one machine. Both parents read
+the same generated output; the destination visits the tree once, with
+the old parent's delta and event mask. For a state that first discovers
+the blender, both arms write the nested index, leaving the second arm
+as the cascading exit target. `AD0C90` caches the **first** result.
+Another state reaching the same saved blender gets just that cached
+index at `AD04EE`. The native fixture checks both descriptor slots and
+the resulting exit notifications in both directions. Its 240 schedules
+cover 8,640 generated frames, 1,350 overlap frames, 14,930 clocks and
+movement entries, 41,105 deliveries, 28,800 machine writes and 5,892
+latch writes. Transfers here use cuts or fixed, independent default
+effects with zero start fraction and stable parent states.
 
 With the same fixed weights and timing, a **machine followed by a clip**
 keeps the first arm as the nested target. Both masks affect the pose;

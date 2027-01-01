@@ -437,6 +437,7 @@ public sealed partial class BlenderPlayer
     }
     internal bool Primary(int index) => leaves[index] != directDestination && leaves[index].Alias == null;
     internal BoneTransform LastDelta { get; private set; }
+    internal ModifierTracks GeneratedTracks => root.Controls;
 
     // Independent fixed pairs can keep the second control across a change
     // of owning machine. Leave masks and movement weights on each descriptor.

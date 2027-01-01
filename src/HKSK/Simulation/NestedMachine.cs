@@ -47,6 +47,9 @@ internal sealed class NestedMachine
     private readonly Func<hkbGenerator?, MotionPlayer, StateModifiers?> activate;
     private readonly Factory create;
     private readonly HashSet<hkbStateMachine>? pendingChanges;
+    private readonly HashSet<State> cachedPairs;
+    private MachineRuntime? NestedRuntime => Player.DestinationTree is { IndependentMachinePair: true, Machines: [var first, _] }
+        && cachedPairs.Contains(Runtime.PlaybackState) ? first.Runtime : Player.DestinationMachine?.Runtime;
     private Edge? pending;
     private ForcedEntry? pendingBelow;
     private NestedMachine? commonOwner, commonBorrower, pendingBorrow;
@@ -81,17 +84,18 @@ internal sealed class NestedMachine
         List<NestedLifetime> lifetimes, List<NestedUpdate> updates,
         Action<MotionClip, bool> activation, Func<hkbGenerator?, MotionPlayer, StateModifiers?> activate,
         hkbStateMachine[] ancestors, HashSet<hkbStateMachine>? pendingChanges, BehaviorLinks? links,
-        ModifierContext context, NestedMachine? sibling = null, ForcedEntry? below = null,
+        ModifierContext context, HashSet<State> cachedPairs, NestedMachine? sibling = null, ForcedEntry? below = null,
         Func<hkbGenerator, MotionPlayer?>? reuse = null)
     {
         if (ancestors.Any(a => ReferenceEquals(a, machine)))
             throw new NotSupportedException($"Recursive state machine {machine.m_name}.");
         this.links = links;
+        this.cachedPairs = cachedPairs;
         var scope = links?.Of(machine);
         Events = new(queue, scope);
         Referenced = scope != null && !ReferenceEquals(scope, links!.Of(ancestors[^1]));
         create = (child, start, peer, path, lookup) => new(child, start, words, clip, tree, mode, queue, lifetimes, updates,
-            activation, activate, [.. ancestors, machine], pendingChanges, links, context, peer, path, lookup);
+            activation, activate, [.. ancestors, machine], pendingChanges, links, context, cachedPairs, peer, path, lookup);
         this.pendingChanges = pendingChanges;
         this.machine = machine;
         this.clip = clip;
@@ -112,7 +116,7 @@ internal sealed class NestedMachine
             Player = existing;
             Player.ActivationChanged = activation;
             Runtime.ResolveArm = Player.ResolveArm;
-            Runtime.Nested = Player.DestinationMachine?.Runtime;
+            Runtime.Nested = NestedRuntime;
             return;
         }
         var generator = BehaviorLinks.Generator(saved, links);
@@ -144,7 +148,7 @@ internal sealed class NestedMachine
         Player.ActivationChanged = activation;
         Player.DestinationModifiers = activate(saved, Player);
         Runtime.ResolveArm = Player.ResolveArm;
-        Runtime.Nested = Player.DestinationMachine?.Runtime;
+        Runtime.Nested = NestedRuntime;
     }
 
     private void Drain(bool suppressed)
@@ -182,7 +186,7 @@ internal sealed class NestedMachine
         Player.Seeked = parent.Seeked;
         if (pending != null) Apply(parent, root);
         Player.RebuildChildren(root);
-        Runtime.Nested = Player.DestinationMachine?.Runtime;
+        Runtime.Nested = NestedRuntime;
         pending = null;
         pendingBelow = null;
         ReentryChange = false;
@@ -320,7 +324,7 @@ internal sealed class NestedMachine
             retiringBranch: retiringBranch, frameTime: frameTime, deferRetirement: deferRetirement,
             overlaySuppressed: overlaySuppressed, wrapper: wrapper, updateMachine: UpdateMachine, retained: retained).Crossings;
         sharedClock = null;
-        Runtime.Nested = Player.DestinationMachine?.Runtime;
+        Runtime.Nested = NestedRuntime;
         return crossings;
     }
 
