@@ -1365,11 +1365,7 @@ public sealed class MotionPlayer
             if (layer.OwnModifiers is { } group)
                 step = group.MapStep(step, layers.Count == 1 && beforeRestart.HasValue ?
                     beforeRestart.Value : layer.Published(null), layer.SeekClocks, zeroGraphStep);
-            if (!zeroGraphStep && layer.Nested is { Referenced: true } nested)
-            {
-                var info = nested.Player.PublishedClock;
-                step = info.ChildStep(info, info.ChildStep(info, step));
-            }
+            if (layer.Nested is { } nested) step = nested.MapReferenceStep(step, zeroGraphStep);
             layer.SeekClocks = null;
             clipSteps[i] = step;
             // AF175D retains the synchronized modifier edge as +78, even

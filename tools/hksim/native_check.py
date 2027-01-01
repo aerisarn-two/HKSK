@@ -1867,7 +1867,7 @@ def collect(native, args, output):
     from native_evaluate import once_vectors, vectors as evaluations
     result["machineExpressions"] = list(evaluations(native))
     result["machineOnce"] = list(once_vectors(native))
-    from native_nested import (vectors as nested, parallel_arms, selected_machines, common_child,
+    from native_nested import (vectors as nested, parallel_arms, selected_machines, common_child, linked_arms,
                                deep_globals, shared_overlays, split_machines, directional_machines)
     result["deepGlobals"] = list(deep_globals(native))
     from native_nested import (guarded_globals, competing_globals, bound_globals, nested_targets,
@@ -1885,6 +1885,7 @@ def collect(native, args, output):
     result["stockGlobalFlags"] = list(stock_global_flags(native))
     write_groups(output, result, ("graphs", "machineTrees"))
     result["nestedMachines"] = list(nested(native))
+    result["linkedArms"] = list(linked_arms(native))
     result["nestedMachines"].extend(parallel_arms(native))
     result["nestedMachines"].extend(parallel_arms(native, shared=True))
     result["switchMachines"] = list(parallel_arms(native, switch=True))

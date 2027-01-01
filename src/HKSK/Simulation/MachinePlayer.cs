@@ -239,12 +239,7 @@ public sealed class MachinePlayer
     {
         foreach (var state in parent.Machine.m_states)
         {
-            var child = ActiveGenerators.Unwrap(MachineRuntime.Playback(state)) switch
-            {
-                hkbStateMachine direct => direct,
-                hkbBehaviorReferenceGenerator reference => links?.ReferencedMachine(reference),
-                _ => null
-            };
+            var child = BehaviorLinks.Machine(MachineRuntime.Playback(state), links);
             if (child == null || !seen.Add(child)) continue;
             var owner = new Descriptor(child, parent, state.m_stateId);
             RegisterGlobals(owner, seen);
@@ -372,7 +367,7 @@ public sealed class MachinePlayer
                 if (player?.SharesModifiers(modifiers) == true)
                     throw new NotSupportedException($"Shared active modifiers on {wrapper.m_name}.");
                 return modifiers;
-            }, owner, modifierContext.Cloned ? modifierContext.Properties : null);
+            }, owner, modifierContext.Cloned ? modifierContext.Properties : null, links);
     }
 
     private MotionClip Resolve(hkbClipGenerator clip, Func<hkbClipGenerator, MotionClip> read)

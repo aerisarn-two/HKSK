@@ -510,18 +510,18 @@ public sealed partial class BlenderPlayer
         Func<hkbClipGenerator, MotionClip> resolve, RagdollInput? ragdoll,
         NestedMachine.Factory? create, int? entry,
         Func<hkbModifierGenerator, Skeleton, StateModifiers>? modifiers = null, MotionPlayer? owner = null,
-        Properties? properties = null)
+        Properties? properties = null, BehaviorLinks? links = null)
     {
         if (!IsTree(root))
             throw new NotSupportedException($"Unsupported live tree root: {root.m_name}.");
         HashSet<hkbGenerator> seen = new(ReferenceEqualityComparer.Instance);
         Dictionary<hkbClipGenerator, (int Property, Leaf Leaf)> overlays = new(ReferenceEqualityComparer.Instance);
-        var targetMachine = create == null ? null : ActiveGenerators.NestedTarget(root);
+        var targetMachine = create == null ? null : ActiveGenerators.NestedTarget(root, links);
         bool selectedOverlay = targetMachine != null && root is hkbManualSelectorGenerator manualRoot &&
             manualRoot.m_generators.Any(g => g is BSBoneSwitchGenerator);
         bool pair = create != null && (ActiveGenerators.ParallelMachines(root) || ActiveGenerators.SelectsMachines(root));
         var independent = create != null && root is hkbBlenderGenerator
-            ? ActiveGenerators.FixedMachines(root).ToHashSet(ReferenceEqualityComparer.Instance) : null;
+            ? ActiveGenerators.FixedMachines(root, links).ToHashSet(ReferenceEqualityComparer.Instance) : null;
         bool directional = create != null && ActiveGenerators.DirectionalTarget(root) != null;
         if (directional && entry != null)
             throw new NotSupportedException($"Forced directional machine entry on {root.m_name}.");
@@ -542,6 +542,10 @@ public sealed partial class BlenderPlayer
                 return machines[0];
             if (node == null || !seen.Add(node))
                 throw new NotSupportedException($"Missing, shared or cyclic generator: {node?.m_name}.");
+            // AE7110 -> ACC490: keep descriptor inputs in the enclosing
+            // file. The child machine takes its own scope on activation.
+            if (node is hkbBehaviorReferenceGenerator reference && create != null)
+                return Visit(BehaviorLinks.Generator(reference, links), parent, slot);
             if (node is hkbModifierGenerator wrapper && modifiers != null)
             {
                 var target = ActiveGenerators.Unwrap(wrapper);
@@ -912,7 +916,8 @@ public sealed partial class BlenderPlayer
     {
         var arm = liveArms[index];
         if (arm.Previous is { Wrapper: not null, Live: not null } previous) arm = previous;
-        return arm.Modifiers?.MapStep(arm.Step, arm.Live!.Player.PublishedClock, [], zeroGraphStep) ?? arm.Step;
+        float step = arm.Modifiers?.MapStep(arm.Step, arm.Live!.Player.PublishedClock, [], zeroGraphStep) ?? arm.Step;
+        return arm.Live!.MapReferenceStep(step, zeroGraphStep);
     }
 
     internal void SetSuppression(bool suppressed)

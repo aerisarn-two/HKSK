@@ -78,7 +78,8 @@ routes to 37 of 49, adding Riekling and Hagraven. The startup inputs
 leave the dialogue weights at their saved defaults.
 String conditions and rejected expression guards add Draugr, Draugr
 Skeleton and Troll. Combined transition root flags add Sabre Cat, for
-41 of 49 on both routes.
+41 of 49 on both routes. Resolving a linked machine beneath a blender
+descriptor adds Wolf (`RootAnimBlend`), bringing both routes to 42 of 49.
 
 | Scope | Evidence | What a pass does not establish |
 |---|---|---|
@@ -5892,6 +5893,14 @@ event maps. Half also use permuted variable maps and changing playback
 rates. Across 192 schedules, 3,984 steps, 10,396 ordered deliveries,
 6,276 active clocks, 7,068 clip deltas, 3,084 effect deltas and 608 seeks
 match exactly. The fixture tests both shared and unrelated marker names.
+
+`native_nested.linked_arms` puts the reference in a blender descriptor.
+The fixed layout mirrors the Wolf's independent machine and facial clip
+with world weights 1 and 0; a parametric layout also retires and restores
+the machine. The fixture uses synthetic clips, permuted rate slots and
+event IDs, forced entries, cuts and fades. Across 48 schedules it checks
+1,536 updates, 3,072 active clocks, 3,072 playing entries and 4,040
+deliveries. The largest numerical difference is 2.98e−8.
 
 The nested fixture runs `ACE720` → `AD03A0` to build the machine table
 at `graph+0xB0` from the saved topology. The external class registry is

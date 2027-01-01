@@ -336,7 +336,11 @@ cues and sync points. Resolve annotations and flags in `links.Owner(clip)`.
 The replay keeps root IDs and appends names from referenced graphs. These
 are replay IDs, not an assertion about the game's symbol allocation order.
 
-`AE7110` enumerates the linked graph, `ACC490` its root. `AF11EA` changes
+`AE7110` enumerates the linked graph, `ACC490` its root. Both nodes map
+the incoming step through the published clock, even when the reference
+is a blender child. Keep both float32 conversions: the linked arm test
+observes a step of 0.06250000745 from an input of 0.0625. The enclosing
+descriptor still binds in the parent's namespace. `AF11EA` changes
 the owning graph, stored at active record `+60` by `AF15BA`. `ACFD34` reads
 its event map (`+B8`), looking up `globalId + 1` at `ACFD55`. A miss skips
 only that record. A cascading exit during a fade and retirement on a cut

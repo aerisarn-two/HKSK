@@ -74,6 +74,7 @@ public sealed class MachineRuntime
     private readonly List<(int Index, string Member)> outputs = [];
     private readonly List<MachineWrite>? writes;
     private readonly Action<hkbStateMachine,int,int>? onEntry;
+    private readonly BehaviorLinks? links;
     private readonly Dictionary<int, State> states;
     private readonly Dictionary<int, Candidate[]> local;
     private readonly Candidate[] wild;
@@ -124,6 +125,7 @@ public sealed class MachineRuntime
         this.variables = variables;
         this.writes = writes;
         this.onEntry = onEntry;
+        this.links = links;
         // AF7C0F only consults selfTransitionMode after AF3790 marks a
         // machine for generator re-entry. Ordinary edges never set that byte.
         if (machine.m_startStateMode is not (0 or 1 or 2) || machine.m_selfTransitionMode is < 0 or > 2 ||
@@ -262,7 +264,7 @@ public sealed class MachineRuntime
                     (array != machine.m_wildcardTransitions || !allowNested && !Has(edge, FLAG_IS_LOCAL_WILDCARD))) ||
                 (!allowNested && Has(edge, FLAG_FROM_NESTED_STATE_ID_IS_VALID | FLAG_TO_NESTED_STATE_ID_IS_VALID)) ||
                 (Has(edge, FLAG_TO_NESTED_STATE_ID_IS_VALID) &&
-                    ActiveGenerators.NestedTarget(BehaviorLinks.Generator(Playback(states[edge.m_toStateId]), links)) == null) ||
+                    ActiveGenerators.NestedTarget(BehaviorLinks.Generator(Playback(states[edge.m_toStateId]), links), links) == null) ||
                 (Has(edge, FLAG_USE_TRIGGER_INTERVAL) && Timed(edge.m_triggerInterval)) ||
                 (Has(edge, FLAG_USE_INITIATE_INTERVAL) && Timed(edge.m_initiateInterval)))
                 throw new NotSupportedException($"Unsupported transition to {edge.m_toStateId}, flags {edge.m_flags}.");
@@ -338,7 +340,7 @@ public sealed class MachineRuntime
         // exited the old chain. AF8154 re-enters a still-active child
         // without resetting its state, intervals, time or playing effects.
         if (cascade && Nested != null &&
-            ReferenceEquals(ActiveGenerators.NestedTarget(ActiveGenerators.Unwrap(Playback(target))), Nested.machine))
+            ReferenceEquals(ActiveGenerators.NestedTarget(ActiveGenerators.Unwrap(Playback(target)), links), Nested.machine))
             for (var child = Nested; child != null; child = child.Nested)
                 child.NotifyEntry(notifications.Queue);
     }

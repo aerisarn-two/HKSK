@@ -34,6 +34,14 @@ internal sealed class NestedMachine
     private readonly BehaviorLinks? links;
     internal GraphEvents Events { get; }
     internal bool Referenced { get; }
+    // The reference and the linked graph each publish the child clock
+    // and map the step through it. Both float32 round trips are observable.
+    internal float MapReferenceStep(float step, bool zeroGraphStep)
+    {
+        if (!Referenced || zeroGraphStep) return step;
+        var clock = Player.PublishedClock;
+        return clock.ChildStep(clock, clock.ChildStep(clock, step));
+    }
     private readonly List<NestedLifetime> lifetimes;
     private readonly List<NestedUpdate> updates;
     private readonly Func<hkbGenerator?, MotionPlayer, StateModifiers?> activate;

@@ -97,11 +97,11 @@ public static class ActiveGenerators
 
     // Clip membership may change without retiring a machine on a different
     // edge. Only the machine's own weight needs to stay positive.
-    internal static IEnumerable<hkbStateMachine> FixedMachines(hkbGenerator node)
+    internal static IEnumerable<hkbStateMachine> FixedMachines(hkbGenerator node, BehaviorLinks? links)
     {
         if (node is not hkbBlenderGenerator b || !IndependentSlots(b)) yield break;
         foreach (var child in b.m_children)
-            if (FixedSlot(child) && Unwrap(child.m_generator) is hkbStateMachine machine)
+            if (FixedSlot(child) && BehaviorLinks.Machine(child.m_generator, links) is { } machine)
                 yield return machine;
     }
 
@@ -192,7 +192,7 @@ public static class ActiveGenerators
 
     // AD03A0 stores one machine index per state. A second descriptor
     // writes over the first even when the first is the sync master.
-    internal static hkbStateMachine? NestedTarget(hkbGenerator? node)
+    internal static hkbStateMachine? NestedTarget(hkbGenerator? node, BehaviorLinks? links)
     {
         if (node is BSBoneSwitchGenerator bones && ParallelMachines(bones))
             return (hkbStateMachine)bones.m_ChildrenA[0].m_pGenerator!;
@@ -201,7 +201,7 @@ public static class ActiveGenerators
         if (DirectionalTarget(node) is { } direction) return direction;
         if (node is hkbBlenderGenerator pair && ParallelMachines(pair))
             return (hkbStateMachine)pair.m_children[1].m_generator!;
-        if (node is hkbBlenderGenerator && FixedMachines(node).LastOrDefault() is { } last) return last;
+        if (node is hkbBlenderGenerator && FixedMachines(node, links).LastOrDefault() is { } last) return last;
         // A clip has no descriptor to overwrite the first arm's entry.
         // BlenderBindings resolves a fixed mask before the first pose.
         if (node is hkbBlenderGenerator blend && FixedPair(blend) &&
@@ -240,7 +240,7 @@ public static class ActiveGenerators
             if (!seen.Add(group)) throw new InvalidDataException($"Cyclic blender on {group.m_name}.");
             node = first.m_generator;
         }
-        return Unwrap(node) as hkbStateMachine;
+        return BehaviorLinks.Machine(node, links);
     }
 
     /// <summary>Every generator active below one, the root itself first.</summary>

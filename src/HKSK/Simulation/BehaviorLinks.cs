@@ -55,6 +55,15 @@ public sealed class BehaviorLinks
     public hkbBehaviorGraph Owner(hkbGenerator node) => Of(node).File;
     internal hkbStateMachine? ReferencedMachine(hkbBehaviorReferenceGenerator reference) =>
         targets.GetValueOrDefault(reference)?.m_rootGenerator as hkbStateMachine;
+    // Descriptor lookup can visit dormant edges. Validate the reference's
+    // bindings only when following it into a live generator.
+    internal static hkbStateMachine? Machine(hkbGenerator? node, BehaviorLinks? links) =>
+        ActiveGenerators.Unwrap(node) switch
+        {
+            hkbStateMachine machine => machine,
+            hkbBehaviorReferenceGenerator reference => links?.ReferencedMachine(reference),
+            _ => null
+        };
     internal Scope Of(hkbGenerator node) => owners.TryGetValue(node, out var owner) ? owner :
         throw new InvalidDataException($"No behavior owner for {node.m_name}.");
 

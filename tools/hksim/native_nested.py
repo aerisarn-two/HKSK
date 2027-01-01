@@ -655,7 +655,14 @@ def install(native, graph, states, spec, tracks):
             child, first, second, destination = modifier.wrappers
         put(CHILD+0x258, "Q", first)
         put(CHILD+0x458, "Q", second)
-    if "link" in spec:
+    if "link" in spec and "arm" in spec:
+        ref = reference(native, graph, CHILD, spec["link"], spec["rates"])
+        put(descriptor+0x30, "Q", ref)
+        if spec["fixed"]:
+            put(child+16, "Q", 0)
+            put(descriptor+64, "ff", 1, 1)
+            put(descriptor+128+68, "f", 0)
+    elif "link" in spec:
         child = reference(native, graph, child, spec["link"], spec.get("rates"))
     if spec["wrapper"] and "arm" not in spec and "sharedDrives" not in spec["wrapper"]:
         from native_modifiers import wrap
@@ -897,6 +904,31 @@ def linked_entries(native):
         sequence = [[], [1], *wait, [4], *wait, [23, 4], *wait, [3], *wait, [1], *wait]
         yield scenario(native, target, guard, 4, seconds, 1, dt, sequence, False,
                        wrapper=wrapper, markers=2, outer_sync=sync, fraction=fraction, link=ids)
+
+
+def linked_arms(native):
+    """A parent-owned blender with an AE7110 reference as its first arm."""
+    native.u.mem_map(0x940000, 0xb000)
+    try:
+        ids = list(range(100))
+        for a,b in ((2,23), (60,40), (61,41), (62,42), (63,43), (98,88), (11,51), (12,52)):
+            ids[a], ids[b] = ids[b], ids[a]
+        for fixed, target, guard, seconds, mode in itertools.product(
+                (True,False), (-1,22,32), (-1,32), (0,.1875), (1,2,3)):
+            if not seconds and mode != 1:
+                continue
+            spec = dict(target=target, guard=guard, event=4, seconds=seconds, childFade=bool(seconds),
+                        wrapper=None, timers=None, arm=True, link=ids, rates=[0,1,3,2,4,5], fixed=fixed)
+            tree = dict(groups=[[1,4]], states=[0,-1,2,3], blendFlags=0 if fixed else 16,
+                        initial=[0,1,.5,1.25,1,1], rates=True)
+            events = {1:[1], 5:[2,23], 9:[23], 13:[23], 17:[4], 22:[3], 26:[1]}
+            frames = [(events.get(i,[]), .0625, [1 if 8 <= i < 11 else .25, 1,
+                       .5+(i%3)*.125, 1.25-(i%2)*.25, 1, .875]) for i in range(32)]
+            shapes = [(d, 1, []) for d in (1,1.25,1.375,2,.875)]
+            yield graph_steps(native, [(0,5),(.175,10)], frames, [0,.125,.2,.25,.3],
+                              seconds=seconds, mode=mode, flags=[0]*4, sync=shapes, nested=spec, tree=tree)
+    finally:
+        native.u.mem_unmap(0x940000, 0xb000)
 
 
 def linked_vectors(native):

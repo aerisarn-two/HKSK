@@ -1270,7 +1270,18 @@ internal static class NativeComparison
                         }
                     };
                     var reference = new hkbBehaviorReferenceGenerator { m_behaviorName = "child.hkx" };
-                    graph.m_states[1].m_generator = wrapped ? Wrap(reference, spec, 0) : reference;
+                    if (hierarchy.TryGetProperty("arm", out _))
+                    {
+                        var parent = (hkbBlenderGenerator)states[1];
+                        parent.m_children[0].m_generator = reference;
+                        if (hierarchy.GetProperty("fixed").GetBoolean())
+                        {
+                            parent.m_variableBindingSet = null;
+                            parent.m_children[0].m_weight = parent.m_children[0].m_worldFromModelWeight = 1;
+                            parent.m_children[1].m_worldFromModelWeight = 0;
+                        }
+                    }
+                    else graph.m_states[1].m_generator = wrapped ? Wrap(reference, spec, 0) : reference;
                     links = new(File(graph, Enumerable.Range(0, 100), [.. Enumerable.Range(0, order.Length)]),
                         _ => File(child, linked, order));
                     for (int j = 0; j < order.Length; j++) links.Words.Set(j, variables.Real(j));
@@ -1691,6 +1702,7 @@ internal static class NativeComparison
                         parentEffects ? "AF56F0 parent effect" :
                         nestedTarget ? "AF7258 global nested target" : hierarchy.TryGetProperty("wild", out _) ?
                             hierarchy.TryGetProperty("grand", out _) ? "AD0277 deep global entries" : "AD01B0 global entries" :
+                        links != null && hierarchy.TryGetProperty("arm", out _) ? "AE7110 linked blender arm" :
                         links != null ? hierarchy.GetProperty("target").GetInt32() >= 0 ? "AF7339 linked entries" :
                         bound ? "B1ECD2 linked rates" : "ACFC70 linked machines" :
                         sharedOverlay ? "58510 shared overlay" : siblings && trees ? "58510 sibling arms" : siblings ? "58510 sibling machines" :
@@ -14713,6 +14725,7 @@ internal static class NativeComparison
         Graphs(data.GetProperty("machineExpressions"), rig, Check);
         Graphs(data.GetProperty("machineOnce"), rig, Check);
         Graphs(data.GetProperty("nestedMachines"), rig, Check);
+        Graphs(data.GetProperty("linkedArms"), rig, Check);
         Graphs(data.GetProperty("deepGlobals"), rig, Check);
         Graphs(data.GetProperty("guardedGlobals"), rig, Check);
         Graphs(data.GetProperty("competingGlobals"), rig, Check);
@@ -15843,7 +15856,7 @@ internal static class NativeComparison
         Console.WriteLine($"PE {data.GetProperty("sha256")}");
         foreach (var (key, stat) in stats)
             Console.WriteLine($"{key}: {stat.Count} comparisons, peak error {stat.Peak:G6}");
-        return stats.Count == (stock ? 1246 : 1224) && stats.All(s => s.Value.Count > 0 &&
+        return stats.Count == (stock ? 1247 : 1225) && stats.All(s => s.Value.Count > 0 &&
             s.Value.Peak < (s.Key == "composed clocks" ? 1e-5 : 2e-6)) ? 0 : 1;
     }
 
