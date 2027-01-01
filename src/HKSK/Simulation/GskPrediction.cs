@@ -41,19 +41,18 @@ public enum GskPath { Separated, Keep, Manifold, SearchThenManifold }
 public readonly record struct GskPrediction(GskPath Path, bool Sampled, Vector4 Travel, float Bound,
     GskThresholds? Search = null);
 
-/// <summary>First accepted C99EB0 point, with the manager's ID and
+/// <summary>One C99EB0 point, with the manager's ID and
 /// features in stored order rather than solver order.</summary>
 public readonly record struct GskContact(ushort Id, CapsuleBoxFeatures Features, ProxyClosestPoint Point);
 
 public sealed partial class RigidAgents<T> where T : class
 {
-    /// <summary>C05D80 → C2F850 → C2F410 for an empty capsule/box
-    /// manifold. Pass bodies in link order. A discrete recheck can use
+    /// <summary>C05D80 → C2F850 → C2F410. Pass bodies in link order.
+    /// Follow with UpdateCapsuleBox for persistent contacts. A discrete recheck can use
     /// class 1 even when the original pair quality was predictive.</summary>
     public GskPrediction PredictCapsuleBox(RigidAgent<T> link, GskBody first, GskBody second,
         ToiInterval interval, float tolerance, GskQuality quality, bool forceManifold = false)
     {
-        if (link.GskContact != null) throw new NotSupportedException("Expected an empty GSK manifold.");
         if (link.InitialSupport is not { Dimensions: 0xf2 } seed || link.Route.Slot != 10 ||
             Find(link.First,link.Second) != link)
             throw new NotSupportedException("Expected a live slot-10 capsule/box link.");
@@ -114,14 +113,42 @@ public sealed partial class RigidAgents<T> where T : class
     public GskContact? FinishCapsuleBox(RigidAgent<T> link, float tolerance, float createDistance,
         float createDistance4, Func<ProxyClosestPoint,int> add)
     {
+        if (link.GskContact != null) throw new InvalidOperationException("Expected an empty manifold.");
+        UpdateCapsuleBox(link,GskPath.Manifold,tolerance,createDistance,createDistance4,add,
+            _ => throw new InvalidOperationException("Unexpected retained point."));
+        return link.GskContact;
+    }
+
+    /// <summary>Complete one prediction (including separated exits).
+    /// Returns process output in solver order. The link keeps the
+    /// manifold in feature order. Supply manager add and remove slots.</summary>
+    public IReadOnlyList<GskContact> UpdateCapsuleBox(RigidAgent<T> link, GskPath path, float tolerance,
+        float createDistance, float createDistance4, Func<ProxyClosestPoint,int> add, Action<int> remove,
+        bool retryInvalid = false)
+    {
         ArgumentNullException.ThrowIfNull(add);
-        if (link.GskCache is not { } cache || link.GskContact != null || Find(link.First,link.Second) != link)
-            throw new InvalidOperationException("Expected a live predicted capsule/box link with no points.");
+        ArgumentNullException.ThrowIfNull(remove);
+        if (link.GskCache is not { } cache || Find(link.First,link.Second) != link)
+            throw new InvalidOperationException("Expected a live predicted capsule/box link.");
+        if (path == GskPath.Separated)
+        {
+            link.ClearGskContacts(remove);
+            return [];
+        }
+        if (path == GskPath.Keep && link.GskContact == null) return [];
         var left = bodies[link.First];
         var right = bodies[link.Second];
         ProxyCapsule capsule = new(left.Geometry.Vertex0,left.Geometry.End,left.Geometry.Radius);
         var frame = left.Frame();
         ProxyBox box = new(right.Frame(),right.Geometry.Vertex0,right.Geometry.Radius);
+        bool retry = false;
+        if (path == GskPath.Keep)
+        {
+            var retained = GskManifold.Retain(link.StoredContacts,left.Geometry,frame,right.Geometry,box.Frame,
+                link.SeparatingNormal.AsVector3(),tolerance,remove,0,-1,out retry);
+            // C2F7F4 rewinds the output but keeps any removals.
+            if (!retry || !retryInvalid) return retained;
+        }
         var search = CapsuleBoxSearch.Select(capsule,frame,box,cache);
         var solution = search.Features.Publish(capsule,frame,box,tolerance,search.PenetrationAxis);
         if (search.Change) cache = search.Features.Store(cache);
@@ -131,11 +158,12 @@ public sealed partial class RigidAgents<T> where T : class
         var normal = MovementArbiter.Rotate(local.AsVector3(),frame);
         float gap = local.W-capsule.Radius-box.ConvexRadius;
         link.SetSeparation(link.SeparatingTime!.Value,new(normal,gap));
-        if (solution.Hit is not { } point || gap >= (cache.CountA+cache.CountB == 4 ? createDistance4 : createDistance))
-            return null;
-        int id = add(point);
-        if (id == ushort.MaxValue) return null;
-        link.GskContact = new(checked((ushort)id),cache,point);
-        return link.GskContact;
+        if (solution.Hit is not { } point)
+        {
+            link.ClearGskContacts(remove);
+            return [];
+        }
+        return GskManifold.Update(link.StoredContacts,cache,point,left.Geometry,frame,right.Geometry,box.Frame,
+            tolerance,cache.CountA+cache.CountB == 4 ? createDistance4 : createDistance,add,remove,retry);
     }
 }

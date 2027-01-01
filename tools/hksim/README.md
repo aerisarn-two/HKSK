@@ -1455,8 +1455,8 @@ tolerance. A matching timestamp reuses the plane. A stale predictive
 entry samples both `SweptBody.SampleCollision` transforms and updates
 the feature cache. The midpoint interpolation differs from capture.
 The result selects separation, retention, manifold work or a TOI search
-followed by manifold work. This stage assumes an empty manifold and
-ends at dispatch; the predicted distance is not an impact point.
+followed by manifold work. This stage ends at dispatch; the predicted
+distance is not an impact point.
 
 Use [`CastCapsuleBox`](../../src/HKSK/Simulation/GskCast.cs) **instead**
 of `PredictCapsuleBox` to run the search as well. Supply
@@ -1480,14 +1480,21 @@ receives the original time. A later listener can clear `Reject`. Final
 rejection sends `RemoveToi` and returns false from `Offer`. `Confirm`
 is a separate callback during the subsequent horizon drain.
 
-On `Manifold` or `SearchThenManifold`, call `FinishCapsuleBox` with
-the current frames and the two creation distances (ordinary and
-four-vertex). Return the manager's point ID from `add`, or `65535`
-to reject it. For a simple impact on a fixed box, repeat prediction
+Call `UpdateCapsuleBox` after every prediction, including separated
+exits. Pass the predicted path, tolerance, ordinary and four-vertex
+creation distances, manager `add` and `remove`, and `retryInvalid`
+for cache flag `0x80`. Return the manager's point ID from `add`, or
+`65535` to reject it. Use the returned order for process callbacks:
+the persistent `GskContacts` order puts the matched or new feature
+first, whereas process output puts it last. Call `ClearGskContacts`
+on link destruction. This covers unwelded manifolds through three
+points. Full four-point replacement remains unverified.
+
+`FinishCapsuleBox` is a shortcut for the first point on an empty
+link dispatched to `Manifold` or `SearchThenManifold`. For a simple
+impact on a fixed box, repeat prediction
 with class 1 after the freeze, then use the recomputed point. In 484
 of 494 impacts even the position differed from the queued candidate.
-This covers the first point on an empty link without welding. Further
-processing of a nonempty feature manifold is not yet supported.
 
 For **active islands**, [`RigidIslands<T>`](../../src/HKSK/Simulation/RigidIslands.cs)
 services the separate operation-13 queue. Register the complete moving
@@ -4667,6 +4674,7 @@ in memory for comparisons that use several groups together.
 | `C9B230`, `C02580`, `C9AE20`, `C987D0`, `C9C970`, `B7D9F0`, `10D5BE0` | [Predictive capsule/box casts](native_toi.py): 2,048 trajectories including 1,024 grazing cases. 1,986 searches, 4,109 advances, 433 angular limits, 2,315 refinements and 33 speed corrections. 1,390 queued impacts (284 simple), time, speed, XYZ, normal, distance, 60 material bytes and final agent cache exact. No add listeners; end manifold intercepted. |
 | `10D5280`, `10D4310`, `10D6B4D`, `C9A890`, `C99EB0` | [Simple capsule/box pass](native_toi.py): 512 island-track queries with clear end frames, 494 impacts and discrete rechecks. Frozen motions, both caches, all five feature sizes, 422 accepted IDs and 72 rejections exact. Discrete add and process callbacks supplied. |
 | `C9C3D7`, `B7D9F0`, `B6C830`, `B68AB0`, `B7DB50` | [TOI discovery](native_toi.py): 512 casts, 483 candidates, 2,898 add callbacks and 1,218 removal callbacks. Sorted features, shared edits, 203 rejections and 280 queue copies exact, including 159 accepted offers with a rejection cleared. |
+| `C99170`, `C99320`, `C99EB0`, `C9A310`, `C2F990` | [Persistent capsule/box manifolds](native_toi.py): 512 links, 8,192 discrete visits, 2,397 additions and removals each, 209 rejections, 82 keep-only checks and four retries. Stored features and process output exact through three points, with 550 differing orders. Manager add/remove supplied. |
 | `B6E5A5`, `B838A0`, `C01F50` | [Free bodies](native_rigid.py): 96 islands × 24 steps, 8,064 body records, 1,009 fast and 335 slow checks, 2,304 island minima exact. Includes fixed and keyframed bodies, nonzero local centers, disabled checks, large velocities and zero time factors. |
 | `B83D09`, `B840C3`, `B84185` | [Type-6 inertia](native_rigid.py): 8,064 saved momenta, restored angular velocities, final body states and both histories exact. The second angular limit changed 841 restored velocities. |
 | `B6E384`, `B6E5A5`, `104B173` | [Serial free world](native_rigid.py): 1,152 frames, 1,472 integrations, 8,832 body steps, 6,912 final states and 1,854 ordered velocity clears exact, including 618 clears on zero-only frames. Supplied memory availability, broadphase maintenance and collision detection. |

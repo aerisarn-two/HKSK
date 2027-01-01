@@ -66,7 +66,7 @@ public sealed class GskCastTrace
 
 public sealed partial class RigidAgents<T> where T : class
 {
-    /// <summary>Predict and, when requested, search an empty capsule/box
+    /// <summary>Predict and, when requested, search a capsule/box
     /// link. Supply both angular deltas and the dispatcher maximum velocity.
     /// End-of-step manifold generation follows this stage independently.</summary>
     public GskHit? CastCapsuleBox(RigidAgent<T> link, GskBody first, GskBody second, ToiInterval interval,

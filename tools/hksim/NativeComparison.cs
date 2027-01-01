@@ -8034,6 +8034,89 @@ internal static class NativeComparison
         }
     }
 
+    private static void GskManifoldCases(JsonElement cases, Action<string, double, double, double> check)
+    {
+        int seed = -1;
+        foreach (var scene in cases.EnumerateArray())
+        {
+            seed++;
+            var agents = new RigidAgents<object>(new SkyrimCollisionFilter(),true);
+            object island = new(), left = new(), right = new();
+            var shapes = scene.GetProperty("shapes");
+            var quality = scene.GetProperty("quality");
+            var rows = scene.GetProperty("rows");
+            var motions = rows[0].GetProperty("motions");
+            agents.Register(left,new(island,4,2,ReadPrimitive(shapes[0]),() => BodyMatrix(motions[0])));
+            agents.Register(right,new(island,4,0,ReadPrimitive(shapes[1]),() => BodyMatrix(motions[1])));
+            agents.Dispatch([],[new(left,right)]);
+            var link = agents.Track(island).Single();
+            int j = -1;
+            foreach (var row in rows.EnumerateArray())
+            {
+                j++;
+                motions = row.GetProperty("motions");
+                GskBody Body(int i)
+                {
+                    var m = motions[i];
+                    return new(ReadBody(m)!.Value.Sweep!.Value,m[39].GetSingle(),m[40].GetSingle(),.05f);
+                }
+                void Exact(string name, float actual, float expected)
+                {
+                    if (actual != expected)
+                        throw new InvalidDataException($"{name} {seed}:{j}: {actual:R} vs {expected:R}.");
+                    check(name,actual,expected,0);
+                }
+                void Point(string name, ProxyClosestPoint point, JsonElement values, int start)
+                {
+                    for (int i = 0; i < 7; i++)
+                        Exact(name,i < 3 ? point.Position[i] : i < 6 ? point.Normal[i-3] : point.Distance,
+                            values[start+i].GetSingle());
+                }
+                float start = Body(0).Sweep.BaseTime;
+                var prediction = agents.PredictCapsuleBox(link,Body(0),Body(1),new(start,start+.125f),.05f,
+                    new(1,0,quality[2].GetSingle()));
+                var events = row.GetProperty("events");
+                int cursor = 0;
+                var output = agents.UpdateCapsuleBox(link,prediction.Path,.05f,quality[1].GetSingle(),quality[0].GetSingle(),
+                    point =>
+                    {
+                        if (cursor >= events.GetArrayLength()) throw new InvalidDataException($"Extra add {seed}:{j} {point}.");
+                        var e = events[cursor++];
+                        Point("C99EB0 discovery",point,e,1);
+                        Exact("C99EB0 discovery",row.GetProperty("id").GetInt32(),e[0].GetInt32());
+                        return row.GetProperty("id").GetInt32();
+                    },id =>
+                    {
+                        var e = events[cursor++];
+                        if (e.GetArrayLength() != 1) throw new InvalidDataException($"Unexpected removal {seed}:{j}.");
+                        Exact("C9A310/C99D67 remove",id,e[0].GetInt32());
+                    },scene.TryGetProperty("retry",out var retry) && retry.GetBoolean());
+                var stored = row.GetProperty("stored");
+                var expected = row.GetProperty("output");
+                if (events.GetArrayLength() != cursor || output.Count != expected.GetArrayLength() ||
+                    link.GskContacts.Count != stored.GetArrayLength())
+                    throw new InvalidDataException($"Manifold counts {seed}:{j} {cursor} {output.Count} vs {events} {stored}.");
+                var plane = row.GetProperty("plane");
+                Exact("C2F410 persistent plane",link.SeparatingTime!.Value,plane[0].GetSingle());
+                for (int i = 0; i < 4; i++) Exact("C2F410 persistent plane",link.SeparatingNormal[i],plane[i+1].GetSingle());
+                var cache = link.GskCache!.Value;
+                int[] ids = [cache.V0,cache.V1,cache.V2,cache.V3,cache.CountA,cache.CountB];
+                for (int i = 0; i < 6; i++) Exact("C2F410 persistent plane",ids[i],row.GetProperty("cache")[i].GetInt32());
+                for (int i = 0; i < output.Count; i++)
+                {
+                    var contact = link.GskContacts[i];
+                    var f = contact.Features;
+                    int[] feature = [contact.Id,f.CountA,f.CountB,f.V0,f.V1,f.V2,f.V3];
+                    if (stored[i].GetArrayLength() != 3+f.CountA+f.CountB) throw new InvalidDataException("Feature size.");
+                    for (int k = 0; k < stored[i].GetArrayLength(); k++)
+                        Exact("C99170 manifold order",feature[k],stored[i][k].GetInt32());
+                    Exact("C99320 process order",output[i].Id,expected[i][7].GetInt32());
+                    Point("C99320 process order",output[i].Point,expected[i],0);
+                }
+            }
+        }
+    }
+
     private static void ToiPlaneCases(JsonElement cases, Action<string, double, double, double> check)
     {
         int seed = -1;
@@ -12429,6 +12512,7 @@ internal static class NativeComparison
         ToiCastCases(data.GetProperty("toiCasts"), Check);
         ToiCastCases(data.GetProperty("toiFrozen"), Check);
         ToiCastCases(data.GetProperty("toiDiscovery"), Check);
+        GskManifoldCases(data.GetProperty("gskManifolds"), Check);
         RagdollManagerCases(data.GetProperty("ragdollLive"), Check);
         RagdollManagerCases(data.GetProperty("poweredLive"), Check);
         RagdollManagerCases(data.GetProperty("motorLive"), Check);
@@ -12950,7 +13034,7 @@ internal static class NativeComparison
         Console.WriteLine($"PE {data.GetProperty("sha256")}");
         foreach (var (key, stat) in stats)
             Console.WriteLine($"{key}: {stat.Count} comparisons, peak error {stat.Peak:G6}");
-        return stats.Count == (stock ? 1072 : 1050) && stats.All(s => s.Value.Count > 0 &&
+        return stats.Count == (stock ? 1077 : 1055) && stats.All(s => s.Value.Count > 0 &&
             s.Value.Peak < (s.Key == "composed clocks" ? 1e-5 : 2e-6)) ? 0 : 1;
     }
 

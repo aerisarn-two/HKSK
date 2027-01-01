@@ -1,6 +1,7 @@
 """Serial continuous simulation queue, AE 1.7.104. Supply narrowphase
 output and intercept only the two accepted-event response routines."""
 from contextlib import ExitStack
+import math
 import random
 import struct
 
@@ -631,6 +632,100 @@ def planes(native, cases=256):
                 row.update(plane=get(entry+40,"f4x4f"),cache=get(entry+64,"4H3B"))
                 rows.append(row)
             yield dict(levels=levels,shapes=shapes,initial=initial,rows=rows)
+
+
+def manifolds(native, cases=512):
+    """Persistent discrete command-4 tracks. Only manager add/remove are
+    supplied; record solver output order separately from feature order."""
+    from native_linear import dispatcher
+    from native_tracks import transform
+    u,base,put = native.u,native.base,native.movement.put
+    def get(p,fmt="Q"):
+        return struct.unpack("<"+fmt,u.mem_read(p,struct.calcsize("<"+fmt)))
+    arena = 0x2180000
+    inputs,entry,output,init = arena,arena+256,arena+4096,arena+512
+    bodies = (arena+0x800,arena+0xc00)
+    mgr,stub = arena+0x400,arena+0x700
+    def watch(u,at,size,_):
+        if at==base+0xb7d3b0:
+            p = get(u.reg_read(x.UC_X86_REG_RSP)+56)[0]
+            row["events"].append([row["id"],*get(p,"3f4x4f")])
+            u.reg_write(x.UC_X86_REG_EAX,row["id"])
+        elif at==base+0xb7d730:
+            row["events"].append([u.reg_read(x.UC_X86_REG_EDX)&65535])
+        else:
+            row.setdefault("calls",[]).append(hex(at-base))
+            return
+        u.reg_write(x.UC_X86_REG_RIP,stub)
+    with ExitStack() as stack:
+        u.mem_map(arena,0x5000)
+        stack.callback(u.mem_unmap,arena,0x5000)
+        stack.callback(u.reg_write,x.UC_X86_REG_GS_BASE,u.reg_read(x.UC_X86_REG_GS_BASE))
+        u.reg_write(x.UC_X86_REG_GS_BASE,arena+0x4800)
+        u.mem_write(stub,b"\xc3")
+        table = dispatcher(native,stack)
+        for r in (0xb7d3b0,0xb7d730,0xc9a890,0xc99170,0xc99320,0xc9a310,0xc9a3a0,0xc2f990):
+            stack.callback(u.hook_del,u.hook_add(UC_HOOK_CODE,watch,begin=base+r,end=base+r))
+        put(mgr,"Q",base+0x19f6168)
+        put(inputs,"Q8xf",table,.05)
+        put(init,"QQ",*bodies)
+        put(table+0x3500,"8f4H4B",.02,.1,9.81,30,3,4,5,6,1,3,4,5,1,0,0,0)
+        native.call(0xb35320,table,table+0x3500)
+        quality = table+0x2790
+        for seed in range(cases):
+            if seed >= 256:
+                put(quality+4,"3f",.008,.022,(0,.015)[seed%2])
+            rng = random.Random(0xc99320+seed)
+            u.mem_write(entry,bytes(160))
+            put(entry,"4B4xQB7xQQf",4,10,0,160,mgr,1,*bodies,-1)
+            shapes = []
+            for i,(b,kind,vt) in enumerate(zip(bodies,(5,4),(0x19e7248,0x19e6e00))):
+                shape = b+0x300
+                put(b,"Q8xQ",shape,b+0x100)
+                put(shape,"Q16xI4xf",base+vt,kind,rng.uniform(.065,.14))
+                put(shape+48,"3f4x3f",.25,.25,.375,-.1875,.03125,-.3125)
+                shapes.append([kind,.05,get(shape+32,"f")[0],*get(shape+48,"3f4x3f")])
+            rows = []
+            y,z = rng.uniform(-.35,.35),rng.uniform(-.45,.45)
+            angles = [rng.uniform(-1,1) for _ in bodies]
+            previous = [None,None]
+            for j in range(16):
+                start = 1+j*.125
+                put(inputs+96,"4fQ",start,start+.125,.125,8,quality)
+                put(output,"QQ",output+16,0)
+                row = dict(id=65535 if (seed+j)%13==0 else 10+j,events=[],motions=[])
+                for i,b in enumerate(bodies):
+                    frame = b+256
+                    shift = 0 if j%4==1 else rng.uniform(-.085,.085)
+                    angles[i] += shift
+                    q = transform(0,angles[i],(seed+i)%3)[4:8]
+                    pos = [0,0,0] if i else [.48+.075*math.sin(j),y+.08*j-.5,z+.12*math.cos(j)]
+                    if not i and j in (7,15): pos[0] = 2
+                    old,a = previous[i] or (pos,q)
+                    previous[i] = pos,q
+                    put(frame+64,"25f",*old,start,*pos,8,*a,*q,0,0,0,0,0,0,0,abs(shift),.85)
+                    native.call(0xc023c0,frame+64,0,frame,xmm1=start+.125)
+                    row["motions"].append(get(frame,"41f"))
+                if not j:
+                    native.call(0xaa4460,init+48,bodies[0]+256,bodies[1]+256)
+                    native.call(0xc2f390,init,entry,entry+64)
+                if seed >= 256:
+                    put(entry+75,"B",128 if seed%4<2 else 0)
+                native.call(0xc05d80,entry,inputs,output,limit=500000)
+                count = get(entry+78,"B")[0]
+                assert count==get(entry+2,"B")[0] and get(output)[0]==output+16+48*count
+                stored = []
+                for k in range(count):
+                    p = entry+80+8*k
+                    na,nb,idx = get(p,"BBH")
+                    stored.append([idx,na,nb,*[get(entry+80+8*count+(off>>3),"H")[0]
+                        for off in get(p+4,f"{na+nb}B")]])
+                row.update(plane=get(entry+40,"f4x4f"),cache=get(entry+64,"4H3B"),stored=stored,
+                           output=[get(output+16+48*k,"3f4x4fI") for k in range(count)])
+                rows.append(row)
+            scene = dict(shapes=shapes,quality=get(quality+4,"3f"),rows=rows)
+            if seed >= 256: scene["retry"] = seed%4<2
+            yield scene
 
 
 def casts(native, cases=2048, integrated=False, listeners=False):
