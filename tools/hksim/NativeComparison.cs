@@ -6088,6 +6088,51 @@ internal static class NativeComparison
         }
     }
 
+    private static void RagdollRegistrationCases(JsonElement cases, Action<string, double, double, double> check)
+    {
+        // Distinct wrapper identities with equal values.
+        var wrappers = Enumerable.Range(0, 96).Select(_ => new string('w', 1)).ToArray();
+        var names = new Dictionary<string, int>(ReferenceEqualityComparer.Instance);
+        for (int i = 0; i < wrappers.Length; i++) names.Add(wrappers[i], i);
+        object[] worlds = [new(), new()];
+        RagdollStepListener<string> listener = new();
+        int index = 0;
+        foreach (var row in cases.EnumerateArray())
+        {
+            var world = worlds[row.GetProperty("world").GetInt32()];
+            if (row.TryGetProperty("add", out var add)) listener.Register(wrappers[add.GetInt32()], world);
+            else
+            {
+                bool before = row.TryGetProperty("before", out var visits);
+                if (!before) visits = row.GetProperty("after");
+                int n = 0;
+                void Visit(string wrapper)
+                {
+                    var expected = visits[n++];
+                    int refs = listener.Pending.Count(w => ReferenceEquals(wrapper, w));
+                    if (names[wrapper] != expected[0].GetInt32() || refs != expected[1].GetInt32())
+                        throw new InvalidDataException($"Ragdoll visit {index}:{n}.");
+                }
+                if (before) listener.Before(world, .625f, .03125f, (w, fraction, dt) =>
+                {
+                    if (fraction != .625f || dt != .03125f) throw new InvalidDataException("Substep arguments.");
+                    Visit(w);
+                });
+                else listener.After(world, Visit);
+                check(before ? "BC9810 before physics" : "BC9920 after physics", n, visits.GetArrayLength(), 0);
+            }
+            var slots = listener.Pending.Select(w => names[w]).ToArray();
+            var counts = new int[wrappers.Length];
+            foreach (var slot in slots) counts[slot]++;
+            if (!slots.SequenceEqual(row.GetProperty("slots").Deserialize<int[]>()!) ||
+                !counts.SequenceEqual(row.GetProperty("refs").Deserialize<int[]>()!) ||
+                !worlds.Select(w => listener.Attached(w) ? 1 : 0).SequenceEqual(row.GetProperty("attached").Deserialize<int[]>()!))
+                throw new InvalidDataException($"Ragdoll registration {index}.");
+            check("BD9AD0 overflow capacity", listener.OverflowCapacity, row.GetProperty("capacity").GetInt32(), 0);
+            index++;
+        }
+    }
+
     private static void RagdollCaptureCases(JsonElement cases, Action<string, double, double, double> check)
     {
         static Matrix4x4 Matrix(JsonElement row) => new(
@@ -8237,6 +8282,7 @@ internal static class NativeComparison
         RagdollManagerCases(data.GetProperty("ragdollGates"), Check);
         RagdollManagerCases(data.GetProperty("ragdollFeet"), Check);
         RagdollCaptureCases(data.GetProperty("ragdollCapture"), Check);
+        RagdollRegistrationCases(data.GetProperty("ragdollRegistration"), Check);
         FeedbackCases(data.GetProperty("feedback"), Check);
         FeedbackCases(data.GetProperty("actionFeedback"), Check);
         FeedbackCases(data.GetProperty("preparedFeedback"), Check);
@@ -8668,7 +8714,7 @@ internal static class NativeComparison
         Console.WriteLine($"PE {data.GetProperty("sha256")}");
         foreach (var (key, stat) in stats)
             Console.WriteLine($"{key}: {stat.Count} comparisons, peak error {stat.Peak:G6}");
-        return stats.Count == (stock ? 788 : 766) && stats.All(s => s.Value.Count > 0 &&
+        return stats.Count == (stock ? 791 : 769) && stats.All(s => s.Value.Count > 0 &&
             s.Value.Peak < (s.Key == "composed clocks" ? 1e-5 : 2e-6)) ? 0 : 1;
     }
 

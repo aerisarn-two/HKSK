@@ -591,6 +591,10 @@ class Native:
                            (0xbcc81a, 0xbcae00), (0xbccd1e, 0xbcb640), (0xbcb73a, 0x2fbdf0),
                            (0xbcf13d, 0xbcae00), (0xbcf187, 0xac6f60), (0xbcf196, 0xbd9ad0),
                            (0xbcf1a9, 0x104fa60), (0xbcf512, 0xbcae00), (0xbcb5e3, 0xbcae00),
+                           (0xbd9b16, 0x199fa0), (0xbd9c07, 0xce0a20), (0x104fb24, 0xce0a20),
+                           (0xbc98a5, 0xbca840), (0xbc98d9, 0xbca840), (0xbc998d, 0xbcab40),
+                           (0xbc99de, 0xbcab40), (0xbc9a3e, 0xce0ed0), (0xce0e43, 0x10c1d0),
+                           (0x104b121, 0xce3250), (0x104b2e3, 0xce3250), (0x104b3e8, 0xce32d0),
                            (0xbcae1f, 0xac6cb0), (0xbcae39, 0xac6cb0), (0xac6f73, 0xac6b60),
                            (0xac6f89, 0xaca000), (0xaca0d4, 0xbf3ed0), (0xaca0e5, 0xbf3c40),
                            (0x5499fe, 0xac8fe0), (0xac9055, 0xaa5f70), (0xac9069, 0xbf06e0),
@@ -728,6 +732,9 @@ class Native:
             op, rel = struct.unpack_from("<Bi", pe.d, pe.va2off(base + site))
             if op not in (0xe8, 0xe9) or site + 5 + rel != dest:
                 raise ValueError(hex(site))
+        if (pe.qword(base+0x20c5b40) != base+0x1a06298 or
+                pe.qword(base+0x1a062a0) != base+0xbc9810 or pe.qword(base+0x1a062a8) != base+0xbc9920):
+            raise ValueError("GraphPhysicsStepListener")
         self.stack = STACK
         self.tls = TLS
         u = self.u = Uc(UC_ARCH_X86, UC_MODE_64)
@@ -826,7 +833,8 @@ class Native:
                        (0x121b000, 0x121c000), (0xb97000, 0xb99000), (0x17fd000, 0x17fe000),
                        (0x20a8000, 0x20a9000), (0xce3000, 0xce4000),
                        (0x11c0000, 0x11c1000), (0x20d3000, 0x20d4000),
-                       (0xbb3000, 0xbb6000), (0x1a12000, 0x1a13000), (0xbca000, 0xbcb000),
+                       (0xbb3000, 0xbb6000), (0x1a12000, 0x1a13000), (0xbc9000, 0xbcb000),
+                       (0x10f000, 0x110000), (0x17e1000, 0x17e2000), (0x104b000, 0x104c000),
                        (0xbd6000, 0xbd8000), (0xbd9000, 0xbda000), (0xbdf000, 0xbe1000), (0x326f000, 0x3270000),
                        (0x3fa000, 0x3fb000), (0x185f000, 0x1860000), (0x1805000, 0x1806000),
                        (0xac6000, 0xac7000), (0xac8000, 0xaca000), (0x20be000, 0x20bf000),
@@ -1178,6 +1186,8 @@ def collect(native, args, output):
     result["ragdollFeet"] = list(synced(native, ragdoll=True, managed=True, feet=True))
     from native_capture import captures
     result["ragdollCapture"] = list(captures(native))
+    from native_registration import registrations
+    result["ragdollRegistration"] = list(registrations(native))
     from native_channels import channels
     result["channels"] = list(channels(native))
     from native_channels import bindings

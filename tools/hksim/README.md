@@ -2130,6 +2130,23 @@ cache exists.
   left at unit scale, before rebuilding `World`. The driver reads
   supplied rigid-body states; this is not constraint integration.
 
+Share one `RagdollStepListener<T>` across the worlds of a serial replay.
+Pass stable wrapper and world objects to `Register`. Run `Before` for
+each substep and `After` at the end of the world's step. The callbacks
+represent `BCA840` and `BCAB40`; their arguments identify the graph,
+not the actor. Two details affect callback counts:
+
+* `BD9AD0` deduplicates by pointer within the active storage only.
+  At 30 inline entries it switches to a separate dynamic array. An
+  inline graph reoffered then can appear twice, including two visits
+  and two retained references. `BC9920` releases each inline slot as
+  it goes, then releases the overflow array after its final visit.
+* `104FA60` registers the singleton once per world. A registered
+  world's callbacks see the **whole** singleton list. `After` drains
+  that list but removes the subscription only for this world. The
+  differential drives the two world loops and clear explicitly with
+  empty wrapper outputs, supplied heap blocks and a single thread.
+
 Trigger and prediction rules:
 
 * `BE03D0` reads raw control time `+10`, even with a trimmed head or
@@ -3660,6 +3677,7 @@ when `/tmp` is a RAM filesystem.
 | `BCF13D`, `AC6F60`, `BCC98D`, `BCCCB7`, `BCCD11`, `BCF512` | [Attached ragdoll gates](native_manager.py): 1,920 wrapper passes, 846 updates, 960 suppressed outputs, 256 registrations, 713 scene writes, 860 subscribed deliveries. 226 absolute placements read a suppressed wrapper. All 4,596 buffered and 7,680 persistent locals exact. |
 | `BCC98D`, `BCCC1F`, `BCCC5A`, `BCCCB7`, `BCCD0C` | [Ragdoll and quadruped IK](native_scene_foot.py): 960 frames, 1,222 updates, 970 solves, 164 ungrounded events. Of 960 suppressed outputs, 422 skipped both driver calls, 151 reset and 387 processed track 11. All 376 positive solves in that last group changed character locals without a scene write. Exact 17,822 buffered and 24,960 persistent locals. |
 | `AC6F60`, `ACA000`, `BF3C40`, `BF3ED0`, `C02200` | [Ragdoll pose capture](native_capture.py): 512 driver calls, 454 captures, 5,732 bones at each of three stages, 1,798 reference fallbacks and 2,656 swept transforms including 1,124 extrapolations. All exact, including 92 mode-4 bases and 152 nonpositive character scales. |
+| `BD9AD0`, `104FA60`, `BC9810`, `BC9920` | [Graph physics registration](native_registration.py): 2,252 offers, two worlds, 96 wrapper identities, 110,435 ordered slots and 228,288 reference counts exact. Of 1,631 pre-step and 1,676 post-step visits, 570 and 600 respectively repeated an inline graph through overflow. |
 | `BC0680` → `BDA400` → `6B1AB0`, then `67C380` | 28 paired-graph sequences, 1,120 actor updates, 1,652 graph updates and 1,120 sink deliveries. All 23,520 components exact. 108 nonzero actor displacements with only the reusing wrapper subscribed, six with no subscription. |
 | `AE8881`, `ACDE1C`, `BC0999` | 16 paired schedules × 40 frames, repeated with job generation. 880 updates, 400 reuses, 25,600 buffered root components and 15,360 transform event components exact. |
 | `AE8881` → `6B1AB0` → `6B61C0` → `67C380` | Embedded motion with a live attached `bIsSynced` slot, independently absent movement manager. 1,540 graph updates, 646 synchronized, 114 missing-manager decisions and 360 bypasses; all 23,520 actor components exact. |
