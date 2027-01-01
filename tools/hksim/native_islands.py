@@ -241,7 +241,7 @@ def merges(native, cases=128, scheduling=False):
             yield dict(islands=specs,initial=initial,rounds=rounds)
 
 
-def splits(native, cases=256, activity=False):
+def splits(native, cases=256, activity=False, grouping=False):
     """B80A80 maintenance with no time rebase. Supply unkeyed type-2
     agents, master entries and action entity queries, not a component map."""
     u,base,put = native.u,native.base,native.movement.put
@@ -264,6 +264,9 @@ def splits(native, cases=256, activity=False):
             edges.append([u.reg_read(x.UC_X86_REG_EDX),u.reg_read(x.UC_X86_REG_R8D)])
         elif at == base+0xb608c0:
             visits.append(u.reg_read(x.UC_X86_REG_RDX))
+        elif at == base+0xc12900:
+            ptr,count = get(u.reg_read(x.UC_X86_REG_RDX),"QI")
+            remap.extend(get(ptr,f"{count}I"))
         elif at in (base+0xb6bc60,base+0xb6b930):
             part = u.reg_read(x.UC_X86_REG_RDX)
             changes.append([active.index(part),get(part+50,"B")[0],get(part+44,"H")[0]])
@@ -283,6 +286,10 @@ def splits(native, cases=256, activity=False):
         put(base+0x20bce00,"Q",STUB+64)
         put(0x121090,"Q",STUB+8)
         for at in (callback,base+0xc125b0,base+0xb608c0,base+0xb603d9,base+0xb60562):
+            stack.callback(u.hook_del,u.hook_add(UC_HOOK_CODE,watch,begin=at,end=at))
+        if grouping:
+            assert not activity
+            at = base+0xc12900
             stack.callback(u.hook_del,u.hook_add(UC_HOOK_CODE,watch,begin=at,end=at))
         if activity:
             from native_linear import dispatcher
@@ -311,6 +318,15 @@ def splits(native, cases=256, activity=False):
             u.mem_write(callback,b"\xc3")
             phase = (seed*31)%256
             flags = (0,1,2,3)[seed%4] if seed%13 == 0 else 1
+            if grouping:
+                flags |= (0,4,8,12)[seed//2%4]
+                threshold = (0,10,11,12,13,16,19,23,32)[seed//8%9]
+                deactivation = bool(seed%2)
+                selection = [seed//11%4,seed//7%2]
+                put(w+0x124,"i",threshold)
+                put(w+0x155,"B",deactivation)
+                put(w+0x3e5,"BB",*selection)
+                remap,counters = [],[]
             put(p+0x30,"BB",phase,flags)
             pending = activity or seed%4 == 2
             if pending:
@@ -327,6 +343,8 @@ def splits(native, cases=256, activity=False):
                 put(b+0x160,"B",5 if j==n else 3)
             links,masters,queries = [],[],[]
             group = [rng.randrange(1+seed%6) for _ in range(n)]
+            if grouping and seed%5 == 0:
+                group = list(range(n))
             if seed%7 == 0:
                 group = [1]+[0]*(n-1)
             for j in range(n):
@@ -344,6 +362,14 @@ def splits(native, cases=256, activity=False):
                     links.append([j,n])
                 if rng.randrange(4)==0:
                     masters.append([j,n])
+                if grouping:
+                    packed = []
+                    for key in selection:
+                        high = (key + rng.randrange(2))%4
+                        a,b = rng.sample((0,4,5,6,7,63),2)
+                        packed.append((high<<14)|(a<<7)|b)
+                    counters.append(packed)
+                    put(bodies[j]+0x162,"HH",*packed)
             rng.shuffle(links)
             for h,(a,b) in enumerate(links):
                 native.call(0xc07630,p+0x98)
@@ -419,6 +445,9 @@ def splits(native, cases=256, activity=False):
             row = dict(n=n,enabled=enabled,flags=flags,phase=phase,pending=pending,usage=usage,
                        links=links,masters=masters,queries=queries,calls=calls,edges=edges,
                        moves=moves,visited=bool(visits),active=result,dirty=dirty)
+            if grouping:
+                row.update(threshold=threshold,deactivation=deactivation,selection=selection,
+                           counters=counters,remap=remap)
             if activity:
                 # The real B6095B requests are still pending. Give every
                 # body a valid sweep, with occasional vetoes and UID ties.

@@ -666,6 +666,7 @@ class Native:
                            (0xb5ef92, 0xb5eae0),
                            (0xb80ade, 0xb60870), (0xb608a3, 0xb608c0), (0xb60900, 0xb5f3d0),
                            (0xb5f465, 0xc12570), (0xb5f471, 0xb7be60), (0xb5f4a8, 0xc126f0),
+                           (0xb5f671, 0xc12900), (0xb5fa3e, 0xc12900),
                            (0xb7beda, 0xc125b0), (0xb7bf75, 0xc125b0), (0xb7c063, 0xc125b0),
                            (0xb5fe80, 0xc12aa0), (0xb5ff62, 0xb7ba70), (0xb6095b, 0xb61da0),
                            (0xb603d9, 0xc06f60), (0xb603e4, 0xc06de0), (0xb60562, 0xc06f60),
@@ -1437,6 +1438,7 @@ def collect(native, args, output):
     result["sleepMerges"] = list(sleep_world(native,migration=True))
     result["islandSplits"] = list(splits(native))
     result["splitActivity"] = list(splits(native,activity=True))
+    result["splitGrouping"] = list(splits(native,cases=1152,grouping=True))
     result["joinedIslands"] = list(synced(native, ragdoll=True, managed=True, powered="joined"))
     result["joinedMixed"] = list(synced(native, ragdoll=True, managed=True, powered="joinedMixed"))
     result["warmIslands"] = list(synced(native, ragdoll=True, managed=True, powered="warm"))

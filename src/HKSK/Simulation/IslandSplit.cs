@@ -8,10 +8,13 @@ public sealed partial class RigidIslands<T>
 {
     /// <summary>B80A80 before Prepare. Supply world +148, current master
     /// lists and action entity queries. The original island keeps the
-    /// largest component. Reacquire keys and slots after maintenance.</summary>
+    /// largest component. With world +155 set, supply activity using the
+    /// selection before Prepare. Remap observes C12900 before the largest
+    /// group exchange. Reacquire keys and slots after maintenance.</summary>
     public void SplitActive(bool enabled, Func<T,IReadOnlyList<IslandMaster<T>>>? masters = null,
         Func<object,IReadOnlyList<T>>? entities = null, Action<RigidIsland<T>>? visit = null,
-        Action<int,int>? edge = null, Action<bool>? moved = null)
+        Action<int,int>? edge = null, Action<bool>? moved = null, IslandActivity<T>? activity = null,
+        Action<IReadOnlyList<int>>? remap = null)
     {
         if (!enabled) return;
         if (pending.Count != 0) throw new InvalidOperationException("Drain queued pairs before maintenance.");
@@ -20,18 +23,19 @@ public sealed partial class RigidIslands<T>
             var island = active[j];
             if ((island.Flags31&3) == 0) continue;
             bool joint = island.Key is JointRagdoll;
-            if (MinimumIslandSize != 0 || (island.Flags31&12) != 0 ||
-                (joint && (masters != null || island.Actions.Count != 0)) ||
+            if (MinimumIslandSize < 0 ||
+                (joint && (masters != null || island.Actions.Count != 0 || MinimumIslandSize != 0 || (island.Flags31&12) != 0)) ||
                 agents.Track(island.Key).Any(e => e.PendingManager != null ||
                     (joint ? e.Support?.Partner == null : e.Support != null)))
-                throw new NotSupportedException("Expected ungrouped topology or intact rigs with automatic dynamic contacts.");
+                throw new NotSupportedException("Expected supplied topology or ungrouped intact rigs with automatic dynamic contacts.");
             visit?.Invoke(island);
-            Split(island,masters,entities,edge,moved);
+            Split(island,masters,entities,edge,moved,activity,remap);
         }
     }
 
     private void Split(RigidIsland<T> island, Func<T,IReadOnlyList<IslandMaster<T>>>? masters,
-        Func<object,IReadOnlyList<T>>? entities, Action<int,int>? edge, Action<bool>? moved)
+        Func<object,IReadOnlyList<T>>? entities, Action<int,int>? edge, Action<bool>? moved,
+        IslandActivity<T>? activity, Action<IReadOnlyList<int>>? remap)
     {
         var bodies = island.Members.ToArray();
         var index = new Dictionary<T,int>(ReferenceEqualityComparer.Instance);
@@ -97,15 +101,38 @@ public sealed partial class RigidIslands<T>
         }
         bool connected = Connected();
         island.Flags31 &= 0xfc;
-        if (connected) return;
+        if (connected)
+        {
+            island.Flags31 &= 0xf3;
+            return;
+        }
 
         // C126F0 numbers components by first encounter. C12AA0 swaps
         // the first largest group with zero rather than sorting them.
         var groups = Enumerable.Range(0,bodies.Length).GroupBy(Root).Select(g => g.ToArray()).ToArray();
+        bool grouped = (island.Flags31&12) != 0;
+        var combined = new bool[groups.Length];
+        if (grouped || MinimumIslandSize != 0)
+        {
+            var map = Regroup(groups,bodies,entries,grouped,activity,combined);
+            if (map != null)
+            {
+                remap?.Invoke(map);
+                // C12900 renumbers bodies in place, retaining original
+                // body order even when components interleave.
+                var ids = new int[bodies.Length];
+                for (int j = 0; j < map.Length; j++)
+                    foreach (int k in groups[j]) ids[k] = map[j];
+                groups = Enumerable.Range(0,bodies.Length).GroupBy(k => ids[k])
+                    .OrderBy(g => g.Key).Select(g => g.ToArray()).ToArray();
+                if (groups.Length == 1) return;
+            }
+        }
         int largest = 0;
         for (int j = 1; j < groups.Length; j++)
             if (groups[j].Length > groups[largest].Length) largest = j;
         (groups[0],groups[largest]) = (groups[largest],groups[0]);
+        (combined[0],combined[largest]) = (combined[largest],combined[0]);
         if (active.Count+inactive.Count+groups.Length-1 > ushort.MaxValue)
             throw new NotSupportedException("Split exceeds native island slots.");
         var parts = new RigidIsland<T>[groups.Length];
@@ -124,6 +151,7 @@ public sealed partial class RigidIslands<T>
                 if ((island.Flags32&12) == 0) RequestSleep(child);
             }
             var part = parts[j];
+            part.Flags31 = (byte)((part.Flags31&~12) | (combined[j] ? 4 : 0));
             foreach (int k in groups[j])
             {
                 part.Members.Add(bodies[k]);
@@ -150,5 +178,60 @@ public sealed partial class RigidIslands<T>
             slots.Add(a);
         }
         agents.Partition(parts,solver,moved);
+    }
+
+    private int[]? Regroup(int[][] groups, T[] bodies, IReadOnlyList<IslandMaster<T>>[] entries,
+        bool grouped, IslandActivity<T>? activity, bool[] combined)
+    {
+        // B5FC4C: when the selection matches, read the previous count.
+        // A single body with both counts <= 5 keeps its component active.
+        static int Count(ushort counter, byte select) =>
+            ((counter >> 14) == select ? counter >> 7 : counter)&127;
+        var eligible = new bool[groups.Length];
+        if (activity is { } step)
+        {
+            var component = new int[bodies.Length];
+            for (int j = 0; j < groups.Length; j++)
+                foreach (int k in groups[j]) component[k] = j;
+            for (int k = 0; k < bodies.Length; k++)
+            {
+                var m = step.Motion(bodies[k]).Motion;
+                if (Math.Max(Count(m.Fast.Counter,step.Selection.Fast),Count(m.Slow.Counter,step.Selection.Slow)) <= 5)
+                    eligible[component[k]] = true;
+            }
+        }
+        else Array.Fill(eligible,true);
+
+        var map = new int[groups.Length];
+        int next = 0;
+        if (grouped && activity != null)
+        {
+            // B5F630: reserve group zero even for one eligible component.
+            if (!eligible.Contains(true)) return null;
+            combined[0] = true;
+            for (int j = 0; j < groups.Length; j++)
+                if (!eligible[j]) map[j] = ++next;
+            return map;
+        }
+
+        // B5F9C0 / B5FDE0: stop looking when there is no longer
+        // ten units of headroom. The candidate itself must fit strictly.
+        var cost = groups.Select(g => g.Sum(k => Math.Max(1,entries[k].Count))).ToArray();
+        Array.Fill(map,-1);
+        for (int j = 0; j < groups.Length; j++)
+        {
+            if (map[j] >= 0) continue;
+            int id = map[j] = next++;
+            if (!eligible[j]) continue;
+            int size = cost[j];
+            for (int k = j+1; k < groups.Length && size+10 < MinimumIslandSize; k++)
+            {
+                if (map[k] >= 0 || !eligible[k] || size+cost[k] >= MinimumIslandSize) continue;
+                map[k] = id;
+                combined[id] = true;
+                size += cost[k];
+            }
+        }
+        return map;
     }
 }

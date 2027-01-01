@@ -69,7 +69,8 @@ public sealed partial class RigidIslands<T> where T : class
     public IReadOnlyList<RigidIsland<T>> Inactive => inactive;
     public IReadOnlyList<RigidIsland<T>?> Dirty => dirty;
     /// <summary>World +124 when +148 enables consolidation, otherwise zero.
-    /// Supported for free islands only.</summary>
+    /// Split grouping uses master counts. Automatic consolidation during
+    /// preparation is supported for free islands only.</summary>
     public int MinimumIslandSize { get; init; }
     /// <summary>B62160 observer: current island, requested size, wake path.</summary>
     public Action<RigidIsland<T>,int,bool>? Searching { get; init; }

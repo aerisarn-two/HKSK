@@ -7449,6 +7449,7 @@ internal static class NativeComparison
             seed++;
             List<RigidAgent<object>> warped = [];
             bool activity = scene.TryGetProperty("initial",out var initial);
+            bool grouping = scene.TryGetProperty("threshold",out var threshold);
             var agents = new RigidAgents<object>(new SkyrimCollisionFilter(),false)
             {
                 Warped = (entry,oldTime,newTime) =>
@@ -7457,7 +7458,7 @@ internal static class NativeComparison
                     warped.Add(entry);
                 }
             };
-            var world = new RigidIslands<object>(agents);
+            var world = new RigidIslands<object>(agents) { MinimumIslandSize = grouping ? threshold.GetInt32() : 0 };
             var key = new object();
             int n = scene.GetProperty("n").GetInt32();
             var bodies = Enumerable.Range(0,n+1).Select(_ => new object()).ToArray();
@@ -7481,14 +7482,24 @@ internal static class NativeComparison
             agents.Dispatch([],scene.GetProperty("links").EnumerateArray()
                 .Select(p => new SweepPair<object>(bodies[p[0].GetInt32()],bodies[p[1].GetInt32()])));
             var original = agents.Track(key).ToArray();
-            List<int> calls = [], edges = [], moves = [];
+            List<int> calls = [], edges = [], moves = [], mapping = [];
+            IslandActivity<object>? counters = null;
+            if (grouping && scene.GetProperty("deactivation").GetBoolean())
+            {
+                var select = scene.GetProperty("selection");
+                var history = scene.GetProperty("counters").EnumerateArray().Select(c =>
+                    new IslandMotion(new FreeMotion { Fast = new() { Counter = c[0].GetUInt16() },
+                        Slow = new() { Counter = c[1].GetUInt16() } },1)).ToArray();
+                counters = new(0,new(select[0].GetByte(),select[1].GetByte(),0),b => history[Array.IndexOf(bodies,b)]);
+            }
             int visits = 0;
             world.SplitActive(scene.GetProperty("enabled").GetBoolean(),b => lists[b],a =>
             {
                 int id = Array.IndexOf(actions,a);
                 calls.Add(id);
                 return queries[id];
-            },_ => visits++,(a,b) => { edges.Add(a); edges.Add(b); },compact => moves.Add(compact ? 0xb603d9 : 0xb60562));
+            },_ => visits++,(a,b) => { edges.Add(a); edges.Add(b); },compact => moves.Add(compact ? 0xb603d9 : 0xb60562),
+                counters,mapping.AddRange);
             void Match(string label, IEnumerable<int> values, JsonElement expected)
             {
                 var actual = values.ToArray();
@@ -7497,6 +7508,7 @@ internal static class NativeComparison
                 for (int j = 0; j < actual.Length; j++) check(label,actual[j],expected[j].GetInt32(),0);
             }
             check("B608C0 maintenance visit",visits,scene.GetProperty("visited").GetBoolean() ? 1 : 0,0);
+            if (grouping) Match("C12900 split grouping",mapping,scene.GetProperty("remap"));
             Match("B7BFFC action queries",calls,scene.GetProperty("calls"));
             int k = 0;
             foreach (var pair in scene.GetProperty("edges").EnumerateArray())
@@ -11740,6 +11752,7 @@ internal static class NativeComparison
         SleepWorldCases(data.GetProperty("sleepMerges"), Check);
         IslandSplitCases(data.GetProperty("islandSplits"), Check);
         IslandSplitCases(data.GetProperty("splitActivity"), Check);
+        IslandSplitCases(data.GetProperty("splitGrouping"), Check);
         RagdollManagerCases(data.GetProperty("joinedIslands"), Check);
         RagdollManagerCases(data.GetProperty("joinedMixed"), Check);
         RagdollManagerCases(data.GetProperty("warmIslands"), Check);
@@ -12189,7 +12202,7 @@ internal static class NativeComparison
         Console.WriteLine($"PE {data.GetProperty("sha256")}");
         foreach (var (key, stat) in stats)
             Console.WriteLine($"{key}: {stat.Count} comparisons, peak error {stat.Peak:G6}");
-        return stats.Count == (stock ? 1024 : 1002) && stats.All(s => s.Value.Count > 0 &&
+        return stats.Count == (stock ? 1025 : 1003) && stats.All(s => s.Value.Count > 0 &&
             s.Value.Peak < (s.Key == "composed clocks" ? 1e-5 : 2e-6)) ? 0 : 1;
     }
 
