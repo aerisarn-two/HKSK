@@ -613,6 +613,14 @@ public sealed partial class RigidAgents<T>(SkyrimCollisionFilter filter, bool co
         return null;
     }
 
+    internal void SetCapsuleRoute(T handle, (uint Filter,byte Quality) route)
+    {
+        var body = bodies[handle];
+        if (body.Fixed || body.Shape != 5 || route.Quality is not (1 or 2))
+            throw new NotSupportedException("Expected a moving capsule with keyframed or ordinary collision quality.");
+        bodies[handle] = body with { Filter = route.Filter, Quality = route.Quality };
+    }
+
     // B56FD0(entity, 0, 1). The query uses already published integer
     // bounds, even if the previous addition batch ran out of memory.
     internal void RefreshFixed(T body, AxisSweep<T> sweep,
@@ -627,8 +635,8 @@ public sealed partial class RigidAgents<T>(SkyrimCollisionFilter filter, bool co
         {
             var other = bodies[e.Opposite(body)];
             if (!other.Fixed || e.Route is not { Slot: 1, Child: 36, Quality: 1 } ||
-                !filter.Allows(first.Filter,other.Filter) || RigidAgentRoute.PairQuality(first.Quality,other.Quality) != 1)
-                throw new NotSupportedException("Expected unchanged capsule support filters and quality.");
+                RigidAgentRoute.PairQuality(first.Quality,other.Quality) > 1)
+                throw new NotSupportedException("Expected discrete capsule support links.");
             attached.Add(new(e.First,e.Second));
         }
         // B572E4 cancels in this order; the residual attached list is
@@ -638,9 +646,24 @@ public sealed partial class RigidAgents<T>(SkyrimCollisionFilter filter, bool co
         {
             var other = bodies[pair.Other];
             if (!filter.Allows(first.Filter,other.Filter)) continue;
+            if (RigidAgentRoute.PairQuality(first.Quality,other.Quality) == 0) continue;
             if (!other.Fixed || RigidAgentRoute.Select(first,other,continuousQualities)
                 is not { Slot: 1, Child: 36, Quality: 1 })
                 throw new NotSupportedException("Expected only fixed capsule supports after filtering.");
+        }
+        // B5744A destroys an invalid child directly, without a broadphase
+        // removal notice. Retry its slot because C05960 moved the tail.
+        for (int i = 0; i < current.Count;)
+        {
+            var entry = current[i];
+            var other = bodies[entry.Opposite(body)];
+            if (filter.Allows(first.Filter,other.Filter) && RigidAgentRoute.PairQuality(first.Quality,other.Quality) == 1)
+            {
+                i++;
+                continue;
+            }
+            Dispatch([new(entry.First,entry.Second)],[],lifetime:lifetime);
+            constraints[body].Owner?.MarkSplit();
         }
         visit?.Invoke(body,current,candidates);
         Dispatch([],candidates,listener,lifetime:lifetime);

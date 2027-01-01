@@ -181,8 +181,8 @@ def run(native, arena, frame, dt, config, passes, steps, events, updates, child_
                         from native_registration import SleepingRegistration, SleepingSupportRegistration, SleepingInternalRegistration
                         cls = SleepingRegistration
                         if config.get("retry"):
-                            from native_registration import RecoveryRegistration
-                            cls = RecoveryRegistration
+                            from native_registration import RecoveryRegistration, FilterRecoveryRegistration
+                            cls = FilterRecoveryRegistration if config.get("filtering") else RecoveryRegistration
                         elif config.get("pressure"):
                             from native_registration import PressureRegistration
                             cls = PressureRegistration

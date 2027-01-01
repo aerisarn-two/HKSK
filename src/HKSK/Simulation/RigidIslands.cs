@@ -522,14 +522,21 @@ public sealed partial class RigidIslands<T> where T : class
 
     /// <summary>B57A30(world,0,1) for ContinuousPass.Refresh. Supply an
     /// unlocked world of moving capsules with fixed capsule supports,
-    /// unchanged filters, no phantoms and no pending operations. Visit
-    /// observes retained links and unfiltered candidates before dispatch.
+    /// no phantoms and no pending operations. Optional routes supply
+    /// changed filter words and qualities (pair quality 0 or 1). They
+    /// take effect together before the first overlap query. Visit sees
+    /// retained links and unfiltered candidates before dispatch.
     /// Observers must not change the world or retain the live lists.</summary>
     public void RefreshFixed(AxisSweep<T> sweep,
         Action<T,IReadOnlyList<RigidAgent<T>>,IReadOnlyList<SweepPair<T>>>? visit = null,
-        Action<bool,SweepPair<T>>? listener = null, Action<bool,RigidAgent<T>>? lifetime = null)
+        Action<bool,SweepPair<T>>? listener = null, Action<bool,RigidAgent<T>>? lifetime = null,
+        Func<T,(uint Filter,byte Quality)>? routes = null)
     {
         if (Pending != 0) throw new InvalidOperationException("Drain pending operations before refresh.");
+        if (routes != null)
+            foreach (var island in active.Concat(inactive))
+                foreach (var body in island.Members)
+                    agents.SetCapsuleRoute(body,routes(body));
         foreach (var island in active.Concat(inactive))
             foreach (var body in island.Members)
                 agents.RefreshFixed(body,sweep,visit,listener,lifetime);

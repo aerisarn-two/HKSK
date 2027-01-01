@@ -846,6 +846,7 @@ class Native:
                            (0xac9c0a, 0xbf45a0), (0xac9ccb, 0xbf4310), (0xac9ce7, 0xbf4310),
                            (0xbf44fd, 0xb4cef0), (0xbf494d, 0xb4cef0), (0xb4dd05, 0xb5c280),
                            (0xb4dd58, 0xb6d390), (0xb4dd65, 0xb4b240), (0xb4ddc6, 0xb5c3e0),
+                           (0xb5744a, 0xb7eff0), (0xb7f023, 0xb7ef10),
                            (0x10d4675, 0xb6da60), (0x10d4697, 0x10d5f40), (0xb6da92, 0xb6e8f0),
                            (0xb6daa3, 0xb67eb0), (0xb6eafa, 0xc07070), (0xb6f2d6, 0xc07070),
                            (0xb6d5ef, 0xb67210),
@@ -1549,6 +1550,7 @@ def collect(native, args, output):
     result["sleepingLive"] = list(synced(native, ragdoll=True, managed=True, powered="sleeping"))
     result["pressureRigs"] = list(synced(native, ragdoll=True, managed=True, powered="pressure"))
     result["retryRigs"] = list(synced(native, ragdoll=True, managed=True, powered="retry"))
+    result["filterRigs"] = list(synced(native, ragdoll=True, managed=True, powered="filterRetry"))
     result["sleepingSupport"] = list(synced(native, ragdoll=True, managed=True, powered="sleepingSupport"))
     result["sleepingInternal"] = list(synced(native, ragdoll=True, managed=True, powered="sleepingInternal"))
     result["sleepingBridge"] = list(synced(native, ragdoll=True, managed=True, powered="sleepingBridge"))

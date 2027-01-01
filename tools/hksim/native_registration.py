@@ -1594,6 +1594,8 @@ class PressureRegistration(SleepingSupportRegistration):
 class RecoveryRegistration(PressureRegistration):
     """Fail selected nonempty addition batches, then let B57A30
     reconstruct the missing links before retrying collision."""
+    filtering = False
+
     def __init__(self,native,wrappers,get,stack,seed,hinges):
         super().__init__(native,wrappers,get,stack,seed,hinges)
         self.specs[0]["retry"] = True
@@ -1627,12 +1629,30 @@ class RecoveryRegistration(PressureRegistration):
                 put(w+0xf8,"I",0)
                 self.refreshing = True
                 row["refresh"] = []
+                if self.filtering:
+                    # Supplied external changes between failure and retry.
+                    # Alternate blocked layers, keyframed quality and
+                    # ordinary capsule routes without moving the handles.
+                    row["routes"] = []
+                    for j,body in enumerate(bodies[:8]):
+                        mode = (j+seed+calls//7)%4
+                        word = 0x14001 if mode==0 else 0x10004+j//4
+                        quality = 1 if mode==1 else 2
+                        put(body+0x4a,"BxI",quality,word)
+                        row["routes"].append([word,quality])
             elif at==base+0xb56fd0:
                 row["refresh"].append(dict(body=bodies.index(reg(x.UC_X86_REG_RDX)),retained=[],added=[]))
             elif at==base+0xc05c10:
                 assert self.refreshing
                 a,b = get(reg(x.UC_X86_REG_RCX)+24,"QQ")
                 row["refresh"][-1]["retained"].append([bodies.index(a-32),bodies.index(b-32)])
+            elif at==base+0xb5744a:
+                assert self.refreshing
+                entry = reg(x.UC_X86_REG_RCX)
+                a,b = get(entry+24,"QQ")
+                atom = get(get(entry+8)[0]+0x68)[0]
+                row["refresh"][-1].setdefault("discard",[]).append(
+                    [bodies.index(a-32),bodies.index(b-32),get(atom+4,"H")[0]])
             elif at==base+0xb6dcc8:
                 assert self.refreshing and not get(w+0xf8,"I")[0]
                 self.refreshing = False
@@ -1640,8 +1660,12 @@ class RecoveryRegistration(PressureRegistration):
             else:
                 row["collision"] = get(reg(x.UC_X86_REG_RDX),"4f")
                 row["collisionStatus"] = get(self.clock.sim+56,"I")[0]
-        for at in (w+0x2810,*(base+r for r in (0xb57a30,0xb56fd0,0xc05c10,0xb6dcc8,0x10d5600))):
+        for at in (w+0x2810,*(base+r for r in (0xb57a30,0xb56fd0,0xc05c10,0xb5744a,0xb6dcc8,0x10d5600))):
             stack.callback(native.u.hook_del,native.u.hook_add(UC_HOOK_CODE,watch,begin=at,end=at))
+
+
+class FilterRecoveryRegistration(RecoveryRegistration):
+    filtering = True
 
 
 class ListenerRegistration(CapsuleRegistration):

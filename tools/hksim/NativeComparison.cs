@@ -10834,11 +10834,20 @@ internal static class NativeComparison
 
         public void Refresh(JsonElement pass, Action<string,double,double,double> check)
         {
-            int cursor = 0;
+            int cursor = 0, discarded = 0;
             var rows = pass.GetProperty("refresh");
+            bool changing = pass.TryGetProperty("routes",out var routes);
+            (uint,byte) Route(object b)
+            {
+                var route = routes[Id(b)];
+                return (route[0].GetUInt32(),route[1].GetByte());
+            }
             void Visit(object body, IReadOnlyList<RigidAgent<object>> retained, IReadOnlyList<SweepPair<object>> added)
             {
                 var row = rows[cursor++];
+                if (discarded != (row.TryGetProperty("discard",out var lost) ? lost.GetArrayLength() : 0))
+                    throw new InvalidDataException("Filter removal count.");
+                discarded = 0;
                 check("B57B21 refresh order",Id(body),row.GetProperty("body").GetInt32(),0);
                 void Pairs(string label, IEnumerable<SweepPair<object>> pairs, JsonElement values)
                 {
@@ -10861,10 +10870,17 @@ internal static class NativeComparison
                 check("B7B480 refreshed support",Id(p.Other),row[2].GetInt32(),0);
             },(add,e) =>
             {
+                if (!add)
+                {
+                    var lost = rows[cursor].GetProperty("discard")[discarded++];
+                    check("B5744A filter removal",Id(e.First),lost[0].GetInt32(),0);
+                    check("B5744A filter removal",Id(e.Second),lost[1].GetInt32(),0);
+                    check("B7EFF0 discarded contacts",e.Support!.Manager!.Points.Count,lost[2].GetInt32(),0);
+                }
                 int[] actual = [add ? 1 : 0,Id(e.First),Id(e.Second),e.Route.Command,e.Route.Slot,e.Route.Quality,..State(e)];
                 if (!actual.SequenceEqual(pass.GetProperty("lifetimes")[lifetimes++].Deserialize<int[]>()!))
                     throw new InvalidDataException("Refresh agent.");
-            });
+            },changing ? Route : null);
             if (cursor != rows.GetArrayLength()) throw new InvalidDataException("Refresh body count.");
         }
 
@@ -14286,6 +14302,7 @@ internal static class NativeComparison
         RagdollManagerCases(data.GetProperty("sleepingLive"), Check);
         RagdollManagerCases(data.GetProperty("pressureRigs"), Check);
         RagdollManagerCases(data.GetProperty("retryRigs"), Check);
+        RagdollManagerCases(data.GetProperty("filterRigs"), Check);
         RagdollManagerCases(data.GetProperty("sleepingSupport"), Check);
         RagdollManagerCases(data.GetProperty("sleepingInternal"), Check);
         RagdollManagerCases(data.GetProperty("sleepingBridge"), Check);
@@ -14777,7 +14794,7 @@ internal static class NativeComparison
         Console.WriteLine($"PE {data.GetProperty("sha256")}");
         foreach (var (key, stat) in stats)
             Console.WriteLine($"{key}: {stat.Count} comparisons, peak error {stat.Peak:G6}");
-        return stats.Count == (stock ? 1193 : 1171) && stats.All(s => s.Value.Count > 0 &&
+        return stats.Count == (stock ? 1195 : 1173) && stats.All(s => s.Value.Count > 0 &&
             s.Value.Peak < (s.Key == "composed clocks" ? 1e-5 : 2e-6)) ? 0 : 1;
     }
 

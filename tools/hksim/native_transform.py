@@ -464,7 +464,8 @@ def ragdoll_manager(native, actor, process, middle, high, stubs, gates, feet, re
         guarded = powered in ("guarded","guardedContinuous")
         rebased = guarded or powered == "rebased"
         grouped = rebased or powered == "grouped"
-        retry = powered == "retry"
+        filtering = powered == "filterRetry"
+        retry = filtering or powered == "retry"
         pressure = retry or powered == "pressure"
         sleeping = grouped or pressure or powered in ("sleeping","sleepingSupport","sleepingInternal","sleepingBridge","sleepingPair","sleepingSeparate")
         reports = powered == "reports"
@@ -524,6 +525,7 @@ def ragdoll_manager(native, actor, process, middle, high, stubs, gates, feet, re
                         if guarded: config["guarded"] = True
                         if pressure: config["pressure"] = True
                         if retry: config["retry"] = True
+                        if filtering: config["filtering"] = True
                         config["reports"] = reports
                         config["patches"] = patches
                         config["callbacks"] = callbacks
