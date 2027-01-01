@@ -50,8 +50,12 @@ public sealed class MachineRuntime
 
     internal static Expression CompileGuard(Edge edge)
     {
+        // B01210: no game callback at +3260B50 on the stock path. Read
+        // the true default, even when the string resembles an expression.
+        if (edge.m_condition is hkbStringCondition text)
+            return Expression.StringGuard(text.m_conditionString);
         if (edge.m_condition is hkbExpressionCondition expr &&
-            Expression.Parse(expr.m_expression) is { } condition && condition.Effect == default)
+            Expression.ParseGuard(expr.m_expression) is { } condition)
             return condition;
         throw new NotSupportedException($"Unsupported condition on event {edge.m_eventId}.");
     }
@@ -520,7 +524,7 @@ public sealed class MachineRuntime
     /// <summary>Advance by one step. A newly initiated delayed edge starts at age zero.</summary>
     public Edge? Update(float dt)
     {
-        if (active.Any(p => (((hkbBlendingTransitionEffect)p.Edge.m_transition!).m_flags & 2) != 0))
+        if (active.Any(p => p.Fade.Timing == Timing.Markers))
             throw new NotSupportedException("A synchronized effect requires MachinePlayer clock propagation.");
         return Update(dt, []);
     }

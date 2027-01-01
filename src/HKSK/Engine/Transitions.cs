@@ -104,14 +104,13 @@ public static class Transitions
     /// <remarks>
     /// <c>hkbExpressionCondition</c> is the only one that decides anything here:
     /// its expression is read as a boolean. <c>hkbStringCondition</c> appears nine
-    /// times in five projects and carries a string the runtime hands to the game,
-    /// so nothing in the files says what it means; it is treated as holding.
+    /// times in five projects. B01210 returns true when the game callback is null.
     /// </remarks>
     public static bool Holds(hkbCondition? condition, Variables variables)
     {
         if (condition is not hkbExpressionCondition expression) return true;
 
-        Expression? parsed = Expression.Parse(expression.m_expression);
+        Expression? parsed = Expression.ParseGuard(expression.m_expression);
         if (parsed is null) return true;
 
         return !parsed.TryEvaluate(variables, out float value) || Expression.IsTrue(value);

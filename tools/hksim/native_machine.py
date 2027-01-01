@@ -1151,6 +1151,38 @@ def graph_vectors(native):
                           markers=(.15, .75), seconds=.5, mode=mode, flags=[flags]*4, reentry=reentry)
 
 
+def condition_vectors(native):
+    """Run AF2940 with actual string dispatch and empty compiled streams."""
+    from native_expression import compile_condition, CONDITION, SOURCE
+    u, put = native.u, native.movement.put
+    assert not any(u.mem_read(native.base+0x3260b50, 8))
+    assert u.mem_read(native.base+0x20c25ae, 1)[0] == 1
+    strings = ["0", "state < 0", "SpeedSampled >= 5.0", "SpeedSampled < 5.0",
+               "iRightHandEquipped == 0", "isInFurniture == 1"]
+    rejected = ["(state > .3 , < .7)", "(state, 2)", "state, 2", "1 || (state, 0)",
+                "(staggerDirection < .25) || (staggerDirection > .75) || (staggerMagnitude > .3 , < .7)"]
+    scratch, saved = native.machine_scratch, native.conditions
+    native.conditions = [CONDITION]
+    try:
+        for text in strings + rejected:
+            if text in strings:
+                u.mem_write(SOURCE, text.encode()+b"\0")
+                put(CONDITION, "Q8xQ", native.base+0x19ddc08, SOURCE)
+            else:
+                put(STUB+32, "Q", scratch)
+                _, count = compile_condition(native, text, ["state", "staggerDirection", "staggerMagnitude"])
+                assert count == 0
+                native.machine_scratch, = struct.unpack("<Q", u.mem_read(STUB+32, 8))
+            for source, bypass, seconds in itertools.product((0,-1), (0,256), (0,.25)):
+                flags = 2048 if source == -1 else 0
+                test = machine(native, [(source,1,1,2,flags|bypass,5,6,7,8,0), (source,2,1,1,flags,5,6,7,8,-1)],
+                               [([1],.125), ([],.125), ([],.125)], seconds=seconds)
+                assert test["rows"][-1][0] == (1 if bypass or text in strings else 2)
+                yield dict(test, guards=[text], stringGuard=text in strings)
+    finally:
+        native.conditions, native.machine_scratch = saved, scratch
+
+
 def vectors(native):
     from native_expression import guards, GUARDS
     allocator(native)

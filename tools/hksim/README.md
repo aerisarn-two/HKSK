@@ -76,6 +76,9 @@ Spriggan, Vampire Lord and Werewolf Beast.
 Fixed machine arms alongside weight-controlled masked clips bring both
 routes to 37 of 49, adding Riekling and Hagraven. The startup inputs
 leave the dialogue weights at their saved defaults.
+String conditions and rejected expression guards add Draugr, Draugr
+Skeleton and Troll. Combined transition root flags add Sabre Cat, for
+41 of 49 on both routes.
 
 | Scope | Evidence | What a pass does not establish |
 |---|---|---|
@@ -4100,7 +4103,9 @@ before interpolation. On generation, `AE8881` composes the clip delta with
 the **absolute** character frame. For a fade, compose each leaf first and
 blend those absolute frames in effect order. Blend the extracted deltas
 separately. Effect flag 1 selects the destination world, flag 4 the
-source world. Neither overrides track 1. Composing a single blended
+source world. With both bits set, the destination wins on both track 0
+(`B29D68`) and the movement visitor (`C444EE`), independently of the
+sync bit. Neither overrides track 1. Composing a single blended
 delta changes the float32 results.
 Graph finalization normalizes track 0's
 rotation; track 1 retains the raw extracted delta. Reuse preserves both
@@ -5154,6 +5159,8 @@ in memory for comparisons that use several groups together.
 | AE ID / RVA | Evidence |
 |---|---|
 | 59952 `B1B9C0` → 60076 `B29C00` → 58448 `AD7280` | Pose fade: smooth `3t²−2t³`, linear `t`, linear-to-smooth `t+t²−t³`, smooth-to-linear `2t²−t³`. |
+| `B29D68`, `C444EE` | [Transition flags](native_tracks.py): all eight bit combinations, four curves and four prediction offsets. 128 generated outputs with exact track 0 and 256 playing entries, using supplied sampled clocks. |
+| `AF2940`, `B01210`, `B00F90`, `B00F6F` | [String and rejected guards](native_machine.py): 88 schedules, 440 snapshots of state, time, effects, notifications and sync word. Six strings with a null game callback and five rejected expressions, including the Troll stagger condition. Local and wildcard priority fallback, condition bypass, cuts and fades. |
 | 59954 `B1BA30` → 59960 `B1BAB0`; 59530 `B01E50` | Effect and blender call 60046 `B26820`. The effect supplies linear progress for synchronization. |
 | 60047 `B26DE0` → 60045 `B264A0`, 58545 `ADC6B0`, 58546 `ADC8D0` | Shared IDs, phase extraction and mapping. Unit-speed cyclic pairs including no common markers, extras and rotations up to eight markers. |
 | 59962 `B1C160`, 59948 `B1B7C0` → 59961 `B1BFF0`, 59955 `B1BA40` | `END_MODE_NONE`, float remaining and elapsed time, completion predicate. Synthetic schedule: sync, update, inspect completion. |

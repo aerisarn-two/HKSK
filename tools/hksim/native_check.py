@@ -370,6 +370,9 @@ class Native:
                 pe.qword(base + 0x19ddbb0 + 24) != base + 0xb00f20 or
                 base + 0x19ddb90 not in pe.rtti_vftables("hkbCompiledExpressionSet")):
             raise ValueError("hkbExpressionCondition")
+        if (base + 0x19ddc08 not in pe.rtti_vftables("hkbStringCondition") or
+                pe.qword(base + 0x19ddc08 + 24) != base + 0xb01210):
+            raise ValueError("hkbStringCondition")
         if base + 0x19dfc78 not in pe.rtti_vftables("hkbEvaluateExpressionModifier"):
             raise ValueError("hkbEvaluateExpressionModifier")
         for slot, function in ((4, 0xb083f0), (5, 0xb08130), (11, 0xb084a0), (12, 0xb08a90)):
@@ -1443,6 +1446,8 @@ def collect(native, args, output):
     from native_machine import (vectors as machines, graph_vectors, tree_machine_vectors, bound_vectors,
                                 trimmed_vectors, enforced_vectors)
     result["machines"] = list(machines(native))
+    from native_machine import condition_vectors
+    result["conditionMachines"] = list(condition_vectors(native))
     result["activeDeadlines"] = list(active_deadlines(native))
     from native_pump import pump, fading_pump
     result["pump"] = list(pump(native))

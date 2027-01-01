@@ -483,6 +483,16 @@ def controlled_clocks(native):
             [.1, 1/30]*6, reference, 1.3, fractions)
 
 
+def root_flags(native):
+    """Same sampled clocks for every combination of sync and both root bits."""
+    source, dest = [[transform(i+.2*j, .37*i+.1*j, j%3) for j in range(6)] for i in (1, 3)]
+    for flags, curve, offset in itertools.product(range(8), range(4), (-.0625, 0, .125, .75)):
+        options = dict(age=.125, remaining=.875, curve=curve, flags=flags, offset=offset, same=False)
+        result = Tracks(native, [IDENTITY]*4).transition([dest, source], **options)
+        stack = Tracks(native, [IDENTITY]).effect_entries([(.125,.875,curve,flags)], offset)
+        yield dict(source=source, layers=[dict(dest=dest, result=result, **options)], stack=stack)
+
+
 def track_vectors(native):
     weights, blends, transitions = [], [], []
     for flags in (0, 4, 8, 16, 20, 48, 56):
@@ -580,7 +590,7 @@ def track_vectors(native):
     masks = [Tracks(native, [IDENTITY]).event_mask(mode, project, same)
              for mode in range(4) for project in range(4) for same in (False, True)]
     return dict(weights=weights, blends=blends, transitions=transitions, clips=clips, caches=caches,
-                stacks=stacks, eventMasks=masks,
+                stacks=stacks, eventMasks=masks, rootFlags=list(root_flags(native)),
                 reentries=reentries,
                 clocks=clocks, collections=collections,
                 retirements=retirements, modifiers=modifiers)

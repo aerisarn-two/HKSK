@@ -307,8 +307,20 @@ taking it somewhere new: its own state's transitions first, then the machine's
 wildcards, higher `m_priority` first within each. Two flags from the runtime's
 own `TransitionFlags` matter and are honoured -- `FLAG_DISABLED` (32) and
 `FLAG_DISABLE_CONDITION` (256). `hkbExpressionCondition` is read as a boolean;
-`hkbStringCondition` carries a string the runtime hands to the game, so nothing
-in the files says what it means and it is treated as holding.
+`hkbStringCondition` is a separate dispatch. On 1.7.104 `B01210` checks
+the callback pointer at `+3260B50`. The image initializes it to null and
+the only direct code reference found is this read. With no callback,
+`B0121C` returns the byte at `+20C25AE` (true), even for `"0"`, without
+reading the text. An installed callback would instead receive the string
+with its pointer tag removed; that extension is not simulated.
+
+An invalid `hkbExpressionCondition` can have a different result. `B00F90`
+produces an empty token array for a comma outside function arguments,
+including the Troll's malformed stagger comparison. `B00F20` returns
+false for the whole guard. The temporal player distinguishes this verified
+rejection from unfamiliar syntax, which still raises an unsupported error.
+See [condition_vectors](../tools/hksim/native_machine.py) for priority
+fallback, disabled conditions and local wildcards.
 
 For **temporal queries** use `MachineRuntime(machine, variables)`. Keep the
 instance and the graph-local `Variables` table. `Dispatch(id)` consumes one

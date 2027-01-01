@@ -58,6 +58,30 @@ public sealed class Expression
         }
     }
 
+    // B00F90 can produce an empty token stream. B00F20 then returns
+    // false without evaluating any prefix, including random operands.
+    // Keep unrecognized syntax distinct from a verified compiler rejection.
+    internal static Expression? ParseGuard(string? text)
+    {
+        if (string.IsNullOrWhiteSpace(text)) return null;
+        try
+        {
+            return new Parser(text).ParseGuard();
+        }
+        catch (MisplacedComma)
+        {
+            return new(new Literal(0), default, text);
+        }
+        catch (FormatException)
+        {
+            return null;
+        }
+    }
+
+    internal static Expression StringGuard(string text) => new(new Literal(1), default, text);
+
+    private sealed class MisplacedComma : FormatException;
+
     /// <summary>
     /// Evaluates it. For an assignment the value is written to the target and
     /// returned before destination conversion. For an event form the raw
@@ -260,6 +284,13 @@ public sealed class Expression
 
     private sealed class Parser(string text)
     {
+        public Expression? ParseGuard()
+        {
+            var value = ParseComparison();
+            if (Peek(",")) throw new MisplacedComma();
+            return _at == text.Length ? new Expression(value, default, text) : null;
+        }
+
         private int _at;
 
         public Expression? ParseStatement()
@@ -337,6 +368,7 @@ public sealed class Expression
             {
                 Node inner = ParseComparison();
                 SkipSpace();
+                if (Peek(",")) throw new MisplacedComma();
                 if (!Take(")")) throw new FormatException();
 
                 return inner;

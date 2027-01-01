@@ -59,13 +59,17 @@ public sealed record Fade(double Seconds, Timing Timing = Timing.Independent,
 
     internal static Fade FromMachine(hkbBlendingTransitionEffect effect, bool graphClocks)
     {
-        int flags = effect.m_flags;
-        if (effect.m_endMode != 0 && (!graphClocks || effect.m_endMode is not (1 or 2)) ||
-            (flags & ~7) != 0 || (flags & 5) == 5)
+        const FlagBits supported = FlagBits.FLAG_IGNORE_FROM_WORLD_FROM_MODEL | FlagBits.FLAG_SYNC |
+            FlagBits.FLAG_IGNORE_TO_WORLD_FROM_MODEL;
+        var flags = (FlagBits)effect.m_flags;
+        var end = (EndMode)effect.m_endMode;
+        if (end != EndMode.END_MODE_NONE && (!graphClocks || !Enum.IsDefined(end)) || (flags & ~supported) != 0)
             throw new NotSupportedException($"Unsupported transition settings: {effect.m_name}");
-        return new(effect.m_duration, (flags & 2) != 0 ? Timing.Markers : Timing.Independent,
-            (BlendCurve)effect.m_blendCurve, (flags & 1) != 0 ? RootSource.To :
-            (flags & 4) != 0 ? RootSource.From : RootSource.Blend,
+        // B29D68 (track 0) and C444EE (movement visitor) both test
+        // IGNORE_FROM first and skip the other test when it is set.
+        return new(effect.m_duration, (flags & FlagBits.FLAG_SYNC) != 0 ? Timing.Markers : Timing.Independent,
+            (BlendCurve)effect.m_blendCurve, (flags & FlagBits.FLAG_IGNORE_FROM_WORLD_FROM_MODEL) != 0 ? RootSource.To :
+            (flags & FlagBits.FLAG_IGNORE_TO_WORLD_FROM_MODEL) != 0 ? RootSource.From : RootSource.Blend,
             (Reentry)effect.m_selfTransitionMode, effect.m_toGeneratorStartTimeFraction,
             (TransitionEvents)effect.m_eventMode);
     }

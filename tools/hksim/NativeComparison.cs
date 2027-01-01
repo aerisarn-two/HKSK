@@ -2544,6 +2544,7 @@ internal static class NativeComparison
             float seconds = test.GetProperty("seconds").GetSingle();
             var edges = test.GetProperty("edges").Deserialize<int[][]>()!;
             string[] guards = test.TryGetProperty("guards", out var table) ? table.Deserialize<string[]>()! : ["0", "1"];
+            bool stringGuard = test.TryGetProperty("stringGuard", out var kind) && kind.GetBoolean();
             var sync = test.GetProperty("syncStart").Deserialize<int?>();
             bool random = test.TryGetProperty("choice", out var choice) && choice.ValueKind == JsonValueKind.Object;
             var states = random ? choice.GetProperty("states").EnumerateArray()
@@ -2562,7 +2563,9 @@ internal static class NativeComparison
                     m_toStateId = a[1], m_eventId = a[2], m_priority = (short)a[3], m_flags = (short)a[4],
                     m_triggerInterval = new() { m_enterEventId = a[5], m_exitEventId = a[6] },
                     m_initiateInterval = new() { m_enterEventId = a[7], m_exitEventId = a[8] },
-                    m_condition = a[9] < 0 ? null : new hkbExpressionCondition { m_expression = guards[a[9]] },
+                    m_condition = a[9] < 0 ? null : stringGuard
+                        ? new hkbStringCondition { m_conditionString = guards[a[9]] }
+                        : new hkbExpressionCondition { m_expression = guards[a[9]] },
                     m_transition = seconds == 0 ? null : new hkbBlendingTransitionEffect { m_duration = seconds }
                 }).ToArray();
                 return list.Length == 0 ? null : new() { m_transitions = list };
@@ -2597,6 +2600,9 @@ internal static class NativeComparison
                     check($"AF2940/AF2690 {field}", 1, 1, 0);
                 }
                 Exact("state", runtime.Current.m_stateId == row[0].GetInt32());
+                if (test.TryGetProperty("stringGuard", out _))
+                    check(stringGuard ? "B01210 string guard" : "B00F6F rejected guard",
+                        runtime.Current.m_stateId, row[0].GetInt32(), 0);
                 Exact("previous", runtime.PreviousId == row[1].GetInt32());
                 Exact("time", runtime.TimeInState == row[2].GetSingle());
                 Exact("pending", runtime.PendingTargets.SequenceEqual(row[3].Deserialize<int[]>()!));
@@ -14614,6 +14620,7 @@ internal static class NativeComparison
         }
         Expressions(data.GetProperty("expressions"), Check);
         Machines(data.GetProperty("machines"), Check);
+        Machines(data.GetProperty("conditionMachines"), Check);
         static SyncPoint[] Points(JsonElement points) => points.EnumerateArray()
             .Select(p => new SyncPoint(p[0].ToString(), p[1].GetDouble())).ToArray();
         var rig = new Skeleton { Name = "clock", Bones = [new Bone("root", -1, BoneTransform.Identity)] };
@@ -15178,22 +15185,25 @@ internal static class NativeComparison
             Check("59491 event mask", to ? 0 : 1, row[3].GetInt32());
             if (!same) Check("59491 event mask", from ? 0 : 1, row[4].GetInt32());
         }
-        foreach (var row in data.GetProperty("stacks").EnumerateArray())
+        var rootFlags = data.GetProperty("rootFlags");
+        foreach (var row in data.GetProperty("stacks").EnumerateArray()
+                     .Concat(rootFlags.EnumerateArray().Select(c => c.GetProperty("stack"))))
         {
             var source = Clip("0", 2, []);
             var player = new MotionPlayer(source, nativeClocks: true);
             int i = 0;
             foreach (var layer in row.GetProperty("layers").EnumerateArray())
             {
-                var root = layer[3].GetInt32() switch { 1 => RootSource.To, 4 => RootSource.From, _ => RootSource.Blend };
+                var fade = Fade.FromEffect(new() { m_flags = layer[3].GetUInt16(), m_blendCurve = layer[2].GetSByte(),
+                    m_duration = row.GetProperty("shared").GetBoolean() ? .5f : 1 });
                 if (row.GetProperty("shared").GetBoolean())
                 {
-                    var timing = layer[3].GetInt32() == 2 ? Timing.Markers : Timing.Independent;
-                    player.Transition(source, new(.5, timing, Root: root));
+                    player.Transition(source, fade);
                     continue;
                 }
                 var target = Clip((++i).ToString(), 2, []);
-                player.Transition(target, new(1, Curve: (BlendCurve)layer[2].GetInt32(), Root: root), entry: .125*i);
+                // effect_entries supplies already sampled clocks to C436B0.
+                player.Transition(target, fade with { Timing = Timing.Independent }, entry: .125*i);
                 player.SetRate(target, 1 + .25*i);
                 player.Step(.125);
             }
@@ -15719,7 +15729,7 @@ internal static class NativeComparison
                 ExactLocals(hints ? "59952 additive" : "59952 sparse", source, result);
             }
         }
-        foreach (var chain in data.GetProperty("transitions").EnumerateArray())
+        foreach (var chain in data.GetProperty("transitions").EnumerateArray().Concat(rootFlags.EnumerateArray()))
         {
             var pose = Pose(chain.GetProperty("source"));
             int depth = 0;
@@ -15733,6 +15743,8 @@ internal static class NativeComparison
                     row.GetProperty("age").GetSingle(), row.GetProperty("remaining").GetSingle(),
                     row.GetProperty("offset").GetSingle(), row.GetProperty("same").GetBoolean());
                 Compare($"59952 depth {++depth}", pose, row.GetProperty("result"));
+                if (chain.TryGetProperty("stack", out _))
+                    Check("B29D68 root flags", pose.World == Read(row.GetProperty("result").GetProperty("tracks")[0]) ? 1 : 0, 1);
             }
         }
         foreach (var row in data.GetProperty("retirements").EnumerateArray())
@@ -15831,7 +15843,7 @@ internal static class NativeComparison
         Console.WriteLine($"PE {data.GetProperty("sha256")}");
         foreach (var (key, stat) in stats)
             Console.WriteLine($"{key}: {stat.Count} comparisons, peak error {stat.Peak:G6}");
-        return stats.Count == (stock ? 1243 : 1221) && stats.All(s => s.Value.Count > 0 &&
+        return stats.Count == (stock ? 1246 : 1224) && stats.All(s => s.Value.Count > 0 &&
             s.Value.Peak < (s.Key == "composed clocks" ? 1e-5 : 2e-6)) ? 0 : 1;
     }
 
