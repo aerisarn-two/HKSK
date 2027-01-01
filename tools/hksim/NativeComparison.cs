@@ -7282,13 +7282,45 @@ internal static class NativeComparison
         }
     }
 
+    private static RagdollIsland ReadIsland(JsonElement rig, RagdollMotors motors)
+    {
+        bool constrained = rig.TryGetProperty("inertia", out var inertia);
+        var settings = rig.GetProperty("free").EnumerateArray().Select((a,j) =>
+            new FreeMotionSettings((byte)(constrained ? 3 : 1), a[3].GetSingle(), a[0].GetSingle(), a[1].GetSingle(),
+                a[2].GetSingle(), a[4].GetSingle(), a[5].GetSingle(), 0, default, default)
+                { InverseInertia = constrained ? SweepVector(inertia[j]) : default }).ToArray();
+        var v = rig.GetProperty("velocities");
+        var initial = rig.GetProperty("bodies").EnumerateArray().Select((b,j) =>
+            new FreeMotion(ReadBody(b)!.Value, SweepVector(v[j]), SweepVector(v[j], 3),
+                default, 255, default, default)).ToArray();
+        if (!constrained) return new FreeRagdoll(settings, initial);
+        var s = rig.GetProperty("solver");
+        var g = s.GetProperty("gains");
+        var e = s.GetProperty("export");
+        var d = s.GetProperty("damping");
+        JointSolver solver = new(s.GetProperty("steps").GetInt32(), s.GetProperty("micro").GetInt32(),
+            g[0].GetSingle(), g[1].GetSingle(), g[2].GetSingle(), e[0].GetSingle(), e[1].GetSingle(),
+            new(d[0].GetSingle(), d[1].GetSingle(), d[2].GetSingle(), d[3].GetSingle()));
+        var joints = rig.GetProperty("constraints").EnumerateArray().Select((c,j) =>
+        {
+            var p = c.GetProperty("pivots");
+            var limits = c.GetProperty("limits");
+            HingeLimit Limit(int i) => new(limits[i][0].GetSingle(), limits[i][1].GetSingle(), limits[i][2].GetSingle());
+            return new JointSettings(rig.GetProperty("parents")[j+1].GetInt32(), c.GetProperty("priority").GetInt32(),
+                SweepVector(p[0]), SweepVector(p[1]), c.GetProperty("torque").GetSingle(), c.GetProperty("factor").GetSingle(),
+                Limit(0), limits.GetArrayLength() > 1 ? Limit(1) : null, limits.GetArrayLength() > 2 ? Limit(2) : null);
+        }).ToArray();
+        return new JointRagdoll(settings, initial, inertia.EnumerateArray().Select(a => a[3].GetSingle()).ToArray(),
+            solver, joints, motors);
+    }
+
     private static void RagdollManagerCases(JsonElement cases, Action<string, double, double, double> check)
     {
         GraphManager manager = null!;
         RagdollStepListener<RagdollGraph> listener = new();
         object physicsWorld = new();
         PhysicsClock? clock = null;
-        FreeRagdoll[]? islands = null;
+        RagdollIsland[]? islands = null;
         JsonElement rigs = default;
         RagdollRecovery[] recovery = [];
         RagdollMotors[]? motors = null;
@@ -7309,18 +7341,6 @@ internal static class NativeComparison
                 if (physics) rigs = row.GetProperty("bodies");
                 clock = physics && post.TryGetProperty("clock", out var initial)
                     ? new PhysicsClock(0, 0, initial.GetProperty("tolerance").GetSingle()) : null;
-                islands = clock != null && rigs[0].TryGetProperty("free", out _)
-                    ? rigs.EnumerateArray().Select(rig =>
-                    {
-                        var settings = rig.GetProperty("free").EnumerateArray().Select(a =>
-                            new FreeMotionSettings(1, a[3].GetSingle(), a[0].GetSingle(), a[1].GetSingle(),
-                                a[2].GetSingle(), a[4].GetSingle(), a[5].GetSingle(), 0, default, default)).ToArray();
-                        var v = rig.GetProperty("velocities");
-                        var initial = rig.GetProperty("bodies").EnumerateArray().Select((b,j) =>
-                            new FreeMotion(ReadBody(b)!.Value, SweepVector(v[j]), SweepVector(v[j], 3),
-                                default, 255, default, default)).ToArray();
-                        return new FreeRagdoll(settings, initial);
-                    }).ToArray() : null;
                 if (powered) recovery = rigs.EnumerateArray().Select(b =>
                     new RagdollRecovery(ReadMapper(b.GetProperty("reverse")), ReadMapper(b.GetProperty("forward")))
                     {
@@ -7332,11 +7352,13 @@ internal static class NativeComparison
                         {
                             bool hinge = b.TryGetProperty("hinge", out var h) && h.GetInt32() == j;
                             return new MotorConstraint(true, false, true, Enumerable.Range(0, hinge ? 1 : 3)
-                                .Select(_ => new RagdollMotor(1, -10, new(10, .25f, 1, 2, .5f))).ToArray(), new byte[48])
+                                .Select(_ => new RagdollMotor(1, -10, new(10, .25f, 1, 2, .5f))).ToArray(), new byte[hinge ? 80 : 128])
                             {
                                 Frame = BodyBasis(a), SecondFrame = hinge ? BodyBasis(b.GetProperty("second")) : Matrix4x4.Identity
                             };
                         }).ToArray())).ToArray();
+                islands = clock != null && rigs[0].TryGetProperty("free", out _)
+                    ? rigs.EnumerateArray().Select((rig,i) => ReadIsland(rig, motors![i])).ToArray() : null;
                 live = row.TryGetProperty("writers", out _) ? [new(row), new(row)] : null;
                 manager = new(Enumerable.Range(0, 2).Select(i => new GraphBinding(
                     WrapperPlayer(false, .35f, row, i, live?[i].Words), [])
@@ -7366,14 +7388,35 @@ internal static class NativeComparison
             void CheckIsland(int i, JsonElement expected)
             {
                 var island = islands![i];
+                if (expected.TryGetProperty("runtime", out var results))
+                {
+                    for (int j = 0; j < motors![i].Constraints.Length; j++)
+                    {
+                        var c = motors[i].Constraints[j]!;
+                        int size = c.Motors.Length == 1 ? 64 : 96;
+                        var data = c.Runtime!;
+                        int k = 0;
+                        void Field(float value)
+                        {
+                            float native = results[j][k].GetSingle();
+                            if (value != native) throw new InvalidDataException(
+                                $"Joint runtime {index}:{i}:{j}:{k}: {value} vs {native}.");
+                            check("B889C0 live joint runtime", value, native, 0);
+                            k++;
+                        }
+                        for (int b = 0; b < size; b += 4) Field(BitConverter.ToSingle(data,b));
+                        for (int b = 0; b < c.Motors.Length; b++) Field(data[size+b]);
+                        for (int b = size+4; k < results[j].GetArrayLength(); b += 4) Field(BitConverter.ToSingle(data,b));
+                    }
+                }
                 for (int j = 0; j < island.Motions.Length; j++)
                 {
                     var m = island.Motions[j];
                     var v = expected.GetProperty("velocities")[j];
                     if (m.Frame != ReadBody(expected.GetProperty("bodies")[j]) ||
                         m.Linear != SweepVector(v) || m.Angular != SweepVector(v, 3))
-                        throw new InvalidDataException($"Live free motion {index}:{i}:{j}: {m} vs {v}.");
-                    check("B838A0 live motion", m.Linear.Z, v[2].GetSingle(), 0);
+                        throw new InvalidDataException($"Live island motion {index}:{i}:{j}: {m} vs {v}.");
+                    check(island is JointRagdoll ? "B860F0 live motion" : "B838A0 live motion", m.Linear.Z, v[2].GetSingle(), 0);
                 }
             }
             void Receive(int slot, WorldPublication world)
@@ -7658,7 +7701,7 @@ internal static class NativeComparison
                         {
                             var solved = pass.GetProperty("solved");
                             if (solved.GetArrayLength() != islands.Length)
-                                throw new InvalidDataException($"Missing free islands {index}:{j}.");
+                                throw new InvalidDataException($"Missing islands {index}:{j}.");
                             for (int i = islands.Length-1; i >= 0; i--)
                             {
                                 var expected = solved[islands.Length-1-i];
@@ -9718,6 +9761,7 @@ internal static class NativeComparison
         RagdollManagerCases(data.GetProperty("releaseLive"), Check);
         RagdollManagerCases(data.GetProperty("timedLive"), Check);
         RagdollManagerCases(data.GetProperty("freeLive"), Check);
+        RagdollManagerCases(data.GetProperty("jointLive"), Check);
         FeedbackCases(data.GetProperty("feedback"), Check);
         FeedbackCases(data.GetProperty("actionFeedback"), Check);
         FeedbackCases(data.GetProperty("preparedFeedback"), Check);
@@ -10149,7 +10193,7 @@ internal static class NativeComparison
         Console.WriteLine($"PE {data.GetProperty("sha256")}");
         foreach (var (key, stat) in stats)
             Console.WriteLine($"{key}: {stat.Count} comparisons, peak error {stat.Peak:G6}");
-        return stats.Count == (stock ? 874 : 852) && stats.All(s => s.Value.Count > 0 &&
+        return stats.Count == (stock ? 876 : 854) && stats.All(s => s.Value.Count > 0 &&
             s.Value.Peak < (s.Key == "composed clocks" ? 1e-5 : 2e-6)) ? 0 : 1;
     }
 

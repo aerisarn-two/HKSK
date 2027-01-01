@@ -454,6 +454,7 @@ class PassiveRegistration(LiveRegistration):
 class MotorRegistration(PassiveRegistration):
     """Positive full drive with dynamic bodies and two live joints."""
     motors = True
+    constrained = False
 
     def __init__(self, native, wrappers, get, stack, seed, hinges=False):
         super().__init__(native, wrappers, get, stack, seed)
@@ -475,6 +476,8 @@ class MotorRegistration(PassiveRegistration):
                 put(c+0x10, "QQ", self.physics, data)
                 put(c+0x28, "QQ", s+0x1300+j*0x300, s+0x1000+j*0x300)
                 hinge = j == self.hinge
+                if self.constrained:
+                    native.call(0xb64410 if hinge else 0xb64e80, data)
                 put(data, "Q", base+(0x19f2d88 if hinge else 0x19f33d8))
                 put(data+(0xda if hinge else 0x122), "B", 1)
                 put(c+0x60, "Q", c+0x80)
@@ -692,10 +695,14 @@ class FreeRegistration(TimedRegistration):
         def watch(u, at, size, _):
             i = islands.index(u.reg_read(x.UC_X86_REG_RBX))
             s = self.states[i]
-            self.passes[-1].setdefault("solved", []).append(dict(slot=i,
+            solved = dict(slot=i,
                 bodies=[get(s+0x1170+0x300*j, "36f") for j in range(4)],
-                velocities=[get(s+0x1230+0x300*j, "3f4x3f") for j in range(4)]))
-        at = native.base+0xb6e5aa
+                velocities=[get(s+0x1230+0x300*j, "3f4x3f") for j in range(4)])
+            if self.constrained:
+                solved["runtime"] = [get(s+0x3400+j*0x500, "16fB3xf" if j == self.hinge else "24f3Bx4f")
+                                     for j in range(3)]
+            self.passes[-1].setdefault("solved", []).append(solved)
+        at = native.base+(0xb6e63e if self.constrained else 0xb6e5aa)
         stack.callback(native.u.hook_del, native.u.hook_add(UC_HOOK_CODE, watch, begin=at, end=at))
 
     def prepare(self, step, links):
@@ -716,3 +723,55 @@ class FreeRegistration(TimedRegistration):
                     row["free"].append([*factors, *(get(self.native.base+0x19ba8c0+4*b, "f")[0]
                                                     for b in (linear, angular))])
         return rows
+
+
+class JointRegistration(FreeRegistration):
+    """Run B889C0 end to end using the same joint objects as the graph.
+    Provide contiguous solver storage at entry; no contacts or refit."""
+    constrained = True
+
+    def __init__(self, native, wrappers, get, stack, seed, hinges):
+        super().__init__(native, wrappers, get, stack, seed, hinges)
+        put = native.movement.put
+        info = self.physics+0x2c0
+        steps, micro = (2, 3, 4, 6)[seed%4], 1+seed//4%2
+        put(info, "3f", .01, .6, .9)
+        put(info+0x30, "8f", *([1.]*8))
+        put(info+0x50, "2f", 1, .6)
+        put(info+0x64, "4f", 1, .5, .875, .001)
+        put(info+0x114, "IIff", steps, micro, 1/micro, 1/steps)
+        for s, spec in zip(self.states, self.specs):
+            put(s+0x5014, "I4xI", 0x900, 128)
+            spec.update(inertia=[], constraints=[], solver=dict(steps=steps, micro=micro,
+                gains=get(info, "3f"), damping=get(info+0x64, "4f"), export=get(info+0x50, "2f")))
+            for j in range(4):
+                m = s+0x1150+0x300*j
+                put(m+16, "B", 3)
+                put(m+0xd0, "4f", 1+j, 1.25, 2, .5+.25*j)
+                spec["inertia"].append(get(m+0xd0, "4f"))
+            for j in range(3):
+                c = s+0x3000+j*0x500
+                data = c+0x100
+                a = s+0x1300+j*0x300
+                b = s+0x1000+get(s+0x102+2*j, "h")[0]*0x300
+                hinge = j == self.hinge
+                priority = (seed+j*3)%7
+                put(c+0x30, "Q", b)
+                put(a+0x100, "QH", c+0x80, 1)
+                put(c+0x80, "4QHBB12xQ", c, a, b, data+32, 0xe8 if hinge else 0x158, 0, priority, c+0x400)
+                put(data+0x60, "4f", -.0125*j, 0, .03, 0)
+                put(data+0xa0, "4f", .01, .04*j, -.03, 0)
+                torque = data+(0xe0 if hinge else 0x128)
+                put(torque, "f", (0, .1, 1, 5)[(seed+j)%4])
+                code = get(data+(0xfc if hinge else 0x16c), "B")[0]
+                spec["constraints"].append(dict(priority=priority, torque=get(torque, "f")[0],
+                    pivots=[get(data+i, "3f") for i in (0x60, 0xa0)],
+                    factor=get(native.base+0x19ba8c0+4*code, "f")[0],
+                    limits=[get(data+i, "3f") for i in ((0xe8,) if hinge else (0x134, 0x148, 0x15c))]))
+
+        def storage(u, at, size, _):
+            island = u.reg_read(x.UC_X86_REG_R9)
+            assert island-0x5000 in self.states
+            put(u.reg_read(x.UC_X86_REG_RSP)+0x28, "QI", island+0x1000, 0x2000)
+        at = native.base+0xb889c0
+        stack.callback(native.u.hook_del, native.u.hook_add(UC_HOOK_CODE, storage, begin=at, end=at))

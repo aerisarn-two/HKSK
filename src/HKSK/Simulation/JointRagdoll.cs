@@ -1,0 +1,156 @@
+using System.Numerics;
+using System.Runtime.InteropServices;
+
+namespace HKSK.Simulation;
+
+/// <summary>Serial solver parameters for a single deactivation class.</summary>
+public readonly record struct JointSolver(int Steps, int Microsteps, float Threshold, float LimitGain,
+    float Damping, float ExportScale, float Tau, SolverDamping Class, float Scale = 1, float InverseScale = 1);
+
+/// <summary>One joint owned by the child body. Parent is a zero-based
+/// body index. For a hinge supply only Twist; for a ragdoll supply all
+/// three limits. MotorConstraint holds the two local rotation bases.</summary>
+public readonly record struct JointSettings(int Parent, int Priority, Vector3 ChildPivot, Vector3 ParentPivot,
+    float Friction, float SocketFactor, HingeLimit Twist, HingeLimit? Cone = null, HingeLimit? Plane = null,
+    bool Stabilize = true);
+
+/// <summary>B889C0 for type 3 bodies, one parent joint per non-root
+/// body, position motors, uncapped sockets, no contacts or sleeping.
+/// Share the same motors with RagdollGraph.Drive: toggles clear the
+/// first runtime slots but keep the saved targets and cone offset.</summary>
+public sealed class JointRagdoll : RagdollIsland
+{
+    private readonly JointSolver solver;
+    private readonly JointSettings[] joints;
+    private readonly MotorConstraint[] constraints;
+    private readonly float[] inverseMass;
+    private readonly int[] order;
+    private readonly SolverMotion[] prepared;
+    private readonly VelocityAccumulator[] accumulators;
+    private readonly SolverDamping[] damping;
+    private readonly JointRow[] rows;
+    private readonly AngularImpulse[] scratch;
+    private readonly (int Joint, int Slot)[] slots;
+
+    public JointRagdoll(ReadOnlySpan<FreeMotionSettings> settings, ReadOnlySpan<FreeMotion> initial,
+        ReadOnlySpan<float> inverseMass, JointSolver solver, ReadOnlySpan<JointSettings> joints,
+        RagdollMotors motors) : base(settings, initial, 3)
+    {
+        int n = initial.Length;
+        if (n < 2 || inverseMass.Length != n || joints.Length != n-1 ||
+            motors.Constraints.Length != n-1 || !motors.BoneToBody.SequenceEqual(Enumerable.Range(0,n)))
+            throw new ArgumentException("Expected a complete skeleton-order island with one root.");
+        if (solver.Steps <= 0 || solver.Microsteps <= 0 || !(solver.Tau > 0))
+            throw new ArgumentException("Expected positive iteration counts and correction.");
+        this.solver = solver;
+        this.joints = joints.ToArray();
+        this.inverseMass = inverseMass.ToArray();
+        constraints = new MotorConstraint[n-1];
+        for (int j = 0; j < joints.Length; j++)
+        {
+            var c = motors.Constraints[j] ?? throw new ArgumentException("Missing joint.");
+            bool hinge = c.Motors.Length == 1;
+            if (joints[j].Parent < 0 || joints[j].Parent > j ||
+                joints[j].Cone.HasValue == hinge || joints[j].Plane.HasValue == hinge ||
+                c.Runtime == null || c.Runtime.Length < (hinge ? 80 : 128) ||
+                c.Motors.Any(m => m is { Type: not 1 }))
+                throw new NotSupportedException("Expected parent-first joints with position motors and full runtime.");
+            if (!hinge) c.Target ??= Matrix4x4.Identity; // B64F2E, before the first graph write
+            constraints[j] = c;
+        }
+        order = SolverIsland.Order(Enumerable.Range(0,n-1), j => j, j => this.joints[j].Priority).ToArray();
+        prepared = new SolverMotion[n];
+        accumulators = new VelocityAccumulator[n+1];
+        accumulators[0] = VelocityAccumulator.Fixed;
+        damping = Enumerable.Repeat(solver.Class, n+1).ToArray();
+        rows = new JointRow[12*(n-1)];
+        scratch = new AngularImpulse[rows.Length];
+        slots = new (int, int)[rows.Length];
+    }
+
+    private Span<AngularResult> Results(int j) => MemoryMarshal.Cast<byte, AngularResult>(
+        constraints[j].Runtime.AsSpan(0, constraints[j].Motors.Length == 1 ? 64 : 96));
+
+    private int Compile(int j, int start, float duration)
+    {
+        var c = constraints[j];
+        var config = joints[j];
+        if (!c.Attached || c.Friction == c.Enabled)
+            throw new NotSupportedException("Expected attached joints with complementary motor and friction flags.");
+        int a = j+2, b = config.Parent+1;
+        var parent = motions[b-1].Frame.Current;
+        var joint = AngularConstraint.Create(accumulators[a], accumulators[b], motions[a-1].Frame.Current, parent,
+            duration, solver.Steps, solver.Microsteps, solver.Tau, solver.Damping, solver.LimitGain)
+            .LocalFrames(c.Frame with { Translation = config.ChildPivot },
+                         c.SecondFrame with { Translation = config.ParentPivot });
+        var runtime = c.Runtime!;
+        var previous = Results(j);
+        static AngularMotor? Position(RagdollMotor? m) => m == null ? null : AngularMotor.FromPosition(m);
+        AngularJacobian?[] angular;
+        if (c.Motors.Length == 1)
+        {
+            HingeState state = new(runtime[64] != 0, BitConverter.ToSingle(runtime, 68));
+            angular = joint.LimitedHinge(c.Enabled, Position(c.Motors[0]), c.Hinge?.Angle ?? 0,
+                config.Friction, config.Twist, previous, ref state);
+            runtime[64] = state.Initialized ? (byte)1 : (byte)0;
+            BitConverter.TryWriteBytes(runtime.AsSpan(68), state.LastTarget);
+        }
+        else
+        {
+            byte mask = (byte)(runtime[96] | runtime[97] << 1 | runtime[98] << 2);
+            var saved = MemoryMarshal.Cast<byte, float>(runtime.AsSpan(100, 16));
+            RagdollJointState state = new(mask, new Vector3(saved), saved[3]);
+            angular = joint.RagdollJoint(parent, c.Target!.Value, c.Enabled,
+                Array.ConvertAll(c.Motors, Position), config.Friction, config.Twist,
+                config.Cone!.Value, config.Plane!.Value, config.Stabilize, previous, ref state);
+            for (int k = 0; k < 3; k++) runtime[96+k] = (byte)((state.Initialized >> k) & 1);
+            state.LastTargets.CopyTo(saved);
+            saved[3] = state.ConeOffset;
+        }
+        for (int k = 0; k < angular.Length; k++)
+            if (angular[k] is { } row)
+            {
+                rows[start] = new(a,b,row);
+                slots[start++] = (j,k);
+            }
+        var linear = joint.BallSocket(config.SocketFactor, null);
+        for (int k = 0; k < linear.Length; k++)
+        {
+            rows[start] = new(a,b,linear[k]);
+            slots[start++] = (j,angular.Length+k);
+        }
+        return start;
+    }
+
+    public override void Advance(PhysicsSubstep step, Vector3 gravity)
+    {
+        for (int i = 0; i < motions.Length; i++)
+        {
+            prepared[i] = SolverMotion.Prepare(motions[i], settings[i], step, inverseMass[i], 0);
+            accumulators[i+1] = prepared[i].Accumulator!.Value;
+        }
+        int count = 0;
+        foreach (int j in order) count = Compile(j, count, step.Duration);
+        var loop = new SolverIteration(solver.Steps, gravity * (step.Duration * (1f / solver.Steps)),
+            solver.Threshold, solver.Scale, solver.InverseScale);
+        var island = new SolverIsland(loop, accumulators, damping);
+        var impulses = scratch.AsSpan(0,count);
+        impulses.Clear();
+        for (int i = 0; i < solver.Steps; i++)
+        {
+            for (int k = 0; k < solver.Microsteps; k++)
+                island.Microstep(rows.AsSpan(0,count), impulses, solver.Damping);
+            island.EndIteration();
+        }
+        for (int k = 0; k < count; k++)
+        {
+            var (j, slot) = slots[k];
+            Results(j)[slot] = rows[k].Export(impulses[k], island.States, step.Duration, solver.Steps, solver.ExportScale);
+        }
+        for (int i = 0; i < motions.Length; i++)
+        {
+            motions[i] = prepared[i].WriteBack(settings[i], step, default, island.States[i+1]).Next;
+            bodies[i] = motions[i].Body;
+        }
+    }
+}

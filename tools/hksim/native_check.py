@@ -871,7 +871,7 @@ class Native:
                        (0xcc1000, 0xcc4000), (0xc86000, 0xc87000),
                        (0xc84000, 0xc86000), (0xc94000, 0xc95000), (0xc01000, 0xc03000),
                        (0xb5b000, 0xb5d000), (0xb58000, 0xb59000), (0xb7c000, 0xb7d000),
-                       (0xb6c000, 0xb6f000), (0x10d4000, 0x10d6000), (0x104a000, 0x104b000),
+                       (0xb6a000, 0xb6f000), (0x10d4000, 0x10d6000), (0x104a000, 0x104b000),
                        (0x17e5000, 0x17e6000),
                        (0xc81000, 0xc83000), (0xc95000, 0xc9a000), (0x1a1e000, 0x1a20000),
                        (0xc93000, 0xc94000), (0xcc4000, 0xcc7000), (0xcc8000, 0xcc9000),
@@ -1304,6 +1304,7 @@ def collect(native, args, output):
     result["releaseLive"] = list(synced(native, ragdoll=True, managed=True, powered="release"))
     result["timedLive"] = list(synced(native, ragdoll=True, managed=True, powered="timed"))
     result["freeLive"] = list(synced(native, ragdoll=True, managed=True, powered="free"))
+    result["jointLive"] = list(synced(native, ragdoll=True, managed=True, powered="joint"))
     from native_channels import channels
     result["channels"] = list(channels(native))
     from native_channels import bindings
