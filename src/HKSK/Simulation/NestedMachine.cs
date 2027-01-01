@@ -49,7 +49,8 @@ internal sealed class NestedMachine
     private readonly HashSet<hkbStateMachine>? pendingChanges;
     private Edge? pending;
     private ForcedEntry? pendingBelow;
-    private bool sharesDirectChild;
+    private NestedMachine? commonOwner, commonBorrower, pendingBorrow;
+    private bool SharesDirectChild => commonOwner != null || commonBorrower != null;
     private bool reenter;
     private int? forcedState;
     private GraphClock? sharedClock;
@@ -59,7 +60,7 @@ internal sealed class NestedMachine
 
     internal void Reenter(Fade fade, int? entry)
     {
-        if (reenter || Referenced || sharesDirectChild || Runtime.PendingTargets.Any())
+        if (reenter || Referenced || SharesDirectChild || Runtime.PendingTargets.Any())
             throw new NotSupportedException($"Unsupported live re-entry of {machine.m_name}.");
         if (entry.HasValue) forcedState = entry;
         if (fade.Reentry == Reentry.Continue) return;
@@ -123,7 +124,10 @@ internal sealed class NestedMachine
         if (saved is hkbStateMachine common && sibling?.Player.DestinationMachine is { } owner &&
             ReferenceEquals(common, owner.Saved) && ReferenceEquals(MachineRuntime.Playback(sibling.Runtime.Current), common))
         {
-            sharesDirectChild = sibling.sharesDirectChild = true;
+            if (sibling.SharesDirectChild)
+                throw new NotSupportedException("Expected two parents of a common direct machine.");
+            commonOwner = sibling;
+            sibling.commonBorrower = this;
             borrowed = owner;
         }
         if (below != null && (borrowed != null || generator is not hkbStateMachine))
@@ -149,10 +153,6 @@ internal sealed class NestedMachine
     public ChildDispatch Dispatch(int id)
     {
         pending = Runtime.Dispatch(id);
-        if (pending != null && sharesDirectChild &&
-            (!Player.Borrowed || MachineRuntime.Playback(Runtime.Current) is not hkbClipGenerator ||
-             Runtime.StartedFade is { Timing: not Timing.Independent } or { Events: not TransitionEvents.Both }))
-            throw new NotSupportedException("Changing ownership of a common child machine is not verified.");
         // A second transition in the same dispatch can walk this chain
         // again before rebuild. Both descriptors still reach the live arm.
         if (pending != null && !(Player.DestinationTree is { } old &&
@@ -165,7 +165,7 @@ internal sealed class NestedMachine
 
     internal Edge EnterGlobal(int target, ForcedEntry entry, Edge global)
     {
-        if (pending != null || sharesDirectChild)
+        if (pending != null || SharesDirectChild)
             throw new NotSupportedException("Global entry requires an idle, unshared ancestor.");
         pending = Runtime.EnterGlobal(target, entry.State, global);
         pendingBelow = entry.Child;
@@ -177,7 +177,7 @@ internal sealed class NestedMachine
     public void Rebuild(MotionPlayer parent, MotionPlayer root)
     {
         Player.Seeked = parent.Seeked;
-        if (pending != null) Apply(root);
+        if (pending != null) Apply(parent, root);
         Player.RebuildChildren(root);
         Runtime.Nested = Player.DestinationMachine?.Runtime;
         pending = null;
@@ -185,11 +185,11 @@ internal sealed class NestedMachine
         ReentryChange = false;
     }
 
-    private void Apply(MotionPlayer root)
+    private void Apply(MotionPlayer parent, MotionPlayer root)
     {
         var pending = this.pending!;
         var fade = Runtime.StartedFade;
-        if (Player.Borrowed && fade != null && !sharesDirectChild)
+        if (Player.Borrowed && fade != null && !SharesDirectChild)
             throw new NotSupportedException("A shared machine wrapper may only cut to a distinct generator.");
         if (Runtime.Current.m_stateId != pending.m_toStateId)
             throw new NotSupportedException($"Unsupported nested transition to {machine.m_name}/{pending.m_toStateId}.");
@@ -197,6 +197,39 @@ internal sealed class NestedMachine
         var generator = BehaviorLinks.Generator(saved, links);
         int? entry = (pending.m_flags & (short)TransitionFlags.FLAG_TO_NESTED_STATE_ID_IS_VALID) != 0 ?
             pending.m_toNestedStateId : null;
+        if (SharesDirectChild)
+        {
+            // Both parents have dispatched before AF10B0 visits the first
+            // destination. The second occurrence consumes that same record.
+            if (pendingBorrow is { } borrowed && borrowed.Saved == saved)
+            {
+                pendingBorrow = null;
+                Player.Transition(borrowed, fade, pending.m_toStateId, null, borrowed: true);
+                return;
+            }
+            if (commonBorrower is { pending: { } other } peer && saved is hkbStateMachine target &&
+                parent.DestinationTree is { IndependentMachinePair: true, Machines: [var first, var second] } &&
+                first == this && second == peer &&
+                MachineRuntime.Playback(peer.Runtime.Current) == target && peer.Player.Borrowed &&
+                Player.DestinationMachine == peer.Player.DestinationMachine && !Player.PendingChildren &&
+                Player.ActiveTransitions == 0 && peer.Player.ActiveTransitions == 0 &&
+                entry == null && (other.m_flags & (short)TransitionFlags.FLAG_TO_NESTED_STATE_ID_IS_VALID) == 0 &&
+                CanShare(fade) && CanShare(peer.Runtime.StartedFade) &&
+                fade?.EventMask(Player.DefaultEvents) == peer.Runtime.StartedFade?.EventMask(peer.Player.DefaultEvents) &&
+                root.FindActive(target) == null)
+            {
+                var next = create(target, null);
+                if (next.Player.ActiveLeaves.Any(root.IsActive))
+                    throw new NotSupportedException($"Overlapping leaves on shared destination {target.m_name}.");
+                Player.Transition(next, fade, pending.m_toStateId, null);
+                peer.pendingBorrow = next;
+                if (fade != null) Player.ShareOutgoingMachine(peer.Player);
+                return;
+            }
+            if (!Player.Borrowed || saved is not hkbClipGenerator || !CanShare(fade) ||
+                fade?.EventMask(Player.DefaultEvents).From == false)
+                throw new NotSupportedException("Changing ownership of a common child machine is not verified.");
+        }
         if (generator is hkbStateMachine nested)
         {
             if (saved == nested && pendingBelow == null && Player.ReenterMachine(nested, fade, entry, root, create) is { } clock)
@@ -224,6 +257,9 @@ internal sealed class NestedMachine
                 throw new NotSupportedException($"Shared child clip in {machine.m_name}.");
             Player.Transition(target, fade, activate(saved, Player), pending.m_toStateId, inputs: inputs);
         }
+
+        bool CanShare(Fade? effect) => effect == null ||
+            effect is { Timing: Timing.Independent, StartFraction: 0 } && effect.EventMask(Player.DefaultEvents).To;
     }
 
     public IReadOnlyList<Crossing> Advance(float dt, float frameTime, bool suppressed, bool retiringBranch, List<ClipUpdate>? clips,
@@ -240,7 +276,7 @@ internal sealed class NestedMachine
             // common rebuild before the second queue pass.
             if (Runtime.Update(dt, steps, reenter, forcedState, wrapper) is { } started)
             {
-                if (sharesDirectChild)
+                if (SharesDirectChild)
                     throw new NotSupportedException("An update-time edge cannot change common child ownership.");
                 if (deferRetirement || retiringBranch || Player.Destination == null || !reenter && steps.Length != 0 ||
                     Player.DestinationModifiers != null || MachineRuntime.Playback(Runtime.Current) is not hkbClipGenerator)

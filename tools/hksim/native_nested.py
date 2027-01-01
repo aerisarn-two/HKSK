@@ -57,6 +57,12 @@ def build_table(native, graph, deep, siblings, assign_ids=False, parallel=False,
         assert count == 4 and [ptr(descriptors+48*i) for i in range(4)] == [SM, CHILD, GRAND, COMMON]
         assert struct.unpack("<4i", u.mem_read(ptr(ptr(descriptors+32)), 16)) == (-1, 1, 2, 3)
         return
+    if common == "pair":
+        assert [ptr(descriptors+48*i) for i in range(count)] == [SM, CHILD, COMMON, COMMON+4096, GRAND]
+        assert struct.unpack("<4i", u.mem_read(ptr(ptr(descriptors+32)), 16)) == (-1, 4, -1, -1)
+        for i in (1, 4):
+            assert struct.unpack("<2i", u.mem_read(ptr(ptr(descriptors+48*i+32)), 8)) == (2, 3)
+        return
     if common:
         assert count == 4 and [ptr(descriptors+48*i) for i in range(4)] == [SM, CHILD, COMMON, GRAND]
         assert struct.unpack("<4i", u.mem_read(ptr(ptr(descriptors+32)), 16)) == (-1, 3, -1, -1)
@@ -259,6 +265,7 @@ class ParallelJob(MachineWords):
         self.shared = GRAND if config.get("defaultTurn") else CHILD
         self.direct_sibling = config.get("directSibling", False)
         self.clip_sibling = config.get("clipSibling")
+        self.common_pair = config.get("common") == "pair"
         self.transfer = config.get("transfer")
         self.split = config.get("split")
         self.unwrap = "unwrap" in config
@@ -329,7 +336,7 @@ class ParallelJob(MachineWords):
         self.turns.clear()
         before = len(self.writes)
         self.pose.generate()
-        if self.turns or self.direct_sibling or self.clip_sibling:
+        if self.turns or self.direct_sibling or self.clip_sibling or self.common_pair:
             # AF175D chooses a single delta parent even when two paths
             # consume the machine. Check the actual record, not just its dt.
             read = self.native.u.mem_read
@@ -338,7 +345,29 @@ class ParallelJob(MachineWords):
             start, count = struct.unpack("<QI", read(ptr(self.graph+0x98), 12))
             records = [start+i*0x90 for i in range(count)]
             nodes = [ptr(r+0x58) for r in records]
-            if self.turns or GRAND in nodes:
+            if self.common_pair and GRAND in nodes:
+                # Direct machine edges override independent effects as the
+                # delta parent, regardless of descriptor order. The last
+                # visit publishes suppression independently of that choice.
+                parents = [CHILD, GRAND]
+                inherited = read(records[nodes.index(GRAND)]+0x84, 1)[0]
+                active = [struct.unpack("<i", read(p+0xb8, 4))[0] for p in parents]
+                effects = [ptr(p+0x800) if a else None for p, a in zip(parents, active)]
+                target = ptr(CHILD+0x258) if struct.unpack("<i", read(CHILD+0x80, 4))[0] == 22 else ptr(CHILD+0x458)
+                for child in (COMMON, COMMON+4096):
+                    dest = child == target
+                    assert nodes.count(child) == int(dest or any(active))
+                    if child not in nodes:
+                        continue
+                    record = records[nodes.index(child)]
+                    refs, parent, muted = struct.unpack("<i8xi8xB", read(record+0x6c, 25))
+                    assert refs == (2 if dest else sum(active))
+                    owner = next((p for p, a in reversed(list(zip(parents, active))) if dest and not a),
+                                 next((e for e in effects if e), None))
+                    assert nodes[parent] == owner
+                    last = effects[1] if dest else effects[1] or effects[0]
+                    assert muted == bool(inherited or last and read(last+0x49, 1)[0] == (3 if dest else 2))
+            elif self.turns or GRAND in nodes:
                 target = ptr(GRAND+0x258) if self.clip_sibling else self.shared
                 upper, = (r for r in records if ptr(r+0x58) == target)
                 refs, parent = struct.unpack("<i8xi", read(upper+0x6c, 16))
@@ -631,8 +660,18 @@ def install(native, graph, states, spec, tracks):
                 machine(native, COMMON, [clip, states[2]], 96, 17, 68, config["fade"])
                 for parent in (CHILD, GRAND):
                     put(parent+0x258, "Q", COMMON)
-                    if not config.get("branchExit"):
+                    if config["common"] == "pair":
+                        put(parent+0x458, "Q", COMMON+4096)
+                        for k in range(2):
+                            put(parent+0x2d0+512*k, "i", 16+k)
+                            if config["fade"]:
+                                put(parent+0x2c0+512*k, "Q", 0x13be00 if parent == CHILD else 0x13bf00)
+                    elif not config.get("branchExit"):
                         put(parent+0x250, "Q", 0)
+                if config["common"] == "pair":
+                    machine(native, COMMON+4096, states[3:5], 95, 18, 72, False)
+                    put(0x13be50, "f", config["first"])
+                    put(0x13bf50, "f", config["second"])
             destination = states[0] if directions else states[5]
             if "unwrap" in config:
                 # The transition bypasses a latch, retaining its exact child
@@ -848,6 +887,8 @@ def install(native, graph, states, spec, tracks):
         probe.hooks.append(native.u.hook_add(UC_HOOK_CODE, decision, begin=at, end=at))
     if common or third or extra_arm:
         probe.nodes.append(COMMON)
+    if common == "pair":
+        probe.nodes.append(COMMON+4096)
     probe.linked = "link" in spec
     return probe
 
@@ -1742,6 +1783,29 @@ def parallel_arms(native, shared=False, switch=False, default_turn=False, mixed=
             yield graph_steps(native, [(0, 5), (.175, 10)], frames, [0, .125, .2, .25, .3, 0],
                               seconds=seconds, mode=mode, flags=[0]*4, sync=shapes, nested=spec, tree=tree,
                               reentry=reentry, trace_modes=default_turn)
+
+
+def common_pairs(native):
+    """Two independent parents change between the same two state machines."""
+    native.u.mem_map(COMMON-16, 8192)
+    try:
+        for mode, dt, marked, (first, second) in itertools.product(
+                (1, 2), (1/30, .0625), (False, True), ((0, 0), (.25, .25), (.125, .25), (.25, .125))):
+            if not first and mode != 1:
+                continue
+            config = dict(master=-1, event=16, fade=bool(first), common="pair", first=first, second=second,
+                          masks=[.25, .75])
+            spec = dict(target=-1, guard=-1, event=4, seconds=.25, childFade=bool(first), wrapper=None,
+                        timers=None, arm=True, parallel=config, machineWords=dict(fields=["isActive", "currentStateId"], mode=0))
+            tree = dict(groups=[[1, 3]], states=[0, -1, 2, 3, 4, 5], blendFlags=0, initial=[0])
+            shapes = [(d, r, [(0, .125), (1, d*.675)] if marked else []) for d, r in (
+                (1, 1), (1.2, .75), (1.375, 1.3), (2, 1), (.875, 1.1), (1.5, .9))]
+            events = {1: [1], 10: [16], 20: [18], 23: [17], 34: [4]}
+            frames = [(events.get(i, []), dt, []) for i in range(42)]
+            yield graph_steps(native, [(0, 5), (.175, 10)], frames, [0, .125, .2, .25, .3, 0],
+                              seconds=.25, mode=mode, flags=[0]*4, sync=shapes, nested=spec, tree=tree)
+    finally:
+        native.u.mem_unmap(COMMON-16, 8192)
 
 
 def common_child(native, branch_exit=False):

@@ -688,14 +688,25 @@ child machine**. The first path owns the child and its visitor entry.
 The second consumes its output without another update, dispatch or
 retirement. The child can transition while both parents have outgoing
 edges. The second parent can leave for a distinct clip by cut or
-independent fade with both event streams enabled. An ownership change
-by the first parent is still unsupported. `native_nested.common_child`
+independent fade with both event streams enabled. `native_nested.common_child`
 adds 12 exit schedules with 300 frames, 548 clocks, 1,334 deliveries
 and 1,116 machine updates. [body-camera-idle.json](cases/body-camera-idle.json) selects the
 first-person branch of `1HM_Idle_RootBehavior` in `0_master.hkx`.
 Body and camera both reference `1HM_CameraNoTurn`. Each of 60 steps
 has one `1HM_Idle` update, clock and movement entry. This isolates the
 body/camera switch, not the complete first-person graph.
+
+Two independent parents may also switch together from one common child
+machine to another. Both cut, or both fade independently from fraction
+zero, with the same event mask (both streams or destination only).
+`AF175D` prefers a direct machine edge over an independent effect for
+the delta. If the first fade finishes early the outgoing child moves to
+the second path without restarting. If the second finishes early its
+clock drives the shared destination while the first path still owns
+the update. `native_nested.common_pairs` checks reference counts, delta
+parents and suppression directly on the live records. The 28 schedules
+cover 1,176 frames, 1,696 clocks, 5,304 deliveries and 4,740 machine
+updates. Interruptions and forced nested entries are outside this case.
 
 A manual selector can also choose between two distinct state machines.
 Only the selected machine is live. When the bound index changes, the

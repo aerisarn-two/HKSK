@@ -194,8 +194,16 @@ public sealed class MotionPlayer
         public MotionPlayer? ClipOwner;
         public BlenderPlayer.Node? SharedGroup;
         public bool Borrowed => borrowed || ClipOwner != null;
-        private readonly NestedMachine[] direct = nested == null || borrowed ? [] : [nested];
-        public NestedMachine[] Machines => Tree?.Machines ?? direct;
+        public void TransferTo(Layer other)
+        {
+            if (Nested == null || Nested != other.Nested || borrowed || !other.Borrowed)
+                throw new InvalidOperationException("Expected a shared nested machine.");
+            borrowed = true;
+            other.AcceptOwnership();
+        }
+        private void AcceptOwnership() => borrowed = false;
+        private readonly NestedMachine[] direct = nested == null ? [] : [nested];
+        public NestedMachine[] Machines => Tree?.Machines ?? (borrowed ? [] : direct);
         public NestedMachine? Machine => Nested ?? Tree?.Machine;
         public MotionClip Clip => Leaf ?? throw new InvalidOperationException("Expected a direct clip.");
         public bool RepeatedClip => Leaf != null && RepeatedBy != null;
@@ -639,15 +647,18 @@ public sealed class MotionPlayer
         for (int i = layers.Count - 1; i >= 0; i--)
         {
             var l = layers[i];
-            if (l.Borrowed || l.UnwrappedBy != null) continue;
+            if (l.UnwrappedBy != null) continue;
             var fade = l.Fade;
             float w = fade?.PredictedWeight(l.Age, offset) ?? 1;
             float m = fade?.Root switch { RootSource.From => 0, RootSource.To => 1, _ => w };
-            if (l.Nested != null) result.AddRange(l.Nested.Player.Collect(cache, offset, pose * w, motion * m));
-            else if (l.Tree != null) result.AddRange(l.Tree.Collect(cache, offset, pose * w, motion * m));
             // First visit wins, but the effect still reduces its source weight.
-            else if (!l.RepeatedClip) result.Add(new(l.Clip.Name, pose * w,
-                new(cache(l.Clip), l.Clock!.Local + offset, (float)l.Rate, motion * m, l.Clip.Mirrored)));
+            if (!l.Borrowed)
+            {
+                if (l.Nested != null) result.AddRange(l.Nested.Player.Collect(cache, offset, pose * w, motion * m));
+                else if (l.Tree != null) result.AddRange(l.Tree.Collect(cache, offset, pose * w, motion * m));
+                else if (!l.RepeatedClip) result.Add(new(l.Clip.Name, pose * w,
+                    new(cache(l.Clip), l.Clock!.Local + offset, (float)l.Rate, motion * m, l.Clip.Mirrored)));
+            }
             pose *= 1 - w;
             motion *= 1 - m;
         }
@@ -874,7 +885,7 @@ public sealed class MotionPlayer
     }
 
     internal void Transition(NestedMachine nested, Fade? fade, int targetState, StateModifiers? modifiers,
-        bool deferRebuild = false)
+        bool deferRebuild = false, bool borrowed = false)
     {
         if (fade != null && !(fade.StartFraction >= 0 && fade.StartFraction <= 1))
             throw new NotSupportedException("Invalid nested destination start fraction.");
@@ -900,7 +911,7 @@ public sealed class MotionPlayer
             Deactivate(layers.Count);
             layers.Clear();
         }
-        var next = new Layer(null, 0, nested: nested) { Fade = fade, TargetState = targetState, Modifiers = modifiers,
+        var next = new Layer(null, 0, nested: nested, borrowed: borrowed) { Fade = fade, TargetState = targetState, Modifiers = modifiers,
             CarriedOverlay = overlay,
             SeekOnEntry = fade?.Timing == Timing.Independent };
         if (fade != null && fade.Timing != Timing.Independent) ConnectTree(layers[^1], next);
@@ -1095,11 +1106,32 @@ public sealed class MotionPlayer
     // updates. If the arm disappears, B2A21E retires the entire old list
     // destination first, including effects that completed on this step.
     private (int Count, float[] Steps, BlenderPlayer.SharedLeaves? Shared)? armRetirement;
+    private MotionPlayer? outgoingBorrower;
+
+    internal void ShareOutgoingMachine(MotionPlayer borrower) => outgoingBorrower = borrower;
+    private float? sharedDestinationStep;
+
+    internal void MapSharedDestination(MotionPlayer peer, float step, bool zeroGraphStep)
+    {
+        // AF175D replaces the effect's delta edge with the surviving
+        // direct parent, even though we still visit this destination first.
+        if (peer == outgoingBorrower && peer.ActiveTransitions == 0 && peer.Borrowed &&
+            peer.DestinationMachine == DestinationMachine)
+            sharedDestinationStep = zeroGraphStep ? 0 : peer.MapBorrowedStep(step);
+    }
 
     internal void RetainArm()
     {
         if (armRetirement is not { } work) return;
         armRetirement = null;
+        if (outgoingBorrower is { } peer)
+        {
+            // Both arms have finished their updates. If only the first
+            // retires, the old child moves to the remaining path intact.
+            if (peer.armRetirement == null && peer.layers[0].Nested == layers[0].Nested)
+                layers[0].TransferTo(peer.layers[0]);
+            outgoingBorrower = null;
+        }
         Retire(work.Count, work.Shared);
         work.Shared?.Publish(ActivationChanged);
         RefreshSync(work.Steps);
@@ -1362,6 +1394,11 @@ public sealed class MotionPlayer
             else clipSteps[i] = propagated;
         }
         clipSteps[0] = propagated;
+        if (sharedDestinationStep is { } mapped)
+        {
+            clipSteps[^1] = mapped;
+            sharedDestinationStep = null;
+        }
         // AD0EA0: the returning destination is visited first. When the old
         // source feeds a synchronized child fade it retains the delta parent
         // (+78), even though the destination owns the event mask (+84).

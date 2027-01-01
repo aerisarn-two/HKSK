@@ -347,6 +347,8 @@ public sealed partial class BlenderPlayer
     private Dictionary<Node, (GeneratorPose Pose, BoneTransform Delta)>? sharedOutputs;
     internal bool PublishesMachineClock => MachinePair || Directional || arms.Length > 0 && (root.Selector != null || root.Master == 0 || root.Split);
     private bool Parallel => MachinePair && root.Selector == null;
+    internal bool IndependentMachinePair => Parallel && !root.Switch && !root.Synchronized && root.Master < 0 &&
+        arms is [{ Wrapper: null }, { Wrapper: null }];
     private MachineArm FirstLiveArm => arms[MachinePair && !Parallel ? root.Slots[0] : 0];
     internal NestedMachine[] Machines { get; private set; } = [];
     internal bool TookMachine => liveArms.Any(arm => arm.Previous?.Live != null);
@@ -1024,6 +1026,8 @@ public sealed partial class BlenderPlayer
             float wrapped = Machines[1].Player.MapBorrowedStep(arms[1].Step);
             if (!root.Synchronized) arms[0].Step = wrapped;
         }
+        else if (IndependentMachinePair && Machines.Length == 2)
+            Machines[0].Player.MapSharedDestination(Machines[1].Player, arms[1].Step, zeroGraphStep);
     }
 
     // ACDFE0 visits the selected subtree in reverse active-record order.

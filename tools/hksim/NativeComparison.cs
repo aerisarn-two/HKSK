@@ -457,6 +457,7 @@ internal static class NativeComparison
             bool parallel = nested && hierarchy.TryGetProperty("parallel", out _);
             bool switchMachines = parallel && hierarchy.GetProperty("parallel").TryGetProperty("switch", out _);
             bool commonChild = parallel && hierarchy.GetProperty("parallel").TryGetProperty("common", out _);
+            bool commonPair = commonChild && hierarchy.GetProperty("parallel").TryGetProperty("second", out _);
             bool defaultTurn = switchMachines && hierarchy.GetProperty("parallel").TryGetProperty("defaultTurn", out _);
             bool directDefault = defaultTurn && hierarchy.GetProperty("parallel").TryGetProperty("directDefault", out _);
             bool sharedMachine = parallel && hierarchy.GetProperty("parallel").TryGetProperty("shared", out _);
@@ -1009,10 +1010,22 @@ internal static class NativeComparison
                         if (commonChild)
                         {
                             var common = Inner("common", 96, 68, 17, config.GetProperty("fade").GetBoolean(), nodes[1], nodes[2]);
+                            var next = commonPair ? Inner("next", 95, 72, 18, false, nodes[3], nodes[4]) : null;
                             foreach (var parent in new[] { child, other })
                             {
                                 parent.m_states[0].m_generator = common;
-                                if (!config.TryGetProperty("branchExit", out _)) parent.m_states[0].m_transitions = null;
+                                if (next != null)
+                                {
+                                    parent.m_states[1].m_generator = next;
+                                    float duration = config.GetProperty(parent == child ? "first" : "second").GetSingle();
+                                    for (int j = 0; j < 2; j++)
+                                    {
+                                        var edge = parent.m_states[j].m_transitions.m_transitions[0];
+                                        edge.m_eventId = 16+j;
+                                        if (edge.m_transition is hkbBlendingTransitionEffect effect) effect.m_duration = duration;
+                                    }
+                                }
+                                else if (!config.TryGetProperty("branchExit", out _)) parent.m_states[0].m_transitions = null;
                             }
                         }
                         BSBoneSwitchGenerator Overlay(hkbGenerator layer, string key) => new()
@@ -1707,14 +1720,15 @@ internal static class NativeComparison
                     static int Level(string name) => name switch
                     {
                         "child" => 1, "grand" or "sibling" or "direction0" => 2,
-                        "common" or "source" or "direction1" => 3, "direction2" => 4,
+                        "common" or "source" or "direction1" => 3, "direction2" or "next" => 4,
                         _ => throw new InvalidDataException(name)
                     };
                     static IEnumerable<(int, int EventId)> Delivery(DispatchResult e)
                     {
                         for (var c = e.Child; c is { } item; c = item.Sibling)
                         {
-                            if (item.Child is { } grand) yield return (Level(grand.Machine), grand.LocalEventId);
+                            for (var g = item.Child; g is { } grand; g = grand.Sibling)
+                                yield return (Level(grand.Machine), grand.LocalEventId);
                             yield return (Level(item.Machine), item.LocalEventId);
                         }
                         if (!e.SkippedRoot) yield return (0, e.EventId);
@@ -1746,9 +1760,17 @@ internal static class NativeComparison
                         }
                         return live == null;
                     }
+                    bool MatchPair()
+                    {
+                        Dictionary<int, NestedState> live = [];
+                        foreach (var head in new[] { child?.Child, second?.Child })
+                            for (var n = head; n != null; n = n.Sibling)
+                                if (!live.TryAdd(Level(n.Machine), n)) return false;
+                        return Matches(live.GetValueOrDefault(3), observed[0][2]) && Matches(live.GetValueOrDefault(4), observed[0][3]);
+                    }
                     if ((wrappedGlobals || directional ? !MatchSiblings() : !Matches(siblings && second != null ? second.Sibling : child, observed[0][0])) ||
                         (!wrappedGlobals && !directional && observed[0].GetArrayLength() > 1 && !Matches(second, observed[0][1])) ||
-                        (commonChild && (!Matches(child?.Child, observed[0][2]) || second?.Child != null)) ||
+                        (commonPair ? !MatchPair() : commonChild && (!Matches(child?.Child, observed[0][2]) || second?.Child != null)) ||
                         !deliveries.SequenceEqual(observed[1].EnumerateArray().Select(v => (v[0].GetInt32(), v[1].GetInt32()))) ||
                         !result.NestedUpdates.Select(u => (Level(u.Machine), u.Delta)).Append((0, frame[1].GetSingle()))
                             .SequenceEqual(observed[2].EnumerateArray().Select(v => (v[0].GetInt32(), v[1].GetSingle()))) ||
@@ -1772,7 +1794,7 @@ internal static class NativeComparison
                         directDefault ? "58510 switch direct default" :
                         parallel && hierarchy.GetProperty("parallel").TryGetProperty("clipSibling", out _) ? "58510 sibling clips" :
                         sharedMachine && hierarchy.GetProperty("parallel").TryGetProperty("directSibling", out _) ? "58510 direct sibling" :
-                        defaultTurn ? "58510 switch default turn" : commonChild ?
+                        defaultTurn ? "58510 switch default turn" : commonPair ? "58510 common destinations" : commonChild ?
                             hierarchy.GetProperty("parallel").TryGetProperty("branchExit", out _) ?
                                 "58510 common branch exit" : "58510 common child" : switchMachines ? "58510 switch machines" :
                         mixedMachine ? "58510 mixed selector" : selectedMachine ? "58510 selected machines" :
@@ -14816,6 +14838,7 @@ internal static class NativeComparison
         Graphs(data.GetProperty("switchMachines"), rig, Check);
         Graphs(data.GetProperty("commonChildren"), rig, Check);
         Graphs(data.GetProperty("commonExits"), rig, Check);
+        Graphs(data.GetProperty("commonPairs"), rig, Check);
         Graphs(data.GetProperty("innerArms"), rig, Check);
         Graphs(data.GetProperty("wrapperAliases"), rig, Check);
         Graphs(data.GetProperty("directSiblings"), rig, Check);
@@ -16056,7 +16079,7 @@ internal static class NativeComparison
         Console.WriteLine($"PE {data.GetProperty("sha256")}");
         foreach (var (key, stat) in stats)
             Console.WriteLine($"{key}: {stat.Count} comparisons, peak error {stat.Peak:G6}");
-        return stats.Count == (stock ? 1266 : 1244) && stats.All(s => s.Value.Count > 0 &&
+        return stats.Count == (stock ? 1267 : 1245) && stats.All(s => s.Value.Count > 0 &&
             s.Value.Peak < (s.Key == "composed clocks" ? 1e-5 : 2e-6)) ? 0 : 1;
     }
 
