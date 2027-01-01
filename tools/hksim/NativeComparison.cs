@@ -6871,6 +6871,7 @@ internal static class NativeComparison
         GraphManager manager = null!;
         RagdollStepListener<RagdollGraph> listener = new();
         object physicsWorld = new();
+        PhysicsClock? clock = null;
         JsonElement rigs = default;
         RagdollRecovery[] recovery = [];
         RagdollMotors[]? motors = null;
@@ -6889,6 +6890,8 @@ internal static class NativeComparison
             if (row.TryGetProperty("references", out _))
             {
                 if (physics) rigs = row.GetProperty("bodies");
+                clock = physics && post.TryGetProperty("clock", out var initial)
+                    ? new PhysicsClock(0, 0, initial.GetProperty("tolerance").GetSingle()) : null;
                 if (powered) recovery = rigs.EnumerateArray().Select(b =>
                     new RagdollRecovery(ReadMapper(b.GetProperty("reverse")), ReadMapper(b.GetProperty("forward")))
                     {
@@ -7096,14 +7099,16 @@ internal static class NativeComparison
                         throw new InvalidDataException($"Physics pose {index}:{i} {group}: {pose} vs {expected}.");
                     check(group, pose.Locals.Length, expected.GetProperty("locals").GetArrayLength(), 0);
                 }
-                listener.Before(physicsWorld, .625f, powered ? post.GetProperty("delta").GetSingle() : .03125f, (graph, t, dt) =>
+                HierarchyBody[]?[] carried = new HierarchyBody[2][];
+                var pass = post;
+                void Before(RagdollGraph graph, float t, float dt)
                 {
                     if (powered)
                     {
                         int i = graph.Index;
                         var input = row.GetProperty("bodies")[i];
-                        HierarchyBody[] motions = [];
-                        if (input.TryGetProperty("velocities", out var speeds))
+                        HierarchyBody[] motions = carried[i] ?? [];
+                        if (carried[i] == null && input.TryGetProperty("velocities", out var speeds))
                             motions = bodies[i].Bodies.Select((b, j) =>
                             {
                                 var body = b!.Value;
@@ -7142,7 +7147,8 @@ internal static class NativeComparison
                         }
                         if (motions.Length > 0)
                         {
-                            var expected = post.GetProperty("motors").GetProperty("rigid")[i];
+                            carried[i] = motions;
+                            var expected = (clock == null ? post.GetProperty("motors") : pass).GetProperty("rigid")[i];
                             var controller = graph.RigidController;
                             if (expected.TryGetProperty("saved", out var saved))
                             {
@@ -7169,13 +7175,36 @@ internal static class NativeComparison
                                 check("AC8055 live rigid velocity", motion.Linear.Y, v[1].GetSingle(), 0);
                             }
                         }
-                        if (graph.State != DriveState(post.GetProperty("pre")[i]) || drive.Step.Mode != Mode(post.GetProperty("modes")[i]))
+                        if (graph.State != DriveState(pass.GetProperty("pre")[i]) || drive.Step.Mode != Mode(pass.GetProperty("modes")[i]))
                             throw new InvalidDataException($"Live drive {index}:{i}: {drive.Step}.");
                         return;
                     }
                     calls.Add((0xac6fb0, graph.Index));
                     VerifyPose(graph.BeforePhysics(t), graph.Index, "AC6FB0 pre-step pose");
-                });
+                }
+                if (clock == null)
+                    listener.Before(physicsWorld, .625f, powered ? post.GetProperty("delta").GetSingle() : .03125f, Before);
+                else
+                {
+                    var timing = post.GetProperty("clock");
+                    var steps = clock.Advance(timing.GetProperty("interval").GetSingle(), timing.GetProperty("fixed").GetSingle());
+                    var passes = post.GetProperty("passes");
+                    if (steps.Length != passes.GetArrayLength() || clock.Current != timing.GetProperty("times")[0].GetSingle())
+                        throw new InvalidDataException($"Live clock {index}.");
+                    for (int j = 0; j < steps.Length; j++)
+                    {
+                        pass = passes[j];
+                        var step = steps[j];
+                        var call = timing.GetProperty("before")[j];
+                        if (step.Fraction != call[0].GetSingle() || step.Delta != call[1].GetSingle())
+                            throw new InvalidDataException($"Live substep {index}:{j}.");
+                        check("104B01B live substeps", step.Fraction, call[0].GetSingle(), 0);
+                        listener.Before(physicsWorld, step.Fraction, step.Delta, Before);
+                    }
+                    for (int i = 0; i < bodies.Length; i++)
+                        if (bodies[i].WorldTime != null)
+                            bodies[i] = bodies[i] with { WorldTime = clock.Current };
+                }
                 if (motors != null)
                 {
                     var observed = post.GetProperty("motors");
@@ -7221,7 +7250,7 @@ internal static class NativeComparison
                     RagdollPublication output;
                     if (powered)
                     {
-                        if (!graph.NeedsPlacement) calls.Add((0xaca000, i));
+                        if (graph.State.Powered || graph.State.Rigid) calls.Add((0xaca000, i));
                         output = graph.PublishDriven(bodies[i], recovery[i], out var animation);
                         VerifyPose(animation, i, "AC8B80 post-step pose");
                         if (post.TryGetProperty("snapshot", out var snapshots))
@@ -9209,6 +9238,7 @@ internal static class NativeComparison
         RigidDriveCases(data.GetProperty("mixedDrive"), Check);
         RagdollManagerCases(data.GetProperty("rigidLive"), Check);
         RagdollManagerCases(data.GetProperty("releaseLive"), Check);
+        RagdollManagerCases(data.GetProperty("timedLive"), Check);
         FeedbackCases(data.GetProperty("feedback"), Check);
         FeedbackCases(data.GetProperty("actionFeedback"), Check);
         FeedbackCases(data.GetProperty("preparedFeedback"), Check);
@@ -9640,7 +9670,7 @@ internal static class NativeComparison
         Console.WriteLine($"PE {data.GetProperty("sha256")}");
         foreach (var (key, stat) in stats)
             Console.WriteLine($"{key}: {stat.Count} comparisons, peak error {stat.Peak:G6}");
-        return stats.Count == (stock ? 846 : 824) && stats.All(s => s.Value.Count > 0 &&
+        return stats.Count == (stock ? 847 : 825) && stats.All(s => s.Value.Count > 0 &&
             s.Value.Peak < (s.Key == "composed clocks" ? 1e-5 : 2e-6)) ? 0 : 1;
     }
 

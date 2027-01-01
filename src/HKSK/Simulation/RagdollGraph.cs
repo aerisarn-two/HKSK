@@ -62,8 +62,9 @@ public sealed class RagdollGraph
     /// paired mappers for positive full steps with powered ragdoll joints.
     /// For rigid writers also supply body motions in skeleton order on
     /// every positive full step. Apply Rigid.ApplyVelocities before solving.
-    /// Supply full character locals for release and the first active step
-    /// after release. Reactivation assumes the same attached instance.
+    /// Supply full character locals through release, including zero steps.
+    /// A zero step can also place the same attached instance. Carry the
+    /// resulting body motions through each substep in the registration.
     /// Supply the driver mode before the first substep. Subsequent substeps
     /// use the mode selected by the preceding one.</summary>
     public RagdollDriveFrame Drive(float fraction, float delta, ModelMode mode, ModelMode fallback,
@@ -76,27 +77,29 @@ public sealed class RagdollGraph
         RigidDriveStep? rigid = null;
         RagdollStart? start = null;
         RagdollPreStep step;
-        if (NeedsPlacement && (!plan.Full || !(delta > 0) || bodies.IsEmpty))
-            throw new NotSupportedException("Reactivation requires a positive full step with body motions.");
-        if (plan.Full && delta > 0 && (!bodies.IsEmpty || RigidController != null))
+        if (NeedsPlacement && (!plan.Full || bodies.IsEmpty))
+            throw new NotSupportedException("Reactivation requires a full step with body motions.");
+        if (plan.Full && (!bodies.IsEmpty || RigidController != null))
         {
             if (motors == null || recovery == null || bodies.IsEmpty)
                 throw new ArgumentException("Expected rigid drive bodies, motors and paired mappers.");
-            if (activeMode != null)
-                throw new NotSupportedException("Multiple rigid substeps per registration are not verified.");
+            var fractions = plan.Controls.Fractions;
+            bool inactive = fractions is { Rigid: 0, Powered: 0 };
+            if (activeMode != null && (delta <= 0 || State.Rigid != (fractions.Rigid > 0) ||
+                State.Powered != (fractions.Powered > 0)))
+                throw new NotSupportedException("Expected stable drive tracks across positive substeps.");
             var forward = recovery.Forward(motors);
             var controller = RigidController ?? new RagdollRigidDrive(forward, motors);
             if (!controller.Matches(forward, motors))
                 throw new NotSupportedException("Live replacement of rigid driver bindings is not verified.");
-            if (plan.Controls.Fractions is { Rigid: 0, Powered: 0 })
+            if (inactive && (characterLocals.Length != forward.SourceCount || pose.Locals.Length != forward.SourceCount))
+                throw new NotSupportedException("Live release requires full animation and character poses.");
+            if (inactive && delta > 0)
             {
-                if (characterLocals.Length != forward.SourceCount || pose.Locals.Length != forward.SourceCount)
-                    throw new NotSupportedException("Live release requires full animation and character poses.");
                 step = plan.Advance(State, mode, fallback, ReleaseElapsed, delta, true, cadence.Character, characterLocals);
                 controller.Suspend(release: true);
                 RigidController = controller;
                 SavedCharacter = step.Release;
-                recovery.Cache = LastCapture;
                 return Finish(step);
             }
             if (NeedsPlacement)
@@ -109,6 +112,14 @@ public sealed class RagdollGraph
                 start = RagdollActivation.Position(forward, pose.World, characterLocals,
                     cadence.Character.Scale.X, delta, sweeps, SavedCharacter);
                 bodies = start.Bodies;
+            }
+            if (delta <= 0)
+            {
+                // AC7061 still visits ACA320. It clears C4 after placement
+                // but leaves C5, C9 and both elapsed times alone.
+                RigidController = controller;
+                step = plan.Advance(State, mode, fallback, ReleaseElapsed, delta, true, cadence.Character, []);
+                return Finish(step with { ResetRigid = controller.ResetPending });
             }
             var animation = recovery.CompleteDrive(pose);
             rigid = controller.Step(pose with { Locals = animation }, cadence.Character.Scale.X, delta,
@@ -154,8 +165,9 @@ public sealed class RagdollGraph
     {
         var mode = activeMode ?? throw new InvalidOperationException("Expected a pre-physics drive.");
         animation = cadence.RagdollPose(null);
-        if (NeedsPlacement)
+        if (!State.Powered && !State.Rigid)
         {
+            recovery.Cache = LastCapture;
             var pose = recovery.Release(animation, ReleaseElapsed, recovery.ReleaseDuration);
             LastCapture = recovery.Cache;
             return Publish(pose);

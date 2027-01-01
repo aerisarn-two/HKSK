@@ -471,15 +471,15 @@ def ragdoll_manager(native, actor, process, middle, high, stubs, gates, feet, re
                 config.update(registration=k, loop=False)
             if powered:
                 config.update(powered=[(k+i)%5 for i in range(4)])
-                if powered in ("motors", "hinges", "rigid", "release"):
+                if powered in ("motors", "hinges", "rigid", "release", "timed"):
                     config.update(forces=[(0, 7.3, 21, 40)[(k+i)%4] for i in range(4)])
-                    config["hinges"] = powered in ("hinges", "rigid", "release")
-                if powered in ("rigid", "release"):
+                    config["hinges"] = powered in ("hinges", "rigid", "release", "timed")
+                if powered in ("rigid", "release", "timed"):
                     config["rigid"] = [dict(kind="rigid", indices=None,
                         values=[.17, .05*i, .4, .3, .11, 1.4, 1.8, .2, 1, .5, .03, .1, (.125, 0, .04, .5)[i]])
                         if k%3 == 0 or (k+i)%2 == 0 else None for i in range(4)]
-                if powered == "release":
-                    config.update(release=(.03125, .0625, .25, .5)[k%4], mute=False)
+                if powered in ("release", "timed"):
+                    config.update(release=(.03125, .0625, .25, .5)[k%4], mute=False, timed=powered == "timed")
                     config["rigid"][1] = "release"
                     config["rigid"][3] = "release"
                     # Longer than the first active interval. With a retained

@@ -329,7 +329,7 @@ class LiveRegistration:
                 dt = 0
             extra.update(delta=dt, initialCache=self.caches(),
                          controls=[[self.controls(get(out)[0]) for out in get(w+0x220, "QQ")] for w in self.wrappers])
-        dispatch(self.native, world, 0x104b11e, 0x104b173, dt)
+        self.before(dt, extra)
         if self.motors:
             extra["motors"] = self.snapshot()
         if self.powered:
@@ -346,6 +346,9 @@ class LiveRegistration:
                     cache=self.caches(),
                     locals=[[get(w+0xa00+48*j, "12f") for j in range(bones)] for w in self.wrappers],
                     worlds=[get(w+0x900, "12f") for w in self.wrappers])
+
+    def before(self, dt, extra):
+        dispatch(self.native, self.world, 0x104b11e, 0x104b173, dt)
 
     def caches(self):
         return [[self.get(s+0x500+48*j, "12f") for j in range(4)] for s in self.states]
@@ -599,3 +602,36 @@ class ReleaseRegistration(RigidRegistration):
         result = super().finish(bones, events, writes)
         result["snapshot"] = [self.pose(self.get(w+0x86a0)[0]) for w in self.wrappers]
         return result
+
+
+class TimedRegistration(ReleaseRegistration):
+    """Run the actual marker loop around the live graphs. No solver islands:
+    velocity writes survive into the next substep without moving the bodies."""
+    def __init__(self, native, wrappers, get, stack, seed, hinges):
+        super().__init__(native, wrappers, get, stack, seed, hinges)
+        self.clock = WorldClock(native, stack, self.world, self.physics, get)
+        self.tolerance = (0, .0001, .00390625)[seed%3]
+        self.clock.start(seed%2, 0, 0, self.tolerance)
+        self.passes = []
+        def watch(u, at, size, _):
+            self.passes.append(dict(rigid=self.snapshot()["rigid"],
+                                    pre=[get(w+0x86c7, "5B") for w in wrappers],
+                                    modes=[get(w+0x8650, "3hb") for w in wrappers]))
+        for r in (0x104b037, 0x104b16d):
+            stack.callback(native.u.hook_del, native.u.hook_add(UC_HOOK_CODE, watch, begin=native.base+r, end=native.base+r))
+
+    def prepare(self, step, links):
+        rows = super().prepare(step, links)
+        self.step = step
+        for row in rows:
+            if row["time"] is not None:
+                row["time"] = self.get(self.clock.sim+0x24, "f")[0]
+        return rows
+
+    def before(self, dt, extra):
+        self.passes.clear()
+        interval = (.00390625, .03125, .049, .0078125, .012, .0625, .016, .006)[(self.seed+self.step)%8]
+        timing = self.clock.run(interval, (.016, 1/60, .015625, .03125)[self.seed%4])
+        assert len(timing["before"]) == len(self.passes)
+        del extra["delta"]
+        extra.update(clock=dict(**timing, tolerance=self.tolerance), passes=self.passes.copy())
