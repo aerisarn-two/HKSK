@@ -2208,8 +2208,15 @@ testing the duration. While `elapsed < duration` it frees the world
 cache and blends **including scale**. At the exact deadline it returns
 the animation, even if this was the first release call.
 
-The comparison supplies dense prefixes, simple mappings, unset
-three-point matching indices and body snapshots. Require a fully
+For powered mode 2, also pass the animation-to-ragdoll mapper to
+`RagdollRecovery`. With all three indices set, `ACA618` maps the
+reference-completed animation into the physical skeleton. `ACA66E`
+aligns those three points with the refreshed cache, using the full
+rotation and unit scale even for an empty local prefix. A rigid-only
+drive or a missing index skips alignment.
+
+The comparisons supply dense prefixes, simple mappings and body
+snapshots. Require a fully
 defined destination for release: `AC9DD0` does not initialize its
 model-space scratch for uncovered bones. Growing a prefix beyond the
 snapshot and chain mappings during insertion are unverified.
@@ -3748,6 +3755,7 @@ when `/tmp` is a RAM filesystem.
 | `BCF187`, `BCA840`, `BCAB40`, `AC8B80`, `BCAD2E` | [Live undriven physics publication](native_registration.py): 960 frames, 1,104 updates, 240 captures, 504 registrations, 5,502 exact pre/post driver locals, 504 late events and 452 late scene writes (12 with a zero animation request). 456 late subscriber calls contributed to 1,316 deliveries and 1,124 placements. |
 | `BDA2C0`, `AC6FB0`, `AC8590` | [Drive routing](native_drive.py): 1,833 pre-steps, 2,433 ordered scans, 1,389 interpolations, 18 release snapshots, 102 queued dynamic requests and 129 constraint changes exact. The older output selected full drive in 360 cases, including 36 cleared poses. |
 | `AC8B80`, `ACA440`, `AC9DD0` | [Ragdoll insertion and release](native_capture.py): 478 captures, 414 insertions including 136 declining blends, 64 skips and 2,114 release calls. All 6,046 cache entries, 5,228 source and 8,960 mapped transforms, 7,175 output locals and 31,743 release locals exact, including 96 schedules with 19 physical and 46 animation bones. |
+| `ACA618`, `ACA66E` | [Powered mode 2](native_capture.py): 384 passes, 198 alignments (95 short prefixes including 26 empty), 3,012 forward transforms and 6,921 final locals exact. |
 | `BC0680` → `BDA400` → `6B1AB0`, then `67C380` | 28 paired-graph sequences, 1,120 actor updates, 1,652 graph updates and 1,120 sink deliveries. All 23,520 components exact. 108 nonzero actor displacements with only the reusing wrapper subscribed, six with no subscription. |
 | `AE8881`, `ACDE1C`, `BC0999` | 16 paired schedules × 40 frames, repeated with job generation. 880 updates, 400 reuses, 25,600 buffered root components and 15,360 transform event components exact. |
 | `AE8881` → `6B1AB0` → `6B61C0` → `67C380` | Embedded motion with a live attached `bIsSynced` slot, independently absent movement manager. 1,540 graph updates, 646 synchronized, 114 missing-manager decisions and 360 bypasses; all 23,520 actor components exact. |

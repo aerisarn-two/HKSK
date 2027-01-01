@@ -45,7 +45,7 @@ public sealed class GetUp
 
     // BF55D0 returns two transforms. B10367 uses the full relative
     // rotation, not the twist-only result or a heading-free matching key.
-    private static BoneTransform Align(MatchPoints model, MatchPoints world)
+    internal static BoneTransform Align(MatchPoints model, MatchPoints world)
     {
         var a = PoseMatcher.Orientation(world);
         var b = PoseMatcher.Orientation(model);

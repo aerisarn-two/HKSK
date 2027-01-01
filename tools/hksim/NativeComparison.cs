@@ -6277,14 +6277,19 @@ internal static class NativeComparison
             Vector2 Pair(string key) => new(row.GetProperty(key).Deserialize<float[]>()!);
             var input = row.GetProperty("input");
             var bodies = ReadBodies(input, input);
-            var recovery = new RagdollRecovery(ReadMapper(row.GetProperty("rig"))) { Fractions = Pair("previous") };
+            var forward = row.TryGetProperty("forward", out var data) ? ReadMapper(data) : null;
+            var recovery = new RagdollRecovery(ReadMapper(row.GetProperty("rig")), forward) { Fractions = Pair("previous") };
             var state = DriveState(row.GetProperty("flags"));
+            short[] ids = row.TryGetProperty("indices", out var indices) ? indices.Deserialize<short[]>()! : [-1,-1,-1];
             var insertion = recovery.Insert(ref state, bodies, Read(input.GetProperty("character")), Pose(row),
-                Pair("current"), new(-1, -1, -1, (sbyte)bodies.ModelMode));
+                Pair("current"), new(ids[0], ids[1], ids[2], (sbyte)bodies.ModelMode));
+            if (row.TryGetProperty("matched", out var matched))
+                Match("ACA66E powered model", matched, insertion.Matched ?? []);
+            else if (insertion.Matched != null) throw new InvalidDataException("Unexpected powered alignment.");
             if (state != DriveState(row.GetProperty("after")) || recovery.Fractions != Pair("fractions") ||
                 insertion.Pose.World != Read(row.GetProperty("world")) ||
                 insertion.AnimationWeight != (row.TryGetProperty("blend", out var w) ? w.GetSingle() : (float?)null))
-                throw new InvalidDataException($"Ragdoll insertion state {index}: {insertion}, {state}.");
+                throw new InvalidDataException($"Ragdoll insertion state {index}: {insertion.Pose.World} vs {row.GetProperty("world")}, {state}.");
             Match("AC8D4D refreshed cache", row.GetProperty("cache"), recovery.Cache!.World);
             if (row.TryGetProperty("source", out var source))
             {
@@ -6293,7 +6298,8 @@ internal static class NativeComparison
             }
             else if (insertion.Source.Length != 0) throw new InvalidDataException("Unexpected pose insertion.");
             Match("ACA440 inserted locals", row.GetProperty("result"), insertion.Pose.Locals);
-            foreach (var step in row.GetProperty("release").EnumerateArray())
+            if (row.TryGetProperty("release", out var release))
+            foreach (var step in release.EnumerateArray())
             {
                 var pose = Pose(step);
                 var result = recovery.Release(pose, step.GetProperty("elapsed").GetSingle(), .25f);
@@ -8471,6 +8477,7 @@ internal static class NativeComparison
         RagdollManagerCases(data.GetProperty("ragdollFeet"), Check);
         RagdollCaptureCases(data.GetProperty("ragdollCapture"), Check);
         RagdollInsertionCases(data.GetProperty("ragdollInsertion"), Check);
+        RagdollInsertionCases(data.GetProperty("ragdollAlignment"), Check);
         RagdollRegistrationCases(data.GetProperty("ragdollRegistration"), Check);
         RagdollManagerCases(data.GetProperty("ragdollLive"), Check);
         DriveRouteCases(data.GetProperty("driveRoutes"), Check);
@@ -8905,7 +8912,7 @@ internal static class NativeComparison
         Console.WriteLine($"PE {data.GetProperty("sha256")}");
         foreach (var (key, stat) in stats)
             Console.WriteLine($"{key}: {stat.Count} comparisons, peak error {stat.Peak:G6}");
-        return stats.Count == (stock ? 804 : 782) && stats.All(s => s.Value.Count > 0 &&
+        return stats.Count == (stock ? 805 : 783) && stats.All(s => s.Value.Count > 0 &&
             s.Value.Peak < (s.Key == "composed clocks" ? 1e-5 : 2e-6)) ? 0 : 1;
     }
 

@@ -122,7 +122,7 @@ def _captures(native, insert=None):
         u.mem_unmap(arena, 0x10000)
 
 
-def insertions(native):
+def insertions(native, alignment=False):
     """AC8B80 with populated bodies, current-pose mapping and release."""
     from native_machine import STUB
     u, base, put = native.u, native.base, native.movement.put
@@ -139,7 +139,9 @@ def insertions(native):
         return [get(p+48*j, "12f") for j in range(n)]
 
     def observe(u, at, size, _):
-        if at == base+0xaca96f:
+        if at == base+0xaca66e:
+            row["matched"] = pose(u.reg_read(x.UC_X86_REG_RDX), n)
+        elif at == base+0xaca96f:
             row["source"] = pose(u.reg_read(x.UC_X86_REG_RCX), n)
         elif at == base+0xaca974:
             row["mapped"] = pose(u.reg_read(x.UC_X86_REG_RBP), m)
@@ -149,6 +151,8 @@ def insertions(native):
     def run(driver, character, source, cache, i, inputs):
         nonlocal n, m, row
         n = len(inputs["parents"])
+        if alignment and n < 3:
+            return None
         m = {1: 4, 4: 7, 7: 13, 19: 46, 32: 38}[n]
         length = (m, m//2, 1, m, m-1, 0, m, m)[i % 8]
         target = [-1]+[(j-1)//2 for j in range(1, m)]
@@ -196,9 +200,30 @@ def insertions(native):
         put(local+48*length, "Q", (1 << (length+1))-1)
         row = dict(rig=spec, input=inputs, flags=get(driver+0xc7, "5B"), previous=prev, current=curr,
                    root=get(root, "12f"), locals=pose(local, length))
+        if alignment:
+            forward, offsets, metadata = arena+0x3000, arena+0x3100, arena+0x3a00
+            put(setup+0x30, "Q", forward)
+            put(setup+0x40, "Q", metadata)
+            put(metadata+0x30, "4f", 0, 0, 1, 0)
+            put(forward+16, "QQQI", rig, source, offsets, n)
+            put(source+0x28, "Q", arena+0x3c00)
+            for j, k in enumerate(ids):
+                put(offsets+64*j, "hh12x12f", k, j, *transform(-j*.031, j*.13, j%3))
+                put(arena+0x3c08+16*j, "B", (j+i)%3 == 0)
+            row["forward"] = dict(parents=target, target=inputs["parents"], locks=[int((j+i)%3 == 0) for j in range(n)],
+                                  pairs=[(k,j,get(offsets+64*j+16, "12f")) for j,k in enumerate(ids)],
+                                  keep=False, missing=[], chains=[], reference=inputs["reference"])
+            indices = [i%n, (i+1)%n, (i+3)%n]
+            if i%11 == 0:
+                indices[i%3] = -1
+            row["indices"] = indices
+            put(driver+0x50, "3hb", *indices, 2)
+            inputs["mode"] = 2
         native.call(0xac8b80, driver, context, output, limit=500000)
         row.update(after=get(driver+0xc7, "5B"), fractions=get(driver+0xb4, "ff"),
                    world=get(root, "12f"), result=pose(local, length), cache=pose(cache, n))
+        if alignment:
+            return row
         put(driver+0xc7, "BB", 0, 0)
         put(driver+0x10, "f", .25)
         row["release"] = []
@@ -229,6 +254,6 @@ def insertions(native):
         put(0x121090, "Q", STUB+8)  # supplied cache is reused by the next schedule
         u.mem_map(arena, 0x4000)
         stack.callback(u.mem_unmap, arena, 0x4000)
-        for r in (0xaca96f, 0xaca974, 0xacaa9d):
+        for r in (0xaca66e, 0xaca96f, 0xaca974, 0xacaa9d):
             stack.callback(u.hook_del, u.hook_add(UC_HOOK_CODE, observe, begin=base+r, end=base+r))
-        yield from _captures(native, run)
+        yield from (v for v in _captures(native, run) if v is not None)

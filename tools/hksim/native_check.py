@@ -609,6 +609,8 @@ class Native:
                            (0xaca125, 0xac9010), (0xaca166, 0xbf4da0), (0xaca177, 0xac9090),
                            (0xaca1df, 0xbf1930), (0xaca1f1, 0xbf06e0), (0xaca21c, 0xbf17b0),
                            (0xac8d4d, 0xaca000), (0xac8dd8, 0xaca440), (0xaca780, 0xbf4da0),
+                           (0xaca579, 0xad8670), (0xaca5e9, 0xbf1250), (0xaca618, 0xbecaa0),
+                           (0xaca644, 0xbf5460), (0xaca64c, 0xac6cc0), (0xaca66e, 0xbf55d0),
                            (0xaca8df, 0xbf1590), (0xaca949, 0xad8670), (0xaca96f, 0xad8860),
                            (0xad8906, 0xbecaa0), (0xad8983, 0xbecaa0), (0xacaa11, 0xbf1410),
                            (0xacaa9d, 0xbf1d70), (0xacab79, 0xbf1410), (0xacab86, 0xad84b0),
@@ -1202,6 +1204,7 @@ def collect(native, args, output):
     from native_capture import captures, insertions
     result["ragdollCapture"] = list(captures(native))
     result["ragdollInsertion"] = list(insertions(native))
+    result["ragdollAlignment"] = list(insertions(native, alignment=True))
     from native_registration import registrations
     result["ragdollRegistration"] = list(registrations(native))
     result["ragdollLive"] = list(synced(native, ragdoll=True, managed=True, registration=True))

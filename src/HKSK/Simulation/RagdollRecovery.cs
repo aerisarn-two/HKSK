@@ -6,11 +6,15 @@ namespace HKSK.Simulation;
 /// <summary>ACA440 intermediates. AnimationWeight is null for a straight
 /// replacement, including an increasing partial drive.</summary>
 public sealed record RagdollInsertion(RagdollPose Pose, BoneTransform[] Source,
-    BoneTransform[] Mapped, float? AnimationWeight);
+    BoneTransform[] Mapped, float? AnimationWeight)
+{
+    /// <summary>ACA66E animation mapped into the physical skeleton for mode 2.</summary>
+    public BoneTransform[]? Matched { get; init; }
+}
 
 /// <summary>AC8B80 post-step driver with a ragdoll-to-animation mapper.
 /// Keep one per driver. Supply physical body snapshots after integration.</summary>
-public sealed class RagdollRecovery(RagdollMapper mapper)
+public sealed class RagdollRecovery(RagdollMapper mapper, RagdollMapper? animationToRagdoll = null)
 {
     public RagdollCapture? Cache { get; set; }
     public Vector2 Fractions { get; set; }
@@ -19,7 +23,7 @@ public sealed class RagdollRecovery(RagdollMapper mapper)
     private static BoneTransform[] Model(RagdollCapture capture, BoneTransform root) =>
         capture.World.Select(b => RagdollMapper.Relative(root, b)).ToArray();
 
-    /// <summary>Enabled drive. Mode 2 requires unset matching indices.
+    /// <summary>Enabled drive. Supply the forward mapper for powered mode 2.
     /// Fractions are ordered rigid, powered (tracks 4 and 6).</summary>
     public RagdollInsertion Insert(ref RagdollDriveState state, RagdollBodies bodies,
         BoneTransform character, RagdollPose animation, Vector2 fractions, ModelMode mode)
@@ -28,9 +32,18 @@ public sealed class RagdollRecovery(RagdollMapper mapper)
             throw new InvalidOperationException("Use Release for an inactive drive.");
         if (mode.Mode != bodies.ModelMode)
             throw new ArgumentException("Body sampling and insertion modes disagree.");
+        BoneTransform[]? matched = null;
         if (mode is { Mode: 2, Bone0: not -1, Bone1: not -1, Bone2: not -1 } &&
             state.Powered && !state.PoseUsed && !state.AllKeyframed)
-            throw new NotSupportedException("Powered three-point alignment is not verified.");
+        {
+            if (animationToRagdoll == null || animationToRagdoll.TargetCount != mapper.SourceCount ||
+                animationToRagdoll.SourceCount != mapper.TargetCount)
+                throw new ArgumentException("Expected the animation-to-ragdoll mapper for powered mode 2.");
+            int a = mode.Bone0, b = mode.Bone1, c = mode.Bone2;
+            if ((uint)a >= mapper.SourceCount || (uint)b >= mapper.SourceCount || (uint)c >= mapper.SourceCount ||
+                a == b || a == c || b == c) throw new InvalidDataException("Invalid matching bones.");
+            matched = animationToRagdoll.Map(mapper.Complete(animation.Locals));
+        }
         Snapshot = null;
         Cache = bodies.Capture(character);
         var previous = Fractions;
@@ -38,6 +51,12 @@ public sealed class RagdollRecovery(RagdollMapper mapper)
         if (state.PoseUsed || state.AllKeyframed) return new(animation, [], [], null);
 
         var world = animation.World;
+        if (matched != null)
+        {
+            MatchPoints Points(BoneTransform[] p) => new(p[mode.Bone0].Translation, p[mode.Bone1].Translation,
+                p[mode.Bone2].Translation);
+            world = GetUp.Align(Points(matched), Points(Cache.World));
+        }
         if (mode.Mode == 4) world = Cache.Basis with { Scale = new Vector3(world.Scale.X) };
         var source = Model(Cache, world);
         var (mapped, local) = mapper.FromBodies(source, animation.Locals, false);
@@ -52,7 +71,7 @@ public sealed class RagdollRecovery(RagdollMapper mapper)
             local[i] = value with { Scale = animation.Locals[i].Scale };
         }
         state = state with { PoseUsed = true };
-        return new(animation with { World = world, Locals = local }, source, mapped, weight);
+        return new(animation with { World = world, Locals = local }, source, mapped, weight) { Matched = matched };
     }
 
     /// <summary>AC9DD0 snapshots once, before the duration test. The first

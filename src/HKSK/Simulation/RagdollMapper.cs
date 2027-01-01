@@ -216,6 +216,13 @@ public sealed class RagdollMapper
 
     public BoneTransform[] Map(ReadOnlySpan<BoneTransform> local) => MapModel(SourceModel(local), reference);
 
+    internal BoneTransform[] Complete(ReadOnlySpan<BoneTransform> prefix)
+    {
+        var current = reference.ToArray();
+        prefix.CopyTo(current);
+        return current;
+    }
+
     // AD8860 supplies the current animation locals for unmapped and
     // translation-locked bones, completing a short prefix with reference.
     internal (BoneTransform[] Model, BoneTransform[] Local) FromBodies(BoneTransform[] input,
@@ -234,9 +241,7 @@ public sealed class RagdollMapper
             if (ready.Contains(false))
                 throw new NotSupportedException("Release requires complete destination coverage.");
         }
-        var current = reference.ToArray();
-        prefix.CopyTo(current);
-        var result = MapModel(input, current);
+        var result = MapModel(input, Complete(prefix));
         var local = new BoneTransform[prefix.Length];
         for (int i = 0; i < local.Length; i++)
             local[i] = Relative(target[i] < 0 ? BoneTransform.Identity : result[target[i]], result[i]);
