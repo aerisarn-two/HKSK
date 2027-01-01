@@ -7750,6 +7750,102 @@ internal static class NativeComparison
         }
     }
 
+    private static void ToiLimitCases(JsonElement cases, Action<string, double, double, double> check)
+    {
+        foreach (var scene in cases.EnumerateArray())
+        {
+            int capacity = scene.GetProperty("capacity").GetInt32(), stop = scene.GetProperty("stop").GetInt32();
+            int fail = scene.GetProperty("fail").GetInt32(), solved = 0, attempt = 0, cursor = 0, id = 0;
+            var queue = new ToiQueue(capacity,1);
+            JsonElement events = default;
+            void Visit(string label,params float[] values)
+            {
+                var call = events[cursor++];
+                if (call[0].GetString() != label || call.GetArrayLength() != values.Length+1)
+                    throw new InvalidDataException($"TOI retry {attempt}: {label} vs {call}.");
+                for (int i = 0; i < values.Length; i++)
+                    check("10D5600 TOI visits",values[i],call[i+1].GetSingle(),0);
+            }
+            var listeners = new ContactListeners
+            {
+                World = [new(RemoveToi:(e,_) => Visit("cancel",e.Properties.Span[0],queue.Pending.Count))]
+            };
+            var pair = new ToiPair(new(new object(),0),new(new object(),0),listeners,false);
+            var tracks = scene.GetProperty("tracks").EnumerateArray().Select(part =>
+                part.EnumerateArray().Select(length =>
+                {
+                    var values = Enumerable.Range(id,length.GetInt32()).ToArray();
+                    id += values.Length;
+                    return values;
+                }).ToArray()).ToArray();
+            int[] active = Enumerable.Range(0,tracks.Length).ToArray();
+            bool Collide(ToiInterval interval)
+            {
+                var times = scene.GetProperty("times")[attempt];
+                // 10D5600 receives the step before issuing cancellation
+                // callbacks. Check the rebuilt interval independently.
+                var collision = events[attempt == 0 ? 0 : 1];
+                check("B6DCE7 TOI interval",interval.Start,collision[1].GetSingle(),0);
+                check("B6DCE7 TOI interval",interval.End,collision[2].GetSingle(),0);
+                check("B6DCE7 TOI interval",interval.Duration,collision[3].GetSingle(),0);
+                check("B6DCE7 TOI interval",interval.InverseDuration,collision[4].GetSingle(),0);
+                return interval.Visit<int,int>(() => active,(_,k) =>
+                {
+                    Visit("bounds",k);
+                    return attempt != 2 || fail != -2-k;
+                },() => { },(k,type) => tracks[k][2-type],(_,_,j) =>
+                {
+                    Visit("query",j);
+                    if (attempt == 2 && j == fail) return false;
+                    float time = times[j].GetSingle();
+                    if (time == -1) return true;
+                    var p = new byte[60];
+                    p[0] = (byte)(j+64*attempt);
+                    if (!queue.TryAdd(pair,time,-1,default,default,p)) Visit("full",queue.Pending.Count);
+                    return true;
+                });
+            }
+            foreach (var row in scene.GetProperty("rows").EnumerateArray())
+            {
+                events = row.GetProperty("events");
+                cursor = 0;
+                void Begin()
+                {
+                    if (events[cursor++][0].GetString() != "collision") throw new InvalidDataException("TOI retry start.");
+                }
+                if (attempt == 0)
+                {
+                    Begin();
+                    if (!Collide(new(1,1.125f))) throw new InvalidDataException("Unexpected initial query failure.");
+                }
+                else if (!queue.Interrupted || queue.Retry(1.125f,() =>
+                {
+                    Visit("refresh",queue.Pending.Count);
+                    Begin();
+                },Collide))
+                {
+                    queue.AdvanceUntil(1.09375f,1.125f,.125f,0,hit =>
+                    {
+                        Visit("resolve",hit.Contact.Properties.Span[0]);
+                        return ++solved != stop;
+                    });
+                }
+                var pending = row.GetProperty("pending");
+                if (cursor != events.GetArrayLength() || pending.GetArrayLength() != queue.Pending.Count)
+                    throw new InvalidDataException($"TOI retry counts at {attempt}.");
+                check("10D5B1C TOI status",queue.Interrupted ? 3 : 0,row.GetProperty("status").GetInt32(),0);
+                check("10D5B1C TOI status",queue.Current,row.GetProperty("current").GetSingle(),0);
+                check("10D5B1C TOI status",queue.Processed,row.GetProperty("count").GetInt32(),0);
+                for (int i = 0; i < queue.Pending.Count; i++)
+                {
+                    check("10D5B1C TOI status",queue.Pending[i].Time,pending[i][0].GetSingle(),0);
+                    check("10D5B1C TOI status",queue.Pending[i].Properties.Span[0],pending[i][1].GetInt32(),0);
+                }
+                attempt++;
+            }
+        }
+    }
+
     private static void SimpleToiCases(JsonElement cases, Action<string, double, double, double> check)
     {
         int seed = 0;
@@ -12042,6 +12138,7 @@ internal static class NativeComparison
         ToiQueueCases(data.GetProperty("toiQueues"), Check);
         ToiResponseCases(data.GetProperty("toiResponses"), Check);
         SimpleToiCases(data.GetProperty("simpleToi"), Check);
+        ToiLimitCases(data.GetProperty("toiLimits"), Check);
         RagdollManagerCases(data.GetProperty("ragdollLive"), Check);
         RagdollManagerCases(data.GetProperty("poweredLive"), Check);
         RagdollManagerCases(data.GetProperty("motorLive"), Check);
@@ -12561,7 +12658,7 @@ internal static class NativeComparison
         Console.WriteLine($"PE {data.GetProperty("sha256")}");
         foreach (var (key, stat) in stats)
             Console.WriteLine($"{key}: {stat.Count} comparisons, peak error {stat.Peak:G6}");
-        return stats.Count == (stock ? 1048 : 1026) && stats.All(s => s.Value.Count > 0 &&
+        return stats.Count == (stock ? 1051 : 1029) && stats.All(s => s.Value.Count > 0 &&
             s.Value.Peak < (s.Key == "composed clocks" ? 1e-5 : 2e-6)) ? 0 : 1;
     }
 

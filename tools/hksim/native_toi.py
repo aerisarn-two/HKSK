@@ -371,3 +371,142 @@ def simple(native, cases=128):
                        capacity=capacity,retained=get(sim+92,"I")[0]+1,
                        final=[motion_state(get,b+0x150) for b in bodies],cache=cache,
                        pending=[get(records+144*j,"f36xI") for j in range(get(sim+72,"I")[0])])
+
+
+def limits(native, cases=96):
+    """Run 10D5600 and 10D4310, including B6DCB0 retries. Isolate
+    track traversal with empty entity arrays and supplied C05D80 results.
+    Raise the global failure flag in a response or a retry query."""
+    u,base,put = native.u,native.base,native.movement.put
+    def get(p,fmt="Q"):
+        return struct.unpack("<"+fmt,u.mem_read(p,struct.calcsize("<"+fmt)))
+    w = 0x2180000
+    sim,inputs,stub,step = w+0x800,w+0xa00,w+0xc00,w+0xe00
+    table,records,entries,mgr = w+0x1000,w+0x4000,w+0x6000,w+0x9000
+    first,second = w+0xa000,w+0xa400
+    flag = base+0x3271428
+    def snapshot():
+        return dict(current=get(sim+36,"f")[0],status=get(sim+56,"I")[0],count=get(sim+104,"I")[0],
+                    pending=[get(records+144*j,"f36xI") for j in range(get(sim+72,"I")[0])],events=events)
+    def watch(u,at,size,_):
+        nonlocal solved
+        reg = u.reg_read
+        rcx = reg(x.UC_X86_REG_RCX)
+        rdx = reg(x.UC_X86_REG_RDX)
+        arg = reg(x.UC_X86_REG_R8)
+        if at == stub:
+            assert reg(x.UC_X86_REG_R8D)==0xf0323454 and rdx==1
+            assert bytes(u.mem_read(reg(x.UC_X86_REG_R9),20))==b"TOI event queue full"
+            events.append(["full",get(sim+72,"I")[0]])
+        elif at == stub+1:
+            assert get(rdx,"H")[0]==65535 and get(w+0xf8,"I")[0]==0
+            events.append(["cancel",get(get(rdx+8)[0],"I")[0],get(sim+72,"I")[0]])
+        elif at == base+0x10d70c0:
+            assert get(w+0xf8,"I")[0]==1
+            solved += 1
+            events.append(["resolve",get(arg+40,"I")[0]])
+            if solved == stop:
+                put(flag,"I",1)
+            u.reg_write(x.UC_X86_REG_RIP,stub+2)
+        elif at == base+0xc05d80:
+            j = (rcx-entries)//160
+            assert get(w+0xf8,"I")[0]==1 and rdx==inputs
+            assert get(arg+0x3030,"I")[0]==0x7f7fffee
+            assert get(arg+8)[0] == owners[j]
+            events.append(["query",j])
+            if attempt==2 and j==fail:
+                put(flag,"I",1)
+            elif times[attempt][j]!=-1:
+                put(arg+0x3030,"ff",times[attempt][j],-1)
+                put(arg+0x3050,"I15xB",j+64*attempt,0)
+            u.reg_write(x.UC_X86_REG_RIP,stub+2)
+        elif at == base+0x10d5600:
+            events.append(["collision",*get(rdx,"4f")])
+        elif at == base+0x10d4790:
+            assert arg==0 and get(w+0xf8,"I")[0]==1
+            k = parts.index(rdx)
+            events.append(["bounds",k])
+            if attempt==2 and fail== -2-k:
+                put(flag,"I",1)
+        else:
+            assert at==base+0xb57a30 and rdx==0 and arg==1
+            events.append(["refresh",get(sim+72,"I")[0]])
+    with ExitStack() as stack:
+        for address,size in ((w,0x10000),(base+0x3271000,4096)):
+            u.mem_map(address,size)
+            stack.callback(u.mem_unmap,address,size)
+        for r,value in ((0x325a808,w+0xf000),(0x325a898,stub+16)):
+            stack.callback(u.mem_write,base+r,bytes(u.mem_read(base+r,8)))
+            put(base+r,"Q",value)
+        stack.callback(u.reg_write,x.UC_X86_REG_GS_BASE,u.reg_read(x.UC_X86_REG_GS_BASE))
+        u.reg_write(x.UC_X86_REG_GS_BASE,w+0xf100)
+        u.mem_write(stub,b"\xc3"*4)
+        put(stub+16,"Q",stub+32)
+        put(stub+56,"Q",stub)
+        put(stub+80,"Q",stub+96)
+        put(stub+96,"Q",stub+3)
+        put(stub+136,"Q",stub+1)
+        put(stub+152,"Q",stub+80)
+        put(w+0x258,"QI",stub+152,1)
+        put(w+0x288,"Q",w+0xf200)
+        put(w+16,"Q",sim)
+        put(w+0xc8,"Q8xQ",inputs,table)
+        put(w+0x3d4,"I8xf",4,.25)
+        put(inputs,"Q",table)
+        put(table+0x2820,"I",1)
+        put(sim,"Q16xQ",base+0x1a96198,w)
+        put(mgr,"Q",base+0x19f6168)
+        put(mgr+24,"Q",w)
+        put(mgr+0xa0,"QQ",first,second)
+        for body in (first,second):
+            put(body+16,"Q",w)
+            put(body+64,"b",-32)
+            put(body+0x160,"B",3)
+        for at in (stub,stub+1,base+0x10d70c0,base+0xc05d80,base+0x10d5600,base+0x10d4790,base+0xb57a30):
+            stack.callback(u.hook_del,u.hook_add(UC_HOOK_CODE,watch,begin=at,end=at))
+        for seed in range(cases):
+            rng = random.Random(0x10d5be0+seed)
+            capacity = (0,1,2,4,7,9,16,24)[seed%8]
+            stop = 1+seed//8%3
+            fail = rng.randrange(6) if seed//8%2 else -1
+            parts = [w+0xb000+k*0x400 for k in range(1+seed%3)]
+            if seed//8%4==3:
+                fail = -2-seed%len(parts)
+            put(w+64,"QI",w+0x500,len(parts))
+            put(w+0x500,"Q"*len(parts),*parts)
+            owners,tracks = [],[]
+            for k,part in enumerate(parts):
+                put(part+0x60,"QI",part,0)
+                lengths = [rng.randrange(6,11),rng.randrange(5)]
+                tracks.append(lengths)
+                for n,off,kind in zip(lengths,(0x98,0x78),(2,1)):
+                    sectors = (n+5)//6
+                    addr = part+256+kind*32
+                    put(part+off,"HB5xQI",160*((n-1)%6+1),kind,addr,sectors)
+                    for j in range(sectors):
+                        put(addr+j*8,"Q",entries+160*(len(owners)+6*j))
+                    for j in range(n):
+                        p = entries+160*len(owners)
+                        put(p,"4B4xQB7xQQ",4,10,0,160,mgr,3,first+32,second+32)
+                        owners.append(part)
+            times = [[1+rng.randrange(9)/64 if rng.randrange(6) else -1 for _ in owners] for _ in range(4)]
+            put(sim+36,"5fI",1,1.125,.125,1.09375,0,0)
+            put(sim+64,"QII",records,0,0x80000000|capacity)
+            put(sim+104,"I",0)
+            put(step,"4f",1,1.125,.125,8)
+            attempt,solved,events = 0,0,[]
+            put(flag,"I",0)
+            native.call(0x10d5600,sim,step,limit=500000)
+            rows = [snapshot()]
+            for attempt in range(1,4):
+                events = []
+                put(flag,"I",0)
+                native.call(0x10d4310,sim,limit=500000)
+                assert get(w+0xf8,"I")[0]==0 and get(sim+56,"I")[0]==u.reg_read(x.UC_X86_REG_EAX)
+                rows.append(snapshot())
+                if not rows[-1]["status"]: break
+                for j,t in enumerate(times[attempt+1]):
+                    if t!=-1 and t<rows[-1]["current"]:
+                        times[attempt+1][j]=rows[-1]["current"]
+            assert not rows[-1]["status"]
+            yield dict(capacity=capacity,stop=stop,fail=fail,tracks=tracks,times=times,rows=rows)

@@ -170,6 +170,7 @@ class Native:
                                             ("hkpContinuousSimulation", 0x1a96198, 6, 0x10d4310),
                                             ("hkpSimulation", 0x19f4930, 18, 0xb53100),
                                             ("hkpContinuousSimulation", 0x1a96198, 18, 0x10d4610),
+                                            ("hkpContinuousSimulation", 0x1a96198, 17, 0x10d5600),
                                             ("hkpKeyframedRigidMotion", 0x19eb528, 16, 0xb4f5d0),
                                             ("hkpKeyframedRigidMotion", 0x19eb528, 17, 0xb4f5f0),
                                             ("hkpBoxMotion", 0x19eb900, 16, 0xb4f5d0),
@@ -698,6 +699,9 @@ class Native:
                            (0x104b08f, 0xb6ac60), (0x10d4375, 0xb5c350),
                            (0x10d5b11, 0x10d6020), (0x10d62dc, 0x10d6d90),
                            (0x10d431d, 0x10d59b0), (0x10d6e6a, 0xc02dc0), (0x10d6e79, 0xb7f200),
+                           (0x10d5c0f, 0xaa6e90), (0x10d5c20, 0xaaf000), (0x10d5c5b, 0xaaeed0),
+                           (0x10d5a45, 0xb6dcb0), (0xb6dcc3, 0xb57a30), (0x10d574c, 0x10d4790),
+                           (0x10d57f9, 0x10d5280), (0x10d53f5, 0xc05d80), (0x10d5449, 0x10d5be0),
                            (0xb7f23e, 0xc07070), (0xb7db90, 0xb6c9a0), (0xb7dba7, 0xb68c30),
                            (0xb7dbbe, 0xb68c30), (0x10d6522, 0xc03870), (0x10d65f7, 0xc05d80),
                            (0x10d664c, 0x10d5be0), (0x10d6666, 0xaa6960), (0x10d6673, 0xaa26b0),
@@ -1042,7 +1046,7 @@ class Native:
                        (0x19cf000, 0x19d1000), (0x19d3000, 0x19d4000), (0xcd000, 0xce000),
                        (0x325c000, 0x325d000), (0x325f000, 0x3260000), (0x3270000, 0x3271000),
                        (0x17c9000, 0x17ca000),
-                       (0xaad000, 0xaaf000), (0xab5000, 0xab6000), (0x17f7000, 0x17f8000),
+                       (0xaac000, 0xab0000), (0xab5000, 0xab6000), (0x17f7000, 0x17f8000),
                        (0x1986000, 0x1987000), (0x1812000, 0x1813000),
                        (0x3260000, 0x3261000), (0xaaa000, 0xaac000),
                        (0x3266000, 0x3268000), (0xbdd000, 0xbdf000),
@@ -1387,10 +1391,11 @@ def collect(native, args, output):
     from native_registration import registrations, world_clocks
     result["worldClocks"] = list(world_clocks(native))
     result["rebasedClocks"] = list(world_clocks(native,rebase=True))
-    from native_toi import queues, responses as toi_responses, simple as simple_toi
+    from native_toi import queues, responses as toi_responses, simple as simple_toi, limits as toi_limits
     result["toiQueues"] = list(queues(native))
     result["toiResponses"] = list(toi_responses(native))
     result["simpleToi"] = list(simple_toi(native))
+    result["toiLimits"] = list(toi_limits(native))
     result["ragdollRegistration"] = list(registrations(native))
     result["ragdollLive"] = list(synced(native, ragdoll=True, managed=True, registration=True))
     result["poweredLive"] = list(synced(native, ragdoll=True, managed=True, powered=True))

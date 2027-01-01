@@ -56,14 +56,45 @@ public readonly record struct ToiResolution(ToiEvent Contact, float Rotation, fl
     public float InverseDuration => Duration == 0 ? 0 : 1 / Duration;
 }
 
-/// <summary>Serial hkpContinuousSimulation +40. Supply actual collision
-/// outputs and the accepted-event handler; no allocation or failure path.</summary>
+/// <summary>10D5600 collision input, also rebuilt by B6DCB0 on retry.</summary>
+public readonly record struct ToiInterval(float Start, float End)
+{
+    public float Duration => End-Start;
+    public float InverseDuration => Duration == 0 ? 0 : 1/Duration;
+
+    /// <summary>Visit all active bounds before obtaining fresh active
+    /// slots for 10D5280. Each island supplies type 2 (+98), then type 1
+    /// (+78) in sector order. Return false on a failed agent query.</summary>
+    public bool Visit<TIsland,TAgent>(Func<IReadOnlyList<TIsland>> active, Func<ToiInterval,TIsland,bool> bounds,
+        Action finishBounds, Func<TIsland,int,IReadOnlyList<TAgent>> track, Func<ToiInterval,TIsland,TAgent,bool> query)
+    {
+        var islands = active();
+        bool success = true;
+        for (int i = 0; i < islands.Count && success; i++)
+            success = bounds(this,islands[i]);
+        finishBounds();
+        if (!success) return false;
+        islands = active();
+        for (int i = 0; i < islands.Count; i++)
+        {
+            var island = islands[i];
+            for (int type = 2; type >= 1; type--)
+                foreach (var agent in track(island,type))
+                    if (!query(this,island,agent)) return false;
+        }
+        return true;
+    }
+}
+
+/// <summary>Serial hkpContinuousSimulation +40. Supply collision
+/// outputs and the accepted-event handler.</summary>
 public sealed class ToiQueue
 {
     private readonly List<ToiEvent> pending;
     public IReadOnlyList<ToiEvent> Pending => pending;
     public int Processed { get; private set; }
     public float Current { get; private set; }
+    public bool Interrupted { get; private set; }
 
     public ToiQueue(int capacity, float current)
     {
@@ -74,11 +105,19 @@ public sealed class ToiQueue
 
     public void Add(ToiPair pair, float time, float speed, Vector4 position, Vector4 normal, ReadOnlySpan<byte> properties)
     {
-        if (pending.Count == pending.Capacity)
-            throw new NotSupportedException("The continuous event array is full.");
+        if (!TryAdd(pair,time,speed,position,normal,properties))
+            throw new InvalidOperationException("The continuous event array is full.");
+    }
+
+    /// <summary>10D5BE0 returns without growing or replacing any entry
+    /// on overflow. False corresponds to warning F0323454.</summary>
+    public bool TryAdd(ToiPair pair, float time, float speed, Vector4 position, Vector4 normal, ReadOnlySpan<byte> properties)
+    {
+        if (pending.Count == pending.Capacity) return false;
         if (!float.IsFinite(time) || !float.IsFinite(speed) || properties.Length != 60)
             throw new ArgumentException("Expected a finite TOI and speed and 60 property bytes.");
         pending.Add(new(pair,time,speed,position,normal,properties));
+        return true;
     }
 
     /// <summary>10D4610, after all active agent tracks have shifted.</summary>
@@ -133,6 +172,16 @@ public sealed class ToiQueue
     /// The handler runs after removal, with Current at the event time.</summary>
     public void Advance(float horizon, float discrete, float delta, float rotation, Action<ToiResolution> resolve)
     {
+        ArgumentNullException.ThrowIfNull(resolve);
+        AdvanceUntil(horizon,discrete,delta,rotation,hit => { resolve(hit); return true; });
+    }
+
+    /// <summary>Return false from resolve to signal +3271428 == 1.
+    /// The interrupted response has already been counted and removed.
+    /// Call Retry before resuming the horizon drain.</summary>
+    public bool AdvanceUntil(float horizon, float discrete, float delta, float rotation, Func<ToiResolution,bool> resolve)
+    {
+        if (Interrupted) throw new InvalidOperationException("Retry the interrupted collision pass first.");
         if (!(Current <= horizon && horizon <= discrete && float.IsFinite(discrete) && delta > 0 && float.IsFinite(delta)))
             throw new ArgumentException("Expected ordered continuous times and a positive fixed delta.");
         ArgumentNullException.ThrowIfNull(resolve);
@@ -146,9 +195,32 @@ public sealed class ToiQueue
             Remove(slot);
             if (e.Pair.Head == ImpactAtom.Ignore || (e.Flags&8) != 0) continue;
             Current = e.Time;
-            resolve(new(e,response.Rotation,discrete,delta));
+            bool success = resolve(new(e,response.Rotation,discrete,delta));
             Processed++;
+            if (!success)
+            {
+                Interrupted = true;
+                return false;
+            }
         }
         Current = horizon;
+        return true;
+    }
+
+    /// <summary>B6DCB0 for status 3. Supply the world filter refresh
+    /// and collision pass. Partial outputs from a failed retry remain
+    /// pending until the next retry.</summary>
+    public bool Retry(float discrete, Action refresh, Func<ToiInterval,bool> collide)
+    {
+        if (!Interrupted) throw new InvalidOperationException("No interrupted response.");
+        if (!(Current <= discrete && float.IsFinite(discrete))) throw new ArgumentOutOfRangeException(nameof(discrete));
+        ArgumentNullException.ThrowIfNull(collide);
+        refresh();
+        // 10D5670 leaves the full count visible during every callback.
+        for (int i = pending.Count-1; i >= 0; i--)
+            pending[i].Pair.Listeners.RemoveToi(pending[i]);
+        pending.Clear();
+        Interrupted = !collide(new(Current,discrete));
+        return !Interrupted;
     }
 }
