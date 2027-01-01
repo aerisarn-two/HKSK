@@ -169,6 +169,22 @@ public sealed class ToiQueue
     internal void Cancel(object handle, object? other = null) =>
         CancelWhere(h => ReferenceEquals(h,handle) || ReferenceEquals(h,other));
 
+    // 10D5F40 (one moved body) visits forward and tests the replacement
+    // immediately. Removal listeners still see the current record.
+    internal void CancelMoved(object handle)
+    {
+        for (int i = 0; i < pending.Count;)
+        {
+            var e = pending[i];
+            if (ReferenceEquals(e.Pair.First.Handle,handle) || ReferenceEquals(e.Pair.Second.Handle,handle))
+            {
+                e.Pair.Listeners.RemoveToi(e);
+                Remove(i);
+            }
+            else i++;
+        }
+    }
+
     private void CancelWhere(Func<object,bool> selected)
     {
         for (int i = pending.Count-1; i >= 0; i--)

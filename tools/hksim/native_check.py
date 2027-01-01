@@ -174,6 +174,8 @@ class Native:
                                             ("hkpSimpleConstraintContactMgr", 0x19f6168, 8, 0xb7db50),
                                             ("hkpSimulation", 0x19f4930, 3, 0xb6cd40),
                                             ("hkpSimulation", 0x19f4930, 6, 0xb6d0a0),
+                                            ("hkpSimulation", 0x19f4930, 12, 0xb6da60),
+                                            ("hkpContinuousSimulation", 0x1a96198, 12, 0x10d4650),
                                             ("hkpContinuousSimulation", 0x1a96198, 6, 0x10d4310),
                                             ("hkpContinuousSimulation", 0x1a96198, 3, 0xb6cd40),
                                             ("hkpContinuousSimulation", 0x1a96198, 5, 0xb6cee0),
@@ -843,6 +845,10 @@ class Native:
                            (0xac9b0b, 0xbecaa0), (0xac9bbf, 0xac9010), (0xac9bda, 0xac9090),
                            (0xac9c0a, 0xbf45a0), (0xac9ccb, 0xbf4310), (0xac9ce7, 0xbf4310),
                            (0xbf44fd, 0xb4cef0), (0xbf494d, 0xb4cef0), (0xb4dd05, 0xb5c280),
+                           (0xb4dd58, 0xb6d390), (0xb4dd65, 0xb4b240), (0xb4ddc6, 0xb5c3e0),
+                           (0x10d4675, 0xb6da60), (0x10d4697, 0x10d5f40), (0xb6da92, 0xb6e8f0),
+                           (0xb6daa3, 0xb67eb0), (0xb6eafa, 0xc07070), (0xb6f2d6, 0xc07070),
+                           (0xb6d5ef, 0xb67210),
                            (0xc0309e, 0xaa3f40),
                            (0xbcae1f, 0xac6cb0), (0xbcae39, 0xac6cb0), (0xac6f73, 0xac6b60),
                            (0xac6f89, 0xaca000), (0xaca0d4, 0xbf3ed0), (0xaca0e5, 0xbf3c40),
@@ -1466,6 +1472,7 @@ def collect(native, args, output):
     result["toiResponses"] = list(toi_responses(native))
     result["toiSeparating"] = list(toi_responses(native,separating=True))
     result["simpleToi"] = list(simple_toi(native))
+    result["movedToi"] = list(simple_toi(native,moved=True))
     from native_full_toi import full
     result["fullToi"] = list(full(native))
     result["detachedToi"] = list(full(native,512,detach=True))

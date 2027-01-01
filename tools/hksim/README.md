@@ -3341,6 +3341,16 @@ deactivation disabled. The same `IslandMotion` survives both conversions.
 Untargeted bodies retain velocity between substeps. This sequence stops
 before the outer frame's velocity clear.
 
+After an external transform write to an awake primitive, call
+`ApplyMoved` directly or dispatch queued `Moved` requests to it. Supply
+the current motion, `MotionRadius` and the continuous world's `ToiQueue`
+(null for discrete). Both paths invalidate each slot-10/12 link twice
+and invalidate the cached integer box. `10D5F40` cancels matching TOIs
+**forward**, rechecking the swapped tail at the same slot. `B6D390`
+then publishes a one-body batch using the current keys even in a
+continuous world. Handle publication and the optional flush externally.
+This path assumes stable links and no new crossings.
+
 Retain a `RagdollHierarchy` for each initialized rigid controller.
 Supply current body origins, local centers of mass, end-of-sweep
 motions, expanded controls and optional gains in **body order**.
@@ -5000,6 +5010,7 @@ in memory for comparisons that use several groups together.
 | `B7DCF0`, `B6F2F0`, `B8A870`, `C27CE0` | [Continuous impact response](native_toi.py): 2,048 events, 1,205 sliding, 900 breaches and 52 two-body selections. Both mixed speeds and final velocities exact, including 943 extrapolated sweeps and 1,025 restitution bytes at or below 38. |
 | `C27D47`, `C27D56`, `B6F414` | [Nonnegative event speeds](native_toi.py): 2,048 additional responses, 256 zero speeds, 64 exact equalities, 524 early returns and 73 negative normal impulses. Impulses, velocities, mixed speeds and body selections exact. |
 | `10D4310`, `10D6D90`, `B7DB50`, `10D63D0`, `10D6810` | [Simple TOI](native_toi.py): 128 worlds, 2,049 initial events, 625 freezes, 141 breaches, 3,753 invalidations and 4,863 removal callbacks. 418 immediate visits produced 232 supplied replacements. 598 retains/releases, 17 table growths, 2,424 deferred visits, 544 pending events and 1,152 final motions exact. |
+| `B4DD41`, `B6E8F0`, `10D5F40`, `B6D6C0` | [Moved bodies](native_toi.py): 64 discrete and 64 continuous worlds, 381 resets (190 queued), 4,444 invalidations, 424 cancelled events, 1,272 removal callbacks and 602 survivors. Reversing the scan changed removal order in all continuous worlds and survivor order in 59. Supplied links, active boxes and a sweep accepting the encoded bounds without crossings. |
 | `10D70C0`, `11075D0`, `B894B0`, `10D7A70`, `B8A530`, `10D9820` | [Full TOI without constraints](native_full_toi.py): 1,024 horizon drains, 322 breaches, 648 single and 54 double selections. 756 reintegrations and primitive refits, 1,458 pending cancellations, 64 supplied bounds failures and 638 immediate empty queries. Workspace partitions, velocities, sweeps, queue and release order exact. Supplied TLS allocation. |
 | `10D76F1`, `10D4790`, `C0B130`, `10D4CBF` | Same impacts through 702 broadphase batches. 677 reservation checks, 133 supplied refusals, 1,086 dispatched removals and 861 additions. 121 refusals still reached immediate recollision. Expanded keys, endpoints, pair lists, reservation sizes and dispatch order exact. |
 | `10D7588`, `10D7694`, `10D76B3`, `10D7736` | [Membership at release](native_full_toi.py): 512 drains, 366 retained endpoints, 178 dropped before bounds. 183 surviving batches and 162 immediate queries. Reference counts and order exact. World membership changes injected at workspace release. |

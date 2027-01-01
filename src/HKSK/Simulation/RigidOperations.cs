@@ -16,6 +16,18 @@ public sealed record RigidServices<T>(Func<T,bool> InWorld, Action<RigidRequest<
     public Action<T>? Releasing { get; init; }
 }
 
+/// <summary>Operation 23 on an attached primitive. Supply the continuous
+/// world's queue, or null in discrete simulation. Publish receives the
+/// unexpanded bounds batch before the optional world flush.</summary>
+public sealed record MovedServices<T>(float Tolerance, Func<T,FreeMotion> Motion, Action<T,BodyRefit> Publish)
+    where T : class
+{
+    public ToiQueue? Continuous { get; init; }
+    public Action<RigidAgent<T>>? Invalidated { get; init; }
+    public Action<T>? BoundsInvalidated { get; init; }
+    public Action? Flush { get; init; }
+}
+
 public sealed partial class RigidIslands<T>
 {
     private List<RigidRequest<T>> requests = new(1);
@@ -25,6 +37,32 @@ public sealed partial class RigidIslands<T>
     /// <summary>World +F0. A recursive drain bypasses B5C3E0 so this
     /// can remain positive even when Pending is zero.</summary>
     public int OperationCount { get; private set; }
+
+    /// <summary>B4DCD0 after the caller has written the transform. For a
+    /// locked world queue Moved and call this at dispatch. Active bodies
+    /// with slot-10/12 links, no changes to link membership in callbacks.</summary>
+    public void ApplyMoved(T body, MovedServices<T> services)
+    {
+        var collidable = agents.Collidable(body);
+        var links = agents.Links(body);
+        if ((Owner(body).Flags32&12) == 0 || collidable.MotionRadius is not float radius ||
+            links.Any(link => link.Route.Slot is not (10 or 12)))
+            throw new NotSupportedException("Expected an awake primitive with motion radius and slot-10/12 links.");
+        // B6E8F0 calls C07070 itself, then its B6F2D0 callback repeats
+        // the invalidation. Do not clear the simplex or contact history.
+        foreach (var link in links)
+            for (int i = 0; i < 2; i++)
+            {
+                if (link.Route.Command == 4) link.SetSeparation(-1,default);
+                services.Invalidated?.Invoke(link);
+            }
+        services.BoundsInvalidated?.Invoke(body);
+        services.Continuous?.CancelMoved(body);
+        var motion = services.Motion(body);
+        var bounds = collidable.Geometry.Bounds(motion.Frame.Current,services.Tolerance*.5f);
+        services.Publish(body,BodyRefit.Create(motion,bounds,radius,services.Tolerance));
+        services.Flush?.Invoke();
+    }
 
     private void ReserveRequest()
     {

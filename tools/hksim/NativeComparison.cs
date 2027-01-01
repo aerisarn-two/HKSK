@@ -9078,6 +9078,7 @@ internal static class NativeComparison
         int seed = 0;
         foreach (var scene in cases.EnumerateArray())
         {
+            bool moved = scene.TryGetProperty("order",out var order);
             var agents = new RigidAgents<object>(new SkyrimCollisionFilter(),true);
             object island = new();
             var handles = scene.GetProperty("ids").EnumerateArray().Select(id => new ToiBody(new object(),id.GetUInt32())).ToArray();
@@ -9088,8 +9089,10 @@ internal static class NativeComparison
                 int k = i;
                 agents.Register(handles[i].Handle,new(island,4,scene.GetProperty("qualities")[i].GetByte(),
                     new(4,.05f,Vector3.One),() => motions[k].Frame.Current)
-                    { Fixed = i >= 7, EntityId = handles[i].EntityId });
+                    { Fixed = i >= 7, EntityId = handles[i].EntityId, MotionRadius = moved ? .75f : null });
             }
+            var world = new RigidIslands<object>(agents);
+            if (moved) world.Add(island,handles.Take(7).Select(b => b.Handle),default,flags32:5);
             var track = agents.Track(island);
             foreach (var pair in scene.GetProperty("pairs").EnumerateArray())
             {
@@ -9103,7 +9106,7 @@ internal static class NativeComparison
                 var call = calls[cursor++];
                 if (call[0].GetString() != label || source != (call.GetArrayLength()==3 ? call[2].GetInt32() : (int?)null))
                     throw new InvalidDataException($"Simple TOI {seed}:{cursor} {label} {id} {source} vs {call}.");
-                check("10D4310 TOI visits",id,call[1].GetInt32(),0);
+                check(moved ? "B4DD41 moved visits" : "10D4310 TOI visits",id,call[1].GetInt32(),0);
             }
             var listener = new ContactListener(Confirm:r => Visit("confirm",r.Contact.Properties.Span[0],r.Source),
                 RemoveToi:(e,s) => Visit("remove",e.Properties.Span[0],s));
@@ -9138,7 +9141,52 @@ internal static class NativeComparison
                 Invalidated = link => Visit("invalidate",link.TrackIndex),
                 ReferenceChanged = (body,add) => Visit(add ? "retain" : "release",indices[body])
             };
-            pass.Advance(1.09375f,1.125f,.125f,.25f,(link,early) =>
+            if (moved)
+            {
+                bool continuous = scene.GetProperty("continuous").GetBoolean();
+                int batch = 0;
+                var services = new MovedServices<object>(.0625f,b => motions[indices[b]],(b,refit) =>
+                {
+                    Visit("refit",indices[b]);
+                    var expected = scene.GetProperty("bounds")[batch++];
+                    Span<int> keys = stackalloc int[6];
+                    Span<byte> deltas = stackalloc byte[6];
+                    refit.Encode(new(new(16),new(16.00003f),new(67104768)),keys,deltas,out int shift);
+                    for (int j = 0; j < 6; j++)
+                    {
+                        int k = j < 3 ? j : j+4;
+                        check("B6D6C0 moved keys",keys[j],expected[k].GetInt32(),0);
+                        check("B6D6C0 moved expansion",deltas[j],expected[k+3].GetByte(),0);
+                    }
+                    check("B6D6C0 moved expansion",shift,expected[6].GetByte(),0);
+                })
+                {
+                    Continuous = continuous ? queue : null,
+                    Invalidated = link => Visit("invalidate",link.TrackIndex),
+                    BoundsInvalidated = b => { if (continuous) Visit("cancel",indices[b]); },
+                    Flush = () => Visit("flush",0)
+                };
+                void Move(object body)
+                {
+                    Visit("reset",indices[body]);
+                    world.ApplyMoved(body,services);
+                }
+                foreach (var item in order.EnumerateArray())
+                {
+                    var body = handles[item.GetInt32()].Handle;
+                    if (scene.GetProperty("locked").GetInt32() == 0) Move(body);
+                    else
+                    {
+                        world.QueueBody(new(RigidRequestKind.Moved,body));
+                        Visit("retain",indices[body]);
+                    }
+                }
+                world.Drain(services:new(_ => true,r => Move(r.Body))
+                    { Releasing = b => Visit("release",indices[b]) });
+                if (batch != order.GetArrayLength() || handles.Any(b => world.Retained(b.Handle) != 0))
+                    throw new InvalidDataException("Moved body lifetime.");
+            }
+            else pass.Advance(1.09375f,1.125f,.125f,.25f,(link,early) =>
             {
                 int j = link.TrackIndex;
                 Visit(early ? "early" : "late",j);
@@ -14179,6 +14227,7 @@ internal static class NativeComparison
         FullToiCases(data.GetProperty("mixedToi"), Check);
         FullToiCases(data.GetProperty("islandBudgets"), Check);
         SimpleToiCases(data.GetProperty("simpleToi"), Check);
+        SimpleToiCases(data.GetProperty("movedToi"), Check);
         ToiLimitCases(data.GetProperty("toiLimits"), Check);
         ToiFrameCases(data.GetProperty("toiFrames"), Check);
         ToiFrameCases(data.GetProperty("memoryFrames"), Check);
@@ -14728,7 +14777,7 @@ internal static class NativeComparison
         Console.WriteLine($"PE {data.GetProperty("sha256")}");
         foreach (var (key, stat) in stats)
             Console.WriteLine($"{key}: {stat.Count} comparisons, peak error {stat.Peak:G6}");
-        return stats.Count == (stock ? 1190 : 1168) && stats.All(s => s.Value.Count > 0 &&
+        return stats.Count == (stock ? 1193 : 1171) && stats.All(s => s.Value.Count > 0 &&
             s.Value.Peak < (s.Key == "composed clocks" ? 1e-5 : 2e-6)) ? 0 : 1;
     }
 

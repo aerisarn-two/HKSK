@@ -226,7 +226,7 @@ def responses(native, cases=2048, separating=False):
             yield row
 
 
-def simple(native, cases=128):
+def simple(native, cases=128, moved=False):
     """10D4310 with real simple responses, removal notices and both
     recollision passes. Supply C05D80 outputs, retaining native enqueue."""
     from native_linear import dispatcher
@@ -253,7 +253,7 @@ def simple(native, cases=128):
             assert depth == 1
             calls.append(["confirm",get(get(b+48)[0],"I")[0],get(b,"I")[0]])
         elif at == stub+1:
-            assert depth == 2 and get(b,"H")[0]==65535
+            assert depth == (1 if moved else 2) and get(b,"H")[0]==65535
             prop,left,right,source,mgr,owner = get(b+8,"6Q")
             j = get(prop,"I")[0]
             assert (left,right) == get(mgr+0xa0,"QQ") and owner==island
@@ -265,6 +265,25 @@ def simple(native, cases=128):
             calls.append(["freeze",bodies.index(a)])
         elif at == base+0xc07070:
             calls.append(["invalidate",(a-entries)//160])
+        elif moved and at in (base+0xaa2af0,base+0xaa2b50):
+            u.reg_write(x.UC_X86_REG_RIP,STUB+8)
+        elif moved and at==base+0xb6da60:
+            i = bodies.index(get(b)[0])
+            assert depth==1 and reg(x.UC_X86_REG_R8D)==1 and get(reg(x.UC_X86_REG_RSP)+40,"I")[0]==7
+            calls.append(["reset",i])
+        elif moved and at==base+0x10d5f40:
+            assert get(b+0x50,"I12xI")==(1,0)
+            calls.append(["cancel",bodies.index(b)])
+        elif moved and at==stub+3:
+            assert depth==1 and reg(x.UC_X86_REG_R9D)==1
+            i = bodies.index(get(b)[0]-0x44)
+            ptr = reg(x.UC_X86_REG_R8)
+            assert u.mem_read(ptr,32)==u.mem_read(bodies[i]+0x50,32)
+            calls.append(["refit",i])
+            bounds.append(get(ptr,"3I4B3I3B"))
+        elif moved and at==stub+4:
+            assert depth==1 and b==0
+            calls.append(["flush",0])
         elif at == base+0xaa26b0:
             if a in bodies:
                 calls.append(["retain",bodies.index(a)])
@@ -313,11 +332,31 @@ def simple(native, cases=128):
         put(inputs,"Q",table)
         put(island+0x68,"I",7)
         put(sim,"Q16xQ",base+0x1a96198,w)
+        if moved:
+            # Operation 23: real reset, removal and discrete bounds update.
+            # The sweep endpoint consumes the batch but emits no crossings.
+            queue = w+0xe800
+            put(w+0xf010,"Q",0x100000)
+            put(w+0xe8,"Q",queue)
+            put(w+0x88,"QQ",stub+128,stub+128)
+            put(stub+128,"Q",stub+144)
+            put(stub+144+0x60,"Q",stub+3)
+            put(stub+144+0x28,"Q",stub+4)
+            u.mem_write(stub+3,b"\xc3\xc3")
+            put(inputs+16,"f",.0625)
+            for j,f in enumerate((16,16.00003,67104768)):
+                put(inputs+48+16*j,"4f",f,f,f,0)
+            for at in (stub+3,stub+4,*(base+r for r in (0xaa2af0,0xaa2b50,0xb6da60,0x10d5f40))):
+                stack.callback(u.hook_del,u.hook_add(UC_HOOK_CODE,watch,begin=at,end=at))
         for at in (stub,stub+1,base+0xb6c6b0,base+0xb7f200,base+0xc07070,base+0xaa26b0,
                    base+0xaa2770,base+0xc05d80,base+0x10d70c0):
             stack.callback(u.hook_del,u.hook_add(UC_HOOK_CODE,watch,begin=at,end=at))
         for seed in range(cases):
             rng = random.Random(0x10d6d90+seed)
+            calls = []
+            continuous = not moved or seed%4<2
+            if moved:
+                put(sim,"Q",base+(0x1a96198 if continuous else 0x19f4930))
             put(STUB+32,"Q",native.machine_scratch)
             put(sim+36,"5fI",1,1.125,.125,1.09375,0,0)
             put(sim+64,"QII",records,0,0x80000030)
@@ -337,6 +376,12 @@ def simple(native, cases=128):
                 put(b+0xfc,"H",i)
                 put(b+0x130,"Q4xI",island if i<7 else island+128,ids[i])
                 put(b+0x290,"QH",stub+88,1)
+                if moved:
+                    put(island+0x32,"B",5)
+                    put(b+0x20,"Q",b+0x300)
+                    put(b+0x30,"Q",b+0x170)
+                    put(b+0x210,"f",.75)
+                    put(b+0x300,"Q16xI4xf12x3f",base+0x19e6e00,4,.05,1,1,1)
                 m = b+0x150
                 fixed = i>=7
                 put(m,"Q8xB",base+(0x19eb738 if fixed else 0x19eb900),5 if fixed else 3)
@@ -368,7 +413,7 @@ def simple(native, cases=128):
                 put(entry+40,"f4x4f",1.125,1,2,3,4)
                 links[i].append((entry,b+32))
                 links[k].append((entry,a+32))
-                if quality==1: continue
+                if quality==1 or not continuous: continue
                 t = 1+rng.randrange(9)/64 if quality==2 else 1.109375
                 emit(output,j,t)
                 native.call(0x10d5be0,sim,output,entry)
@@ -379,15 +424,31 @@ def simple(native, cases=128):
                 for j,pair in enumerate(row):
                     put(addr+16*j,"QQ",*pair)
             calls = []
-            native.call(0x10d4310,sim,limit=500000)
-            assert not u.reg_read(x.UC_X86_REG_EAX) and get(w+0xf8,"I")[0]==0
+            extra = {}
+            if moved:
+                order = [rng.randrange(7) for _ in range(1+seed%5)]
+                locked = seed%2
+                bounds = []
+                put(queue,"QIIQ",queue+0x80,0,0x80000008,w)
+                put(w+0xf8,"I",locked)
+                for i in order:
+                    native.call(0xb4dcd0,bodies[i],limit=500000)
+                if locked:
+                    put(w+0xf8,"I",0)
+                    native.call(0xb5c3e0,w,limit=1000000)
+                assert not get(queue+8,"I")[0] and not get(w+0xf0,"I")[0] and len(bounds)==len(order)
+                extra.update(order=order,locked=locked,bounds=bounds,continuous=continuous)
+            else:
+                native.call(0x10d4310,sim,limit=500000)
+                assert not u.reg_read(x.UC_X86_REG_EAX)
+            assert get(w+0xf8,"I")[0]==0
             assert all(get(b+10,"H")[0]==2 for b in bodies)
             assert not get(sim+88,"I")[0]&0x7fffffff
             cache = [get(entries+j*160+40,"f4x4f") for j in range(len(pairs))]
             yield dict(ids=ids,qualities=qualities,initial=initial,pairs=pairs,offers=offers,calls=calls,
                        capacity=capacity,retained=get(sim+92,"I")[0]+1,
                        final=[motion_state(get,b+0x150) for b in bodies],cache=cache,
-                       pending=[get(records+144*j,"f36xI") for j in range(get(sim+72,"I")[0])])
+                       pending=[get(records+144*j,"f36xI") for j in range(get(sim+72,"I")[0])],**extra)
 
 
 def frames(native, cases=64, memory=False):
