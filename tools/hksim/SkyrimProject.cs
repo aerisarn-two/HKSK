@@ -326,7 +326,8 @@ internal sealed class SkyrimProject
         var annotations = animation != null ? animation.Annotations.SelectMany(a => a.Events) :
             spline!.m_animation!.m_annotationTracks.SelectMany(a => a.m_annotations)
                 .Select(a => new AnimationEvent(a.m_time, a.m_text ?? ""));
-        foreach (var (t, syncTime) in ClipTriggers.ResolveWithSync(g, duration, annotations.Select(a => (a.Time, events.IndexOf(a.Text)))))
+        foreach (var (t, syncTime) in ClipTriggers.ResolveAnnotations(g, duration,
+                     annotations.Select(a => (a.Time, a.Text)), events.IndexOf))
         {
             string tag = events[t.EventId];
             uint flags = data.m_eventInfos[t.EventId].m_flags;

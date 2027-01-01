@@ -20,7 +20,28 @@ public static class ClipTriggers
     // AE8F8C resolves markers against the trimmed asset, whereas AEA6A2
     // and AE9F59 use the enforced duration for sorting and event delivery.
     public static (ClipTrigger Trigger, float SyncTime)[] ResolveWithSync(hkbClipGenerator clip, float assetDuration,
-        IEnumerable<(float Time, int EventId)> annotations)
+        IEnumerable<(float Time, int EventId)> annotations) =>
+        Merge(clip, assetDuration, annotations.Select(a => new ClipTrigger(a.EventId, a.Time, false, true)));
+
+    /// <summary>BE5756 prefers the whole symbol. Only on a miss does
+    /// B2B5E0 split at the first period and require a nonempty suffix.</summary>
+    public static (ClipTrigger Trigger, float SyncTime)[] ResolveAnnotations(hkbClipGenerator clip, float assetDuration,
+        IEnumerable<(float Time, string Text)> annotations, Func<string, int> lookup)
+    {
+        ClipTrigger Resolve((float Time, string Text) a)
+        {
+            int id = lookup(a.Text);
+            int dot = a.Text.IndexOf('.');
+            if (id >= 0 || dot < 0 || dot == a.Text.Length - 1)
+                return new(id, a.Time, false, true);
+            return new(lookup(a.Text[..dot]), a.Time, false, true)
+                { Payload = a.Text[(dot + 1)..], PayloadSource = new object() };
+        }
+        return Merge(clip, assetDuration, annotations.Select(Resolve));
+    }
+
+    private static (ClipTrigger Trigger, float SyncTime)[] Merge(hkbClipGenerator clip, float assetDuration,
+        IEnumerable<ClipTrigger> annotations)
     {
         float head = clip.m_cropStartAmountLocalTime;
         float play = assetDuration - (head + clip.m_cropEndAmountLocalTime);
@@ -41,11 +62,11 @@ public static class ClipTriggers
         // the fresh control before AEB420 installs the trim. An annotation
         // beyond the tail can survive and fire at single-play completion.
         if ((clip.m_flags & 16) == 0)
-            foreach (var (time, id) in annotations)
+            foreach (var annotation in annotations)
             {
-                float local = time - head;
-                if (local >= 0 && local <= assetDuration && id >= 0)
-                    triggers.Add((new(id, Math.Min(local, duration), false, true), Math.Min(local, play)));
+                float local = annotation.Time - head;
+                if (local >= 0 && local <= assetDuration && annotation.EventId >= 0)
+                    triggers.Add((annotation with { Time = Math.Min(local, duration) }, Math.Min(local, play)));
             }
         // AEA660 sorts by resolved time, retaining duplicates and tie order.
         return triggers.OrderBy(t => t.Trigger.Time).ToArray();

@@ -744,6 +744,17 @@ public sealed class SimulationTests
     }
 
     [Fact]
+    public void WholeAnnotationWinsOverPayloadAndFallbackUsesOnlyTheFirstDot()
+    {
+        List<string> names = ["SoundPlay", "SoundPlay.NPCBearAttackB", "A", "A.B"];
+        var merged = ClipTriggers.ResolveAnnotations(new(), 1,
+            [(0, "SoundPlay.NPCBearAttackA"), (.2f, "SoundPlay.NPCBearAttackB"),
+             (.3f, "A.B.C"), (.4f, "A."), (.5f, "Unknown.A")], names.IndexOf);
+        Assert.Equal([0, 1, 2], merged.Select(t => t.Trigger.EventId));
+        Assert.Equal(["NPCBearAttackA", null, "B.C"], merged.Select(t => t.Trigger.Payload));
+    }
+
+    [Fact]
     public void TrimKeepsLateAnnotationsAndFlag16OnlySkipsTheSlotEvents()
     {
         var saved = new hkbClipGenerator

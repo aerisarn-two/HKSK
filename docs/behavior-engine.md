@@ -342,6 +342,17 @@ uses local event flags, and publishing a cue maps back into the common
 namespace. A saved goat call exercises this round trip through two
 different tables (`SoundPlay.NPCGoatbleat`: 211 → 41 → 211).
 
+`BE54F0` looks up the complete annotation first. On a hit `BE5762`
+stores a null payload. On a miss `BE5835` calls `B2B5E0`, which uses
+`AAD7A0` to find the **first** period. A missing or trailing separator
+fails. The prefix must resolve; `BE58F9` then installs a fresh
+`hkbStringEventPayload` with the remaining text. Running `B2B5E0` on
+1.7.104 confirms `A.B.C` → `A` + `B.C` and `A.` → no split. In the
+stock bear's Attack2, the missing full name `SoundPlay.NPCBearAttackA`
+falls back to `SoundPlay` (child ID 29, root 26), while the exact
+`SoundPlay.NPCBearAttackB` reaches only the child (ID 304). The event
+stream verifies those deliveries, not the payload text or audio playback.
+
 The distinction matters on Skyrim SE 1.7.104:
 
 * Event gates change **before** selection, even while interruption is
