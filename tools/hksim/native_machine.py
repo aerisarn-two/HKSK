@@ -473,7 +473,7 @@ def graph_steps(native, cues, frames, starts=None, loop=True, rate=1, markers=()
             # MachineWords owns the first six output words.
             config = nested["parallel"]
             has_inputs = config.get("bridge", {}).get("bound") or any(k in config for k in
-                ("selector", "split", "directions", "hands", "alias", "machineKey"))
+                ("selector", "selectorOwner", "split", "directions", "hands", "alias", "machineKey"))
             words = probe.modifier.words+24 if has_inputs else None
     if overlays:
         from native_sparse import EffectProbe

@@ -473,6 +473,7 @@ internal static class NativeComparison
             bool directDefault = defaultTurn && hierarchy.GetProperty("parallel").TryGetProperty("directDefault", out _);
             bool sharedMachine = parallel && hierarchy.GetProperty("parallel").TryGetProperty("shared", out _);
             bool selectedMachine = parallel && hierarchy.GetProperty("parallel").TryGetProperty("selector", out _);
+            bool selectorOwner = parallel && hierarchy.GetProperty("parallel").TryGetProperty("selectorOwner", out _);
             string? choices = selectedMachine && hierarchy.GetProperty("parallel").TryGetProperty("choices", out var choiceKind)
                 ? choiceKind.GetString() : null;
             bool mixedMachine = selectedMachine && hierarchy.GetProperty("parallel").TryGetProperty("mixed", out _);
@@ -986,7 +987,7 @@ internal static class NativeComparison
                     if (parallel) wordNames.AddRange(["secondActive", "secondState"]);
                     else wordNames.Add("start");
                     if (bridgeDuration) wordNames.Add("duration");
-                    if (selectedMachine) wordNames.Add("slot");
+                    if (selectedMachine || selectorOwner) wordNames.Add("slot");
                     if (splitMachine) wordNames.Add("speed");
                     if (weightedMachine) wordNames.Add("direction");
                     if (directional) wordNames.AddRange(["speed", "direction"]);
@@ -1079,17 +1080,19 @@ internal static class NativeComparison
                                 m_spBoneWeight = new() { m_boneWeights = [config.GetProperty(key).GetSingle()] } }]
                         };
                         hkbGenerator hand = nodes[3];
+                        static hkbManualSelectorGenerator Select(int slot, params hkbGenerator[] arms) => new()
+                        {
+                            m_generators = arms, m_variableBindingSet = new()
+                            {
+                                m_indexOfBindingToEnable = -1,
+                                m_bindings = [new() { m_memberPath = "selectedGeneratorIndex",
+                                    m_variableIndex = slot, m_bitIndex = -1 }]
+                            }
+                        };
+                        if (selectorOwner)
+                            child.m_states[0].m_generator = Select(6, nodes[1], nodes[3], nodes[3], nodes[4]);
                         if (hands != null)
                         {
-                            hkbManualSelectorGenerator Select(int slot, params hkbGenerator[] arms) => new()
-                            {
-                                m_generators = arms, m_variableBindingSet = new()
-                                {
-                                    m_indexOfBindingToEnable = -1,
-                                    m_bindings = [new() { m_memberPath = "selectedGeneratorIndex",
-                                        m_variableIndex = slot, m_bitIndex = -1 }]
-                                }
-                            };
                             int firstSlot = selectedMachine ? 7 : 6;
                             var innerSelector = Select(firstSlot+1, nodes[4], nodes[3]);
                             hkbGenerator secondSlot = hands == "dual" ? new BSBoneSwitchGenerator
@@ -1386,6 +1389,11 @@ internal static class NativeComparison
                             ((hkbStateMachine)owner.m_children[1].m_generator!).m_states[0].m_generator = owner.m_children[0].m_generator;
                         }
                     }
+                    else if (selectorOwner)
+                    {
+                        owner.m_children[0].m_generator = child.m_states[0].m_generator;
+                        owner.m_children[1].m_generator = child;
+                    }
                     else if (!weightedMachine) owner.m_children[0].m_generator = wrapped ? Wrap(child, spec, 0) : child;
                     graph.m_states[2].m_generator = unwrap ? owner : nodes[directional || triple ? 0 : parallel ? 5 : 3];
                     if (machineBridge)
@@ -1649,7 +1657,7 @@ internal static class NativeComparison
                     variables.Set(1, frame[2][1].GetSingle());
                     variables.Set(4, frame[2][2].GetInt32());
                 }
-                else if (selectedMachine || hands != null || splitMachine || weightedMachine || directional || wrapperAlias || bridgeDuration)
+                else if (selectedMachine || selectorOwner || hands != null || splitMachine || weightedMachine || directional || wrapperAlias || bridgeDuration)
                 {
                     for (int j = 6; j < variables.Count; j++) variables.Set(j, frame[2][j-6].GetSingle());
                 }
@@ -1840,6 +1848,7 @@ internal static class NativeComparison
                             check("B18FA0 direct machine timer", result.Timers.Length, timer[0].GetArrayLength(), 0);
                         }
                         if (parallel) check(triple ? "65198 fixed machine triples" :
+                            selectorOwner ? "65198 shared selector pose" :
                             choices != null ? "65198 selector choices" : machineBridge ? "65198 direct machine transfer" :
                             hands != null ? "65198 machine selector pose" :
                             directional ? "65198 directional machine pose" :
@@ -1936,6 +1945,7 @@ internal static class NativeComparison
                         hierarchy.TryGetProperty("deferState", out _) ? "AF2690 deferred state" :
                         hierarchy.TryGetProperty("self", out _) ? "AF3790 machine reentry" :
                         choices != null ? "58510 selector choices" :
+                        selectorOwner ? "58510 shared selector" :
                         triple ? "58510 fixed machine triples" :
                         machineBridge ? "58510 direct machine transfer" : directional ? "58510 directional machines" :
                         unwrap ? "58510 unwrapped machine" :
@@ -15015,6 +15025,7 @@ internal static class NativeComparison
         Graphs(data.GetProperty("selectedLadders"), rig, Check);
         Graphs(data.GetProperty("selectorChoices"), rig, Check);
         Graphs(data.GetProperty("fixedTriples"), rig, Check);
+        Graphs(data.GetProperty("sharedSelectors"), rig, Check);
         Graphs(data.GetProperty("overlapLadders"), rig, Check);
         Graphs(data.GetProperty("sharedGroups"), rig, Check);
         Graphs(data.GetProperty("switchTurns"), rig, Check);
@@ -16263,7 +16274,7 @@ internal static class NativeComparison
         Console.WriteLine($"PE {data.GetProperty("sha256")}");
         foreach (var (key, stat) in stats)
             Console.WriteLine($"{key}: {stat.Count} comparisons, peak error {stat.Peak:G6}");
-        return stats.Count == (stock ? 1301 : 1279) && stats.All(s => s.Value.Count > 0 &&
+        return stats.Count == (stock ? 1303 : 1281) && stats.All(s => s.Value.Count > 0 &&
             s.Value.Peak < (s.Key == "composed clocks" ? 1e-5 : 2e-6)) ? 0 : 1;
     }
 

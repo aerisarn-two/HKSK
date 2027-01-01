@@ -308,6 +308,7 @@ class ParallelJob(MachineWords):
         self.graph, self.blend, self.master = graph, blend, config["master"]
         self.shared = GRAND if config.get("defaultTurn") else CHILD
         self.turn_slot = config.get("turnSlot")
+        self.selector_owner = config.get("selectorOwner")
         self.direct_sibling = config.get("directSibling", False)
         self.clip_sibling = config.get("clipSibling")
         self.ladder_exit = config.get("ladderExit")
@@ -337,6 +338,8 @@ class ParallelJob(MachineWords):
         self.directional = "directions" in config
         put = native.movement.put
         inputs = [blend] if config.get("selector") or self.split or "machineKey" in config else []
+        if self.selector_owner:
+            inputs = [0x13b800]
         if self.directional:
             inputs = [blend, 0x13ac20]
         if "hands" in config:
@@ -372,7 +375,7 @@ class ParallelJob(MachineWords):
                 put(desc+16, "Q", table+256)
                 put(table+272, "QIIiB", table+320, 1, 1, -1, 0)
                 put(table+336, "iiiibBBBB", 0x41, 0, 0, 7, -1, 0, 11, 4, 0)
-        self.pose = (BridgePoseJob if self.bridge else IndexedPoseJob)(native, graph, tracks)
+        self.pose = (BridgePoseJob if self.bridge or self.selector_owner else IndexedPoseJob)(native, graph, tracks)
         if self.split:
             blend = 0x13b800
         if self.transfer:
@@ -403,7 +406,7 @@ class ParallelJob(MachineWords):
         self.turns.clear()
         before = len(self.writes)
         self.pose.generate()
-        if self.turns or self.direct_sibling or self.clip_sibling or self.common_pair or self.ladder_exit:
+        if self.turns or self.direct_sibling or self.clip_sibling or self.common_pair or self.ladder_exit or self.selector_owner:
             # AF175D chooses a single delta parent even when two paths
             # consume the machine. Check the actual record, not just its dt.
             read = self.native.u.mem_read
@@ -412,7 +415,15 @@ class ParallelJob(MachineWords):
             start, count = struct.unpack("<QI", read(ptr(self.graph+0x98), 12))
             records = [start+i*0x90 for i in range(count)]
             nodes = [ptr(r+0x58) for r in records]
-            if self.turn_slot is not None:
+            if self.selector_owner:
+                assert nodes.count(0x13b800) == int(self.blend in nodes)
+                if self.blend in nodes:
+                    record = records[nodes.index(0x13b800)]
+                    refs, parent, muted = struct.unpack("<i8xi8xB", read(record+0x6c, 25))
+                    assert refs == 1 + (read(CHILD+0x80, 1)[0] == 22)
+                    assert nodes[parent] == (CHILD if refs == 2 else self.blend), (refs, hex(nodes[parent]))
+                    assert muted == read(records[nodes.index(CHILD)]+0x84, 1)[0]
+            elif self.turn_slot is not None:
                 target = (CHILD, GRAND)[self.turn_slot]
                 record = records[nodes.index(target)]
                 refs, parent = struct.unpack("<i8xi", read(record+0x6c, 16))
@@ -786,6 +797,14 @@ def install(native, graph, states, spec, tracks):
                     put(pair+384+64, "f", 1)
                     put(descriptor+64, "ff", 0, 1)
                     put(descriptor+128+48, "Q", pair)
+                elif config.get("selectorOwner"):
+                    from native_tree import selector_node
+                    owner = 0x13b800
+                    native.u.mem_write(owner, bytes(512))
+                    selector_node(native, owner, [clip, states[3], states[3], states[4]])
+                    put(descriptor+48, "Q", owner)
+                    put(descriptor+128+48, "Q", CHILD)
+                    put(CHILD+0x258, "Q", owner)
                 elif "triple" in config:
                     machine(native, COMMON, [states[5]]*2, 96, 17, 68, False)
                     for j, node in enumerate((CHILD, GRAND, COMMON)):
@@ -1853,6 +1872,28 @@ def selector_choices(native):
             yield from selected_machines(native, choices=layout)
     finally:
         native.u.mem_unmap(COMMON-16, 4096)
+
+
+def shared_selectors(native):
+    """A later machine enters the same manual selector as an earlier descriptor."""
+    for dt, seconds, mode, world, leave, changing in itertools.product(
+            (1/30, .0625), (0, .1875), (1, 2, 3), (0, 1), (False, True), (False, True)):
+        if not seconds and mode != 1:
+            continue
+        tree = dict(groups=[[1, 3]], states=[0, -1, 2, 3, 4, 5], blendFlags=0, initial=[0])
+        config = dict(master=-1, mixed=True, selectorOwner=True, world=world, event=16, fade=False,
+                      masks=[.25, .75] if world else [1, 0])
+        spec = dict(target=-1, guard=-1, event=4, seconds=seconds, childFade=False,
+                    wrapper=None, timers=None, arm=True, parallel=config,
+                    machineWords=dict(fields=["isActive", "currentStateId"], mode=0))
+        shapes = [(d, r, []) for d, r in (
+            (1, 1), (1.2, .75), (1.375, 1.3), (2, 1), (.875, 1.1), (1.5, .9))]
+        events = {1: [1], 17: [4]}
+        if leave:
+            events[10] = [2]
+        frames = [(events.get(i, []), dt, [(i//3) % 4 if changing else world]) for i in range(28)]
+        yield graph_steps(native, [(0, 5), (.175, 10)], frames, [0, .125, .2, .25, .3, 0],
+                          seconds=seconds, mode=mode, flags=[0]*4, sync=shapes, nested=spec, tree=tree)
 
 
 def fixed_triples(native):

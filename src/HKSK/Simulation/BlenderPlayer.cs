@@ -1043,6 +1043,11 @@ public sealed partial class BlenderPlayer
             if (node.Mirror != null) continue;
             if (node.Modifiers != null && node is not MachineArm)
                 node.Step = node.Modifiers.MapStep(node.Step, node.Sync, node.Sought, zeroGraphStep);
+            // AF175D replaces the independent descriptor with the later
+            // machine as +78. Map the selector's clock once before its turn
+            // in the reverse active list, even though its first path owns it.
+            if (node is MachineArm { Live.Player.SharedGroup: Branch { Selector: not null } shared } arm)
+                shared.Step = zeroGraphStep ? 0 : arm.Live.Player.MapBorrowedStep(arm.Step);
             if (node is Leaf leaf)
             {
                 // AF1732 overwrites suppression for every parent. AF175D
@@ -1200,7 +1205,9 @@ public sealed partial class BlenderPlayer
                 MotionPlayer? Reuse(hkbGenerator saved)
                 {
                     if (next.Find(n => n is Branch { Master: -1, Synchronized: false } b &&
-                        ReferenceEquals(b.SharedKey, saved)) is not Branch group) return null;
+                        (ReferenceEquals(b.SharedKey, saved) ||
+                         machine.Wrapper == null && b.Wrapper == null && ReferenceEquals(b.Selector, saved) &&
+                         b.Children.All(c => c is Leaf { Independent: true }))) is not Branch group) return null;
                     group.SharedPath = true;
                     // ACE720 still links the last inner machine for state
                     // guards and cascading exit, without a second dispatch.
@@ -1336,7 +1343,8 @@ public sealed partial class BlenderPlayer
             }
             if (modifiers.GeneratedWorld is { } world) pose = pose with { World = world };
         }
-        if (node.SharedPath && node is MachineArm { Wrapper: not null } or Branch { SharedKey: not null })
+        if (node.SharedPath && node is MachineArm { Wrapper: not null } or Branch { SharedKey: not null }
+            or Branch { Selector: not null })
             (sharedOutputs ??= [])[node] = (pose, delta);
         return (pose, delta);
     }

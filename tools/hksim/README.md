@@ -838,6 +838,16 @@ update. `sharedGroups` covers 56 schedules with 1,400 frames, 2,484
 clocks, 3,524 deliveries, 3,544 machine updates and 20 timer deliveries.
 Changing the owning path or synchronizing the shared group is not covered.
 
+An independent clip selector reached again through a later machine
+retains its first visitor entry and generated pose. `AF175D` selects the
+machine as the delta parent until it cuts away. The machine-to-selector
+clock mapping matters even at a constant frame rate. `sharedSelectors`
+checks 64 schedules with changing slots, repeated clips, independent
+masks and three event modes: 1,792 frames, 2,436 clocks and visitor
+entries, 2,556 clip updates, 2,336 deliveries and 6,320 output writes.
+The native probe checks the selector's reference count, delta parent
+and suppression byte on each active frame.
+
 Both kinds of parallel parents may also point directly to the **same
 child machine**. The first path owns the child and its visitor entry.
 The second consumes its output without another update, dispatch or
