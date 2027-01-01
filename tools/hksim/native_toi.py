@@ -931,7 +931,7 @@ def manifolds(native, cases=512):
             yield scene
 
 
-def casts(native, cases=2048, integrated=False, listeners=False, clocked=False, full=False, managed=False):
+def casts(native, cases=2048, integrated=False, listeners=False, clocked=False, full=False, managed=False, critical=False):
     """Run actual predictive C05D80 through C9B230, B7D9F0 and 10D5BE0.
     Optionally edit discovery events. In integrated mode traverse the island track,
     handle simple TOIs and recheck frozen bodies. Supply the discrete
@@ -941,7 +941,8 @@ def casts(native, cases=2048, integrated=False, listeners=False, clocked=False, 
     In full mode the manager rejects discrete points so the real impact
     and immediate recollision passes run without solver constraints.
     Managed runs use B7D190 and real constraint storage, including
-    the deferred simple point or full class-3/4 solver passes."""
+    the deferred simple point or full solver passes. Critical cases
+    exercise the third stream and its additional velocity checks."""
     from native_linear import dispatcher
     from native_tracks import transform
     from native_rigid import motion_state
@@ -1040,11 +1041,30 @@ def casts(native, cases=2048, integrated=False, listeners=False, clocked=False, 
                     fp = p+32+48*n+16*(n//2)
                     visit["solve"]["gains"] = get(fp+(96 if n==1 else 128),"2f" if n==1 else "3f")
             solving = acc,scratch,n
-        elif at==base+0xb8a503:
+        elif at in (base+0xb8a503,base+0x10d81e6):
             if solving:
                 acc,scratch,n = solving
                 row["queries"][-1]["solve"]["passes"].append(get(acc+16,"3f4x3f")+get(scratch,f"{n}f"))
                 solving = None
+        elif at==base+0x10d93b5:
+            p = u.reg_read(x.UC_X86_REG_RDX)
+            ptr = u.reg_read(x.UC_X86_REG_R8)
+            count = u.reg_read(x.UC_X86_REG_R9D)
+            row["queries"][-1]["solve"].setdefault("tests",[]).append(dict(
+                duration=scalar(x.UC_X86_REG_XMM0),allowed=get(p+16,"f")[0],
+                factor=get(table+0x2784+64*5,"f")[0],speed=get(ptr,f"{count}f")))
+        elif at==base+0x10d93ba:
+            slot = u.reg_read(x.UC_X86_REG_EAX)
+            row["queries"][-1]["solve"]["tests"][-1]["slot"] = -1 if slot==0xffffffff else slot
+        elif at==base+0x10d9270:
+            assert not get(u.reg_read(x.UC_X86_REG_RDX)+8,"I")[0]
+        elif at==base+0x1107690:
+            ptr,count = get(u.reg_read(x.UC_X86_REG_RDX),"QI")
+            slot = row["queries"][-1]["solve"]["tests"][-1]["slot"]
+            atom = get(mgr+0x68)[0]
+            assert count==1 and slot>=0
+            assert get(ptr,"3Q")== (mgr+0x78,atom+48+32*slot,atom+48+32*(get(atom+6,"H")[0]+slot))
+            row["queries"][-1]["solve"]["failed"] = True
         elif at==base+0x10d5be0:
             p = u.reg_read(x.UC_X86_REG_RDX)
             row["offers"].append(get(p+0x3030,"2f")+get(p+0x3010,"3f4x4f"))
@@ -1147,6 +1167,9 @@ def casts(native, cases=2048, integrated=False, listeners=False, clocked=False, 
             if managed:
                 for at in (base+0xc1ab60,base+0xb8a503,base+0xb8d4f4,base+0xb8d7ff):
                     stack.callback(u.hook_del,u.hook_add(UC_HOOK_CODE,watch,begin=at,end=at))
+                if critical:
+                    for r in (0x10d81e6,0x10d9270,0x10d93b5,0x10d93ba,0x1107690):
+                        stack.callback(u.hook_del,u.hook_add(UC_HOOK_CODE,watch,begin=base+r,end=base+r))
         table = dispatcher(native,stack)
         put(inputs,"Q",table)
         put(inputs+16,"f",.05)
@@ -1196,16 +1219,23 @@ def casts(native, cases=2048, integrated=False, listeners=False, clocked=False, 
                 stack.callback(u.hook_del,u.hook_add(UC_HOOK_CODE,watch,begin=base+r,end=base+r))
         for r in (0xc9b230,0xc9a890,0xc9b751,0xc9ba47,0xc9bc26,0xc9b6f5,0xc9ae20,0xc9c970,0xb7d9f0):
             stack.callback(u.hook_del,u.hook_add(UC_HOOK_CODE,watch,begin=base+r,end=base+r))
-        for seed in range(cases):
+        if critical: assert full and managed
+        for schedule in range(cases):
+            # Sweep one naturally failing pair over level counts and
+            # friction coefficients to cover early retry success too.
+            vary = critical and schedule>=512
+            seed = 342 if vary else schedule
             rng = random.Random(0xc9b230+seed)
             grazing = seed >= 1024
             levels = [rng.randrange(3,8) for _ in range(4)]
+            if vary: levels[3] = 3+(schedule-512)%5
             speed = (30,60,150)[seed%3]
             put(table+0x3500,"8f4H4B",.02,.1,9.81,speed,*levels,1,3,4,5,1,0,0,0)
             native.call(0xb35320,table,table+0x3500)
             quality = 2 if integrated else 2+seed%5
             if full:
                 quality = 3+seed//4%(2 if managed else 4)
+                if critical: quality += 2
                 put(bodies[0]-32+0x4a,"B",(9,4,5,8)[quality-3])
             start = (0,1,33,61.25)[seed%4]
             if clocked and seed%4==3: start = 63
@@ -1302,9 +1332,9 @@ def casts(native, cases=2048, integrated=False, listeners=False, clocked=False, 
                 put(left+0xfe,"H",seed%5)
                 put(right+0xfe,"H",seed//5%4)
                 put(inputs+0x89,"B",seed%2)
-                if seed%3==0:
-                    put(left+0xd8,"f",0)
-                    row["materials"][0] = get(left+0xd4,"ff")
+                if seed%3==0: put(left+0xd8,"f",0)
+                if vary: put(left+0xd4,"f",.01+((schedule-512)//5)*.075)
+                row["materials"][0] = get(left+0xd4,"ff")
                 u.mem_write(mgr,bytes(0x100))
                 native.call(0xb7d190,mgr,world,left,right)
                 row.update(id=0,managed=[],fast=seed%2,delays=[seed%5,seed//5%4],priority=get(mgr+0xb0,"B")[0])

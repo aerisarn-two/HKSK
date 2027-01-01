@@ -39,6 +39,18 @@ public readonly record struct ToiEndpoint(ToiMotion Body, FreeMotionSettings Set
 public delegate void ToiSolverPass(int pass, Vector3 center, ReadOnlySpan<JointRow> rows,
     SolverVelocities velocities, ReadOnlySpan<AngularImpulse> impulses);
 
+/// <summary>Priority 5 uses the smaller collidable +88 and the
+/// dispatcher level count at configuration +1C (classes 5 and 6).</summary>
+public readonly record struct ToiCritical(float AllowedPenetration, float Levels)
+{
+    public float Factor => .6f/(Levels-1);
+}
+
+/// <summary>10D9310: -1 means no violation. The final reporting
+/// visit follows the last unsuccessful check without another solve.</summary>
+public delegate void ToiVelocityCheck(float duration, ToiCritical critical, ReadOnlySpan<float> speeds,
+    int slot, bool reporting);
+
 /// <summary>10D70C0 for a pair without additional
 /// narrowphase agents. Supply primitive refit and post-solve broadphase
 /// services. Both moving endpoints must belong to the same island.</summary>
@@ -47,6 +59,10 @@ public sealed class FullToi<T>(ToiQueue queue, Func<T,ToiEndpoint> read, Action<
 {
     public Action<ToiEvent,ContactImpact>? Breached { get; init; }
     public ToiSolverPass? AfterPass { get; init; }
+    public ToiVelocityCheck? AfterCheck { get; init; }
+    /// <summary>1107690 with the default continue decision. The slot
+    /// identifies both the manifold point and its properties.</summary>
+    public Action<RagdollPatch,int>? Unresolved { get; init; }
     /// <summary>World solver +118. Its reciprocal at +11C scales
     /// the friction budget, independently of the four TOI passes.</summary>
     public int Microsteps { get; init; } = 1;
@@ -70,22 +86,25 @@ public sealed class FullToi<T>(ToiQueue queue, Func<T,ToiEndpoint> read, Action<
         Func<IReadOnlyList<T>,bool> bounds, Action<IReadOnlyList<T>> recollide, out ToiImpact result) =>
         Resolve(hit,workspace,null,0,refit,bounds,recollide,out result);
 
-    /// <summary>Single class-3/4 capsule link to a fixed box. Pass the
+    /// <summary>Single class-3–6 capsule link to a fixed box. Pass the
     /// link's persistent patch and the collision input +80 → +70 threshold.
     /// ImpactQuery must update the manifold at the sampled pose.</summary>
     public bool ResolveSupport(ToiResolution hit, ToiWorkspace workspace, RagdollPatch patch, float threshold,
         Action<T,FreeMotion> refit, Func<IReadOnlyList<T>,bool> bounds, Action<IReadOnlyList<T>> recollide,
-        out ToiImpact result)
+        out ToiImpact result, ToiCritical? critical = null)
     {
-        if (ImpactQuery == null || patch is not { Body: 0, Partner: null, Priority: 3 or 4, Manager: not null } ||
+        if (ImpactQuery == null || patch is not { Body: 0, Partner: null, Priority: 3 or 4 or 5, Manager: not null } ||
             Microsteps < 1 || !(threshold >= 0 && float.IsFinite(threshold)))
-            throw new NotSupportedException("Expected a fixed support with priority 3 or 4 and an impact query.");
-        return Resolve(hit,workspace,patch,threshold,refit,bounds,recollide,out result);
+            throw new NotSupportedException("Expected a fixed support with priority 3–5 and an impact query.");
+        if ((patch.Priority == 5) != critical.HasValue || critical is { } c &&
+            !(c.AllowedPenetration > 0 && float.IsFinite(c.AllowedPenetration) && c.Levels > 1 && float.IsFinite(c.Levels)))
+            throw new ArgumentException("Supply critical penetration and levels only for priority 5.");
+        return Resolve(hit,workspace,patch,threshold,refit,bounds,recollide,out result,critical);
     }
 
     private bool Resolve(ToiResolution hit, ToiWorkspace workspace, RagdollPatch? patch, float threshold,
         Action<T,FreeMotion> refit, Func<IReadOnlyList<T>,bool> bounds, Action<IReadOnlyList<T>> recollide,
-        out ToiImpact result)
+        out ToiImpact result, ToiCritical? critical = null)
     {
         var e = hit.Contact;
         if (e.Pair.Simple || e.Pair.First.Handle is not T a || e.Pair.Second.Handle is not T b ||
@@ -155,7 +174,7 @@ public sealed class FullToi<T>(ToiQueue queue, Func<T,ToiEndpoint> read, Action<
                     if (attached != (patch.Manager!.Points.Count != 0))
                         throw new InvalidDataException("Inconsistent TOI support attachment.");
                     if (attached)
-                        acc = SolveSupport(prepared,patch,threshold,workspace,new(new(e.Time,hit.End),hit.Delta,1f/Microsteps));
+                        acc = SolveSupport(prepared,patch,threshold,workspace,new(new(e.Time,hit.End),hit.Delta,1f/Microsteps),critical);
                 }
             }
             var cut = sweep.Shorten(e.Time);
@@ -202,11 +221,16 @@ public sealed class FullToi<T>(ToiQueue queue, Func<T,ToiEndpoint> read, Action<
     }
 
     private VelocityAccumulator SolveSupport(SolverMotion prepared, RagdollPatch patch, float threshold,
-        ToiWorkspace workspace, ToiStep timing)
+        ToiWorkspace workspace, ToiStep timing, ToiCritical? critical)
     {
         var manager = patch.Manager!;
         var size = manager.MasterSize();
-        int bytes = patch.Priority == 3 ? workspace.Second-workspace.First : workspace.Third-workspace.Second;
+        int bytes = patch.Priority switch
+        {
+            3 => workspace.Second-workspace.First,
+            4 => workspace.Third-workspace.Second,
+            _ => workspace.Results-workspace.Third
+        };
         if (size.Schema+4 > bytes || size.Scratch*4 > workspace.End-workspace.Results)
             throw new NotSupportedException("Insufficient TOI schema or result storage.");
         if (manager.Friction.Rolling.Coefficient != 0 ||
@@ -231,11 +255,43 @@ public sealed class FullToi<T>(ToiQueue queue, Func<T,ToiEndpoint> read, Action<
         var impulses = new AngularImpulse[count];
         // 10D807C solves the newly appended stream once. 10D8144
         // rewinds the stream three times without clearing old results.
-        for (int i = 0; i < 4; i++)
+        void Pass(int i)
         {
             solver.Microstep(rows.AsSpan(0,count),impulses,timing.Damping);
             AfterPass?.Invoke(i,acc.Center,rows.AsSpan(0,count),solver.States[1],impulses);
         }
+        for (int i = 0; i < 4; i++) Pass(i);
+        if (critical is { } limits)
+        {
+            // 10D81E1 retries just the third stream, retaining scratch.
+            // For a fixed partner the expansion list at 10D9270 is empty.
+            int slot = Check(limits,false);
+            for (int i = 4; slot >= 0 && i < 8; i++)
+            {
+                Pass(i);
+                slot = Check(limits,false);
+            }
+            if (slot >= 0)
+            {
+                slot = Check(limits,true);
+                Unresolved?.Invoke(patch,slot);
+            }
+        }
         return acc with { Linear = solver.States[1].Linear, Angular = solver.States[1].Angular };
+
+        int Check(ToiCritical limits, bool report)
+        {
+            Span<float> speeds = stackalloc float[patch.Points.Length];
+            float worst = limits.Factor*limits.AllowedPenetration;
+            int slot = -1;
+            for (int i = 0; i < speeds.Length; i++)
+            {
+                speeds[i] = rows[i].Linear.ClosingSpeed(solver.States[1],solver.States[0]);
+                float distance = Math.Abs(speeds[i])*timing.Remaining.Duration;
+                if (distance > worst) (worst,slot) = (distance,i);
+            }
+            AfterCheck?.Invoke(timing.Remaining.Duration,limits,speeds,slot,report);
+            return slot;
+        }
     }
 }

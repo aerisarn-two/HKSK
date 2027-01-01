@@ -731,6 +731,9 @@ class Native:
                            (0x10d7eb9, 0xb8a6f0), (0x10d7f31, 0xb89cb0), (0xb89ee3, 0xb8d310),
                            (0xb89f22, 0xc243c0), (0x10d807c, 0xb8a470), (0x10d8144, 0xb8a470),
                            (0xb8a4fe, 0xc1ab60),
+                           (0x10d817e, 0x10d9270), (0x10d81a4, 0x10d9310), (0x10d81e1, 0xc1ab60),
+                           (0x10d81ee, 0x10d9270), (0x10d8214, 0x10d9310), (0x10d82c8, 0x10d9310),
+                           (0x10d9390, 0x1106e90), (0x10d93b5, 0x10d8a10),
                            (0x10d431d, 0x10d59b0), (0x10d6e6a, 0xc02dc0), (0x10d6e79, 0xb7f200),
                            (0x10d5c0f, 0xaa6e90), (0x10d5c20, 0xaaf000), (0x10d5c5b, 0xaaeed0),
                            (0x10d5a45, 0xb6dcb0), (0xb6dcc3, 0xb57a30), (0x10d574c, 0x10d4790),
@@ -1027,7 +1030,7 @@ class Native:
                        (0xc84000, 0xc86000), (0xc94000, 0xc95000), (0xc01000, 0xc03000),
                        (0xb5b000, 0xb5d000), (0xb58000, 0xb59000), (0xb7c000, 0xb7d000),
                        (0xb6a000, 0xb6f000), (0x10d4000, 0x10da000), (0x104a000, 0x104b000),
-                       (0x1107000, 0x1108000), (0x1a97000, 0x1a98000), (0xbac000, 0xbad000),
+                       (0x1106000, 0x1108000), (0x1a97000, 0x1a98000), (0xbac000, 0xbad000),
                        (0x17e5000, 0x17e6000),
                        (0xc81000, 0xc83000), (0xc95000, 0xc9d000), (0x1a1e000, 0x1a20000),
                        (0xc90000, 0xc91000),
@@ -1448,6 +1451,7 @@ def collect(native, args, output):
     result["fullCasts"] = list(toi_casts(native,512,integrated=True,clocked=True,full=True))
     result["managedCasts"] = list(toi_casts(native,512,integrated=True,clocked=True,managed=True))
     result["constrainedCasts"] = list(toi_casts(native,512,integrated=True,clocked=True,full=True,managed=True))
+    result["criticalCasts"] = list(toi_casts(native,592,integrated=True,clocked=True,full=True,managed=True,critical=True))
     result["toiDiscovery"] = list(toi_casts(native,512,listeners=True))
     from native_toi import manifolds as gsk_manifolds, reductions as gsk_reductions
     result["gskManifolds"] = list(gsk_manifolds(native))

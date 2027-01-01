@@ -17,6 +17,11 @@ public readonly record struct LinearJacobian(byte Opcode, Vector3 Linear, float 
     internal float Residual(SolverVelocities a, SolverVelocities b) =>
         Rhs - Project(a.Linear - b.Linear, a.Angular, b.Angular);
 
+    // 1107297/1107317: only the closing part of the projected
+    // velocity, without subtracting it from the constraint RHS.
+    internal float ClosingSpeed(SolverVelocities a, SolverVelocities b) =>
+        Math.Min(0,Project(a.Linear - b.Linear,a.Angular,b.Angular));
+
     public float Apply(ref SolverVelocities a, ref SolverVelocities b,
         Vector4 inverseA, Vector4 inverseB, float prior)
     {
