@@ -178,13 +178,13 @@ public sealed class RigidAgents<T>(SkyrimCollisionFilter filter, bool continuous
         body.Geometry.Bounds(body.Frame(),0);
         bodies.Add(handle,body);
         links.Add(handle,[]);
-        if (body.Fixed) constraints.Add(handle,[]);
+        constraints.Add(handle,[]);
         if (!tracks.ContainsKey(body.Island)) tracks.Add(body.Island,[]);
     }
 
     public IReadOnlyList<RigidAgent<T>> Track(object island) => tracks[island];
     public IReadOnlyList<RigidAgent<T>> Links(T handle) => links[handle];
-    /// <summary>Active support constraints on a fixed body, in +110 order.</summary>
+    /// <summary>Contact-only slave list on the second body, in +110 order.</summary>
     public IReadOnlyList<RigidAgent<T>> Constraints(T obstacle) => constraints[obstacle];
 
     /// <summary>Reserve an island patch for one moving sphere against a
@@ -197,7 +197,7 @@ public sealed class RigidAgents<T>(SkyrimCollisionFilter filter, bool continuous
         if (a.Fixed || !b.Fixed || a.Shape != 1 || a.Island is not JointRagdoll island ||
             RigidAgentRoute.Select(a,b,continuousQualities) is not { Slot: 1, Quality: 1 })
             throw new NotSupportedException("Expected a dynamic sphere and an ordinary fixed primitive.");
-        if (!island.Owns(patch) ||
+        if (!island.Owns(patch) || patch.Partner.HasValue ||
             patch.Manager == null || patch.Manager.Points.Count != 0 || Find(moving,obstacle) != null ||
             supports.Values.Any(list => list.Values.Any(p => p.Manager == patch.Manager)))
             throw new ArgumentException("Expected a dedicated, empty island patch before agent creation.");
@@ -245,7 +245,8 @@ public sealed class RigidAgents<T>(SkyrimCollisionFilter filter, bool continuous
                         reverse.Add(e);
                     }
                     e.Features[k] = (ushort)manager.Add(new(p.Position,p.Normal,p.Distance),
-                        island.ContactBody(patch.Body),default,false,fast);
+                        island.ContactBody(patch.Body),patch.Partner is { } partner ? island.ContactBody(partner) : default,
+                        false,fast);
                     if (manager.Points.Count == 0) Detach(island,e);
                 }
             }
@@ -351,15 +352,24 @@ public sealed class RigidAgents<T>(SkyrimCollisionFilter filter, bool continuous
             if (!second.Fixed && !ReferenceEquals(first.Island,second.Island)) merge?.Invoke(pair);
             var support = supports.GetValueOrDefault(a)?.GetValueOrDefault(b);
             if (support != null) support.Manager!.Restart();
-            else if (second.Fixed && first.Material is { } ma && second.Material is { } mb)
+            else if ((second.Fixed || ReferenceEquals(first.Island,second.Island)) &&
+                first.Material is { } ma && second.Material is { } mb)
             {
                 if (first.Island is not JointRagdoll island || first.Body is not { } body ||
                     (uint)body >= island.Motions.Length || (first.Shape != 1 && route.Child != 36) ||
                     route is not { Slot: 1, Quality: 1 } ||
                     ma.KeyCount != 0 || mb.KeyCount != 0)
                     throw new NotSupportedException("Expected ordinary, unkeyed sphere or capsule-pair support.");
+                int? partner = null;
+                if (!second.Fixed)
+                {
+                    if (route.Child != 36 || second.Body is not { } index ||
+                        (uint)index >= island.Motions.Length || index == body)
+                        throw new NotSupportedException("Expected two distinct capsule bodies in one island.");
+                    partner = index;
+                }
                 var manager = new ContactManifold(ma,mb) { Listeners = Listeners?.Invoke(a,b) };
-                support = new(body,1,manager) { ObstacleId = second.EntityId };
+                support = new(body,1,manager) { ObstacleId = second.EntityId, Partner = partner };
             }
             if (route.Flip) (a,b) = (b,a);
             var track = tracks[first.Island];

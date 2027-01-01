@@ -797,6 +797,7 @@ class ChangingRegistration(JointRegistration):
     """Run real contact-manager virtuals before each world marker.
     Keep the manager and its atom across graph drives and solver calls."""
     discover = False
+    internal_contacts = False
     capsules = False
     moving = 1
     targets = (1,2,3,4,5,4,3,4,3,2,1,0)
@@ -830,7 +831,8 @@ class ChangingRegistration(JointRegistration):
                 # Reserve storage only; begin with three skeletal joints.
                 put(s+0x5000,"Q",native.base+0x19f5e38)
                 put(s+0x5028,"I",3)
-                put(body+0x100,"QHH",entry,0,self.obstacles)
+                capacity = self.moving-1 if self.internal_contacts else self.obstacles
+                put(body+0x100,"QHH",entry,0,capacity)
                 put(fixed+0x110,"Qii",s+0x8800,0,self.moving)
                 put(fixed+0x10,"Q",world)
                 for j in range(1,self.moving):
@@ -845,7 +847,7 @@ class ChangingRegistration(JointRegistration):
                     put(c+0x68,"I",joint_id)
                     put(parent+0x13c,"I",parent_id)
                     spec["constraints"][j-1].update(uid=joint_id,parentId=parent_id)
-                    put(child+0x100,"QHH",master,1,self.obstacles+1)
+                    put(child+0x100,"QHH",master,1,capacity+1)
                     put(child+0xd2,"Hff",*get(body+0xd2,"Hff"))
                     put(child+0xfe,"H",delay[0])
                 continue
@@ -994,7 +996,12 @@ class SweepRegistration(RefitRegistration):
             put(plus, "Qii", plus+16, 0, 64)
             put(p,"8f",j*.125,0,-.25,0,j*.125+.125,.25,.25,0)
             if self.discover:
-                if j < 8:
+                if self.internal_contacts:
+                    # The initial broadphase insertion pairs are not dispatched.
+                    # Give every body a distinct start interval even in the unit grid.
+                    x0 = -.875+j*.21875
+                    put(p,"8f",x0,-.9,-.9,0,x0+.0625,-.8,-.8,0)
+                elif j < 8:
                     put(p,"8f",-.9,-.9,-.9,0,-.8,-.8,-.8,0)
                 else:
                     self.place_obstacle(j,p)
@@ -1060,7 +1067,7 @@ class LinkedRegistration(SweepRegistration):
         continuous = self.seed % 3 != 0
         if self.discover:
             for layer in (4,5):
-                native.call(0x107cb70,group,layer,1<<(layer+2))
+                native.call(0x107cb70,group,layer,1<<(layer if self.internal_contacts else layer+2))
             spec = self.specs[0]["sweep"]
             spec["fast"] = self.seed % 2 == 1
             put(world+0x2289,"B",spec["fast"])
@@ -1080,6 +1087,8 @@ class LinkedRegistration(SweepRegistration):
             if self.discover:
                 quality = 2 if j < 8 else 0
                 word = 0x20006+j%2 if j>=8 else 0x10004+j//4 if j%4 < self.moving else 0x14001
+                if self.internal_contacts:
+                    word = ((1+j)<<16) | (4+j//4)
             spec["filters"].append(word)
             spec["qualities"].append(quality)
             put(h+4,"BbBxI",1,-36,quality,word)
@@ -1095,7 +1104,7 @@ class LinkedRegistration(SweepRegistration):
                     (x.UC_X86_REG_RDX,x.UC_X86_REG_R8)])
             elif at == base+0xb6e021:
                 i = tracks.index(reg(x.UC_X86_REG_RBP)+0x98)
-                if self.obstacles > 1:
+                if self.obstacles != 1:
                     self.cluster(i,row)
                     return
                 s = self.states[i]
@@ -1228,8 +1237,8 @@ class ClusterRegistration(SphereRegistration):
     def cluster(self,i,row):
         get, s = self.get, self.states[i]
         track = s+0x5098
-        fixed = [self.obstacle(s,h) for h in range(self.obstacles)]
         bodies = [s+0x1000+0x300*j for j in range(4)]
+        partners = bodies if self.internal_contacts else [self.obstacle(s,h) for h in range(self.obstacles)]
         order, reverse, attached = [], [], {}
         self.patches[i] = []
         for j,body in enumerate(bodies):
@@ -1243,7 +1252,7 @@ class ClusterRegistration(SphereRegistration):
                     order.append([j,-1])
                     continue
                 assert get(constraint+0x10)[0] == s+0x5000 and get(constraint+0x68,"I")[0] == 0xffffffff
-                h = fixed.index(other)
+                h = partners.index(other)
                 index = get(entry+0x3a,"H")[0]
                 assert get(get(other+0x110)[0]+8*index)[0] == constraint
                 n = get(atom+4,"H")[0]
@@ -1252,7 +1261,7 @@ class ClusterRegistration(SphereRegistration):
                 order.append([j,h])
                 self.patches[i].append((atom,n))
         assert get(s+0x5028,"I")[0] == len(order) == len(attached)+3
-        for h,other in enumerate(fixed):
+        for h,other in enumerate(partners):
             ptr,count = get(other+0x110,"QI")
             reverse.append([bodies.index(get(get(ptr+8*k)[0]+0x28)[0]) for k in range(count)])
             assert sorted(reverse[-1]) == [j for j in range(4) if (j,h) in attached]
@@ -1263,8 +1272,9 @@ class ClusterRegistration(SphereRegistration):
             atom = get(mgr+0x68)[0]
             n = get(atom+4,"H")[0]
             j = bodies.index(get(mgr+0xa0)[0])
-            h = fixed.index(get(mgr+0xa8)[0])
-            assert e[0] == 4*i+j and e[1] == 8+2*h+i and bool(n) == ((j,h) in attached)
+            h = partners.index(get(mgr+0xa8)[0])
+            assert e[0] == 4*i+j and e[1] == (4*i+h if self.internal_contacts else 8+2*h+i)
+            assert bool(n) == ((j,h) in attached)
             entry = get(mgr+0xd8)[0]
             assert entry == attached.get((j,h),0)
             if self.capsules:
@@ -1445,12 +1455,42 @@ class ImpactRegistration(CapsuleRegistration):
                 body = reg(x.UC_X86_REG_R13)
                 acc = get(reg(x.UC_X86_REG_R12)+48)[0]
                 impacts[-1].update(world=get(body+0x230,"3f4x3f"),core=get(acc+32,"3f"))
+                if self.internal_contacts:
+                    second = reg(x.UC_X86_REG_R14)
+                    other = get(reg(x.UC_X86_REG_R12)+56)[0]
+                    assert get(other+16,"3f") == get(second+0x230,"3f")
+                    impacts[-1].update(otherWorld=get(second+0x230,"3f4x3f"),otherCore=get(other+32,"3f"))
             else:
                 solved = self.passes[-1]["solved"][-1]
                 solved["impacts"] = impacts.copy()
                 impacts.clear()
         for r in (0xb8ac70,0xc27e45,0xc27bc0,0xb8d634,0xb6e63e):
             stack.callback(u.hook_del,u.hook_add(UC_HOOK_CODE,watch,begin=base+r,end=base+r))
+
+
+class InternalRegistration(ImpactRegistration):
+    """Same-island capsule discovery. Slave lists contain contact entries
+    only, as the supplied skeleton joints have master storage only."""
+    internal_contacts = True
+    obstacles = 0
+
+    def __init__(self,native,wrappers,get,stack,seed,hinges):
+        super().__init__(native,wrappers,get,stack,seed,hinges)
+        put = native.movement.put
+        self.specs[0]["sweep"]["internal"] = True
+        for i,(s,spec) in enumerate(zip(self.states,self.specs)):
+            spec["entities"] = []
+            if seed%3 == 0:
+                spec["patches"][0]["material"] = (*spec["patches"][0]["material"][:2],0.)
+            for j in range(4):
+                body = s+0x1000+0x300*j
+                put(body+0x110,"Qii",s+0x9400+0x40*j,0,3)
+                put(body+0xd8,"f",spec["patches"][0]["material"][2])
+                uid = 20+(seed+i+2*j)%3
+                put(body+0x13c,"I",uid)
+                spec["entities"].append(uid)
+            for j,c in enumerate(spec["constraints"]):
+                c["parentId"] = spec["entities"][get(s+0x102+2*j,"h")[0]]
 
 
 class ContactRegistration(JointRegistration):

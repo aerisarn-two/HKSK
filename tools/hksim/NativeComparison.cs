@@ -7425,7 +7425,11 @@ internal static class NativeComparison
     {
         var w = r.GetProperty("world");
         return new(SweepVector(r.GetProperty("impulse")),r.TryGetProperty("sliding",out _),
-            SweepVector(w),SweepVector(w,3),SweepVector(r.GetProperty("core")));
+            SweepVector(w),SweepVector(w,3),SweepVector(r.GetProperty("core")))
+        {
+            Second = r.TryGetProperty("otherWorld",out var b)
+                ? new(SweepVector(b),SweepVector(b,3),SweepVector(r.GetProperty("otherCore"))) : default
+        };
     }
 
     private static void ImpactLimitCases(JsonElement cases, Action<string, double, double, double> check)
@@ -7862,6 +7866,7 @@ internal static class NativeComparison
         private readonly List<float[]> edits = [];
         private readonly List<float?[]> responses = [];
         private readonly bool respond;
+        private readonly bool internalContacts;
         private int responseCount;
         private int offer;
 
@@ -7934,6 +7939,7 @@ internal static class NativeComparison
         {
             this.islands = islands;
             respond = spec.TryGetProperty("responses",out _);
+            internalContacts = spec.TryGetProperty("internal",out _);
             sweep = NewSweep<object>(spec);
             var boxes = spec.GetProperty("initial");
             handles = new object[boxes.GetArrayLength()];
@@ -7945,15 +7951,15 @@ internal static class NativeComparison
                 {
                     fast = immediate.GetBoolean();
                     tolerance = rigs[0].GetProperty("refit").GetProperty("tolerance").GetSingle();
-                    filter.SetLayer(4,1UL << 6);
-                    filter.SetLayer(5,1UL << 7);
+                    filter.SetLayer(4,1UL << (internalContacts ? 4 : 6));
+                    filter.SetLayer(5,1UL << (internalContacts ? 5 : 7));
                 }
                 agents = new(filter,spec.GetProperty("continuous").GetBoolean())
                     { Listeners = spec.TryGetProperty("edits",out _) ? PairListeners : null };
                 for (int k = 0; k < 100; k++)
                     check("B35320 pair quality",RigidAgentRoute.PairQuality(k/10,k%10),matrix[k].GetByte(),0);
             }
-            bool cluster = rigs[0].TryGetProperty("obstacles",out _);
+            bool cluster = internalContacts || rigs[0].TryGetProperty("obstacles",out _);
             ContactMaterial? Material(int i)
             {
                 if (!cluster) return null;
@@ -7987,7 +7993,8 @@ internal static class NativeComparison
                     spec.GetProperty("qualities")[j].GetByte(),ReadPrimitive(rigs[j/4].GetProperty("refit").GetProperty("shapes")[bone]),
                     () => island.Motions[bone].Frame.Current)
                     { ProcessDelay = tolerance == null ? (ushort)0 : rigs[j/4].GetProperty("processDelay")[0].GetUInt16(),
-                      Body = bone, Material = Material(j/4) });
+                      Body = bone, Material = Material(j/4),
+                      EntityId = internalContacts ? rigs[j/4].GetProperty("entities")[bone].GetUInt32() : 0 });
             }
         }
 
@@ -8087,13 +8094,15 @@ internal static class NativeComparison
                             {
                                 var e = track.Single(e => e.Support == contact);
                                 if (Id(e.First) != 4*i+body) throw new InvalidDataException("Master owner.");
-                                h = (Id(e.Second)-8-i)/islands.Length;
+                                h = internalContacts ? Id(e.Second)-4*i : (Id(e.Second)-8-i)/islands.Length;
+                                if (internalContacts)
+                                    check("B828AE moving slave",contact.Partner!.Value,h,0);
                             }
                             Match("B82A45 joint and contact order",order[k],body,h);
                         }
                         for (int h = 0; h < reverse.GetArrayLength(); h++)
                         {
-                            var list = agents.Constraints(handles[8+islands.Length*h+i]);
+                            var list = agents.Constraints(handles[internalContacts ? 4*i+h : 8+islands.Length*h+i]);
                             check("B82C85 slave count",list.Count,reverse[h].GetArrayLength(),0);
                             for (int k = 0; k < list.Count; k++)
                             {
@@ -8271,7 +8280,7 @@ internal static class NativeComparison
         if (s.TryGetProperty("friction", out var friction))
         {
             solver = solver with { FrictionScale = friction[0].GetSingle(), FrictionGain = friction[1].GetSingle() };
-            if (!rig.TryGetProperty("obstacles",out _))
+            if (!rig.TryGetProperty("obstacles",out _) && !rig.TryGetProperty("entities",out _))
                 patches = rig.GetProperty("patches").EnumerateArray().Select(p => ReadPatch(p, callbacks)).ToArray();
         }
         var joints = rig.GetProperty("constraints").EnumerateArray().Select((c,j) =>
@@ -10888,6 +10897,7 @@ internal static class NativeComparison
         ImpactLimitCases(data.GetProperty("impactModifiers"), Check);
         ImpactLimitCases(data.GetProperty("impactPairs"), Check);
         RagdollManagerCases(data.GetProperty("impactSupport"), Check);
+        RagdollManagerCases(data.GetProperty("internalContacts"), Check);
         FeedbackCases(data.GetProperty("feedback"), Check);
         FeedbackCases(data.GetProperty("actionFeedback"), Check);
         FeedbackCases(data.GetProperty("preparedFeedback"), Check);
@@ -11319,7 +11329,7 @@ internal static class NativeComparison
         Console.WriteLine($"PE {data.GetProperty("sha256")}");
         foreach (var (key, stat) in stats)
             Console.WriteLine($"{key}: {stat.Count} comparisons, peak error {stat.Peak:G6}");
-        return stats.Count == (stock ? 951 : 929) && stats.All(s => s.Value.Count > 0 &&
+        return stats.Count == (stock ? 952 : 930) && stats.All(s => s.Value.Count > 0 &&
             s.Value.Peak < (s.Key == "composed clocks" ? 1e-5 : 2e-6)) ? 0 : 1;
     }
 

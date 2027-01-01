@@ -199,8 +199,8 @@ def run(native, arena, frame, dt, config, passes, steps, events, updates, child_
                                         from native_registration import ArticulatedRegistration, CapsuleRegistration
                                         cls = CapsuleRegistration if config.get("capsules") else ArticulatedRegistration
                                         if config.get("impacts"):
-                                            from native_registration import ImpactRegistration
-                                            cls = ImpactRegistration
+                                            from native_registration import ImpactRegistration, InternalRegistration
+                                            cls = InternalRegistration if config.get("internal") else ImpactRegistration
                                         if config.get("edits"):
                                             from native_registration import ListenerRegistration, ResponseRegistration
                                             cls = ResponseRegistration if config.get("responses") else ListenerRegistration

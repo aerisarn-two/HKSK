@@ -1496,6 +1496,15 @@ Preserve holes in `RigidAgent.FeatureIds`. Each live ID indexes
 One feature can release an ID before another adds a point in the same
 pass. The patch detaches only on loss of the last point.
 
+For automatic capsule contacts inside a `JointRagdoll`, register both
+bodies with that island and distinct `Body` indices. Supply each
+`EntityId`, material, filter and current transform. `B828AE` chooses
+the first body as master when both move. The second body supplies the
+reverse list and the sort key, even when its skeleton index is lower.
+`internalContacts` uses contact-only reverse lists, supplied joint
+masters and reserved capacities. Both rigs run in one world with
+separate collision layers; no island merge is needed.
+
 For automatic support, `RigidAgents.Listeners` supplies `ContactListeners`
 at manager creation. Register a `ContactListener` per native list entry.
 `Edit` handles add and remove; rejection leaves a vacant feature and
@@ -2590,7 +2599,7 @@ The live comparisons keep the bodies in the same world through both
 callbacks and supply the `BD72C0` temporary pool. `freeLive`,
 `jointLive`, `jointReports`, `contactLive`, `contactCallbacks`, `limitedSupport`, `movingContacts`,
 `changingContacts`, `growingContacts`, `refitContacts`, `sweptIslands`, `linkedIslands`,
-`sphereDiscovery`, `supportCluster`, `articulatedSupport`, `capsuleSupport`,
+`sphereDiscovery`, `supportCluster`, `articulatedSupport`, `capsuleSupport`, `internalContacts`,
 `listenerSupport`, `responseSupport`
 and `impactSupport` carry the initial bodies
 across frames; the other cases supply new snapshots.
@@ -4328,6 +4337,7 @@ in memory for comparisons that use several groups together.
 | `B53110`, `C27690`, `C27AB0`, `C27BC0`, `B8AFE9` | [Moving impact partners](native_manifold.py): 2,048 fresh contacts, 1,619 impacts (357 without modifiers), 927 sliding, 867 breaches and 2,601 ordered listener calls. Both bodies' world velocities and both accumulators match exactly, with independent centers, body rotations and accumulator bases. |
 | `B8D53D`, `B8D85A`, `B8D663`, `B892A1` | [Limited support](native_registration.py): 1,238 island solves, 227 impacts, 155 immediate reports, 540 point and 2,117 socket records after solving. 361 batches mix both kinds. All 4,032 listener calls exact, including their order relative to point notices. Clearing only contact caps changes 453 of 480 poses, 185 world tracks, 191 transform events and 104 Actor transforms at identical times. |
 | `B8B03A`, `B88E08`, `C243C0`, `B89270` | [Moving contacts](native_registration.py): same supplied contact schedule as limited support, with moving partners in the same island. 1,238 solves, 14,468 ordered notices, 222 impacts, 444 body/accumulator velocity pairs and 4,942 point histories exact. Compared with fixed partners, 456 of 480 poses, 213 world tracks, 215 transform events and 121 Actor transforms change at identical times. |
+| `B828AE`, `C84B20`, `B8D634`, `B89270` | [Automatic same-island contacts](native_registration.py): 6,965 capsule agent visits, 6,447 active constraints across snapshots, 10,474 solved point histories and 163 impacts exact. All six body pairs were simultaneously attached in 799 island passes. Clearing only the collision layer masks reproduces the joint-only poses, worlds, events and deliveries. Enabling contacts changes 447 of 480 poses, 151 world tracks, 159 transform events and 84 Actor transforms at identical times. |
 | `BF0897`, `AA4D50`, `AA4A50` | [Limited hinges](native_motors.py): 4,096 exact relative rotations, swings and signed angles, including 538 parallel and 278 opposite cases. [Mixed live joints](native_registration.py): 1,920 hinge and 1,920 ragdoll snapshots exact; 122 disabled hinge snapshots retained nonzero angles. |
 | `AC81F5`, `B9A9C0`, `B4F5D0`, `B4F5F0` | [Hard keyframes](native_motors.py): 4,096 isolated velocity pairs and 512 full steps. 827 explicit and 409 reconstructed targets, all 2,048 body velocity pairs and 42 fully keyframed flags exact. |
 | `AC7942`, `B4D3F0`, `B56FD0`, `AC8140` | [Locked drive](native_motors.py): 512 steps, 645 queued motion changes, 239 filter refreshes, 269 constraint changes and 1,023 velocity writes exact. 752 writes used a different body and bone index; 125 steps wrote a body more than once. |
