@@ -1555,6 +1555,7 @@ def collect(native, args, output):
     result["agentWake"] = list(sleep(native,agents=True))
     result["sleepWorld"] = list(sleep_world(native))
     result["rebasedWorld"] = list(sleep_world(native,rebase=True))
+    result["pressureWorld"] = list(sleep_world(native,rebase=True,pressure=True))
     result["smallIslands"] = list(sleep_world(native,consolidate=True))
     result["sleepMerges"] = list(sleep_world(native,migration=True))
     result["islandSplits"] = list(splits(native))

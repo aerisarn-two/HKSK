@@ -7197,9 +7197,10 @@ internal static class NativeComparison
 
     private static void SleepWorldCases(JsonElement cases, Action<string, double, double, double> check)
     {
-        int index = 0;
+        int index = 0, seed = -1;
         foreach (var scene in cases.EnumerateArray())
         {
+            seed++;
             var agents = new RigidAgents<IslandMotion>(new SkyrimCollisionFilter(),false);
             var islands = new List<RigidIsland<IslandMotion>>();
             int n = 0;
@@ -7229,6 +7230,8 @@ internal static class NativeComparison
                 islands.Add(world.Add(key,members,default,flags32:5));
             }
             var clock = new PhysicsClock(0,0,scene.GetProperty("tolerance").GetSingle(),Epoch(scene));
+            var queue = new ToiQueue(0,0);
+            int attempt = 0;
             float fixedStep = scene.GetProperty("fixed").GetSingle();
             float limit = scene.GetProperty("limit").GetSingle();
             PhysicsSelection selection = default;
@@ -7270,28 +7273,80 @@ internal static class NativeComparison
                 foreach (var i in row.GetProperty("wake").EnumerateArray())
                     world.RequestActive(islands[i.GetInt32()]);
                 var passes = row.GetProperty("passes");
-                foreach (var step in clock.Advance(row.GetProperty("interval").GetSingle(),fixedStep))
+                float interval = row.GetProperty("interval").GetSingle();
+                int count = 0;
+                void Solved(RigidIsland<IslandMotion> i, int minimum)
                 {
-                    if (step.Delta == 0) continue;
+                    var solve = passes[n].GetProperty("solves")[count++];
+                    if (Id(i) != solve[0].GetInt32()) throw new InvalidDataException($"Free order {index}:{n}.");
+                    check("B6E5AA live minimum",minimum,solve[1].GetInt32(),0);
+                }
+                void Budget(PhysicsSubstep step, IslandBudget<IslandMotion> budget)
+                {
                     var pass = passes[n];
-                    bases = clock.Epoch != null && step.Rebase == null ? Times() : null;
-                    var solves = pass.GetProperty("solves");
-                    int count = 0;
-                    var budget = world.AdvanceFree(step,ref selection,b => b,Settings,Vector3.Zero,true,Changed,(i,minimum) =>
-                    {
-                        var solve = solves[count++];
-                        if (Id(i) != solve[0].GetInt32()) throw new InvalidDataException($"Free order {index}:{n}.");
-                        check("B6E5AA live minimum",minimum,solve[1].GetInt32(),0);
-                    });
                     CheckMaintenance(pass,step,bases,check);
                     var expected = pass.GetProperty("budget");
-                    if (count != solves.GetArrayLength() ||
-                        !world.Active.Select(Id).SequenceEqual(pass.GetProperty("active").Deserialize<int[]>()!) ||
+                    if (!world.Active.Select(Id).SequenceEqual(pass.GetProperty("active").Deserialize<int[]>()!) ||
                         !world.Inactive.Select(Id).SequenceEqual(pass.GetProperty("inactive").Deserialize<int[]>()!) ||
                         budget.TotalBytes != expected[1].GetInt32() || Id(budget.Largest) != expected[2].GetInt32())
                         throw new InvalidDataException($"Sleep budget {index}:{n}.");
                     check("B6E286 sleeping budget",budget.PeakBytes,expected[0].GetInt32(),0);
+                }
+                void EndPass()
+                {
+                    if (count != passes[n].GetProperty("solves").GetArrayLength())
+                        throw new InvalidDataException($"Free solves {index}:{n}.");
+                    count = 0;
                     n++;
+                }
+                if (row.TryGetProperty("before",out var before))
+                {
+                    int visit = 0;
+                    void Before(float fraction, float delta)
+                    {
+                        var e = before[visit++];
+                        if (clock.Current != e[2].GetSingle() || clock.Discrete != e[3].GetSingle())
+                            throw new InvalidDataException($"Free clock {index}:{n}.");
+                        check("104AF64 free retry",fraction,e[0].GetSingle(),0);
+                        check("104AF64 free retry",delta,e[1].GetSingle(),0);
+                    }
+                    int Prepare(PhysicsSubstep step)
+                    {
+                        bases = Times();
+                        var budget = world.Prepare(activity:new(step.Start,selection,b => b,Changed));
+                        Budget(step,budget);
+                        return budget.PeakBytes;
+                    }
+                    bool Admit(int peak)
+                    {
+                        attempt++;
+                        bool ok = peak == 0 || (seed+attempt)%7 >= 2;
+                        check("B6E295 free admission",ok ? 1 : 0,passes[n].GetProperty("admit").GetBoolean() ? 1 : 0,0);
+                        check("B6E295 free admission",(int)queue.Status,passes[n].GetProperty("status").GetInt32(),0);
+                        if (!ok) EndPass();
+                        return ok;
+                    }
+                    void Integrate(PhysicsSubstep step)
+                    {
+                        world.IntegrateFree(step,ref selection,b => b,Settings,Vector3.Zero,true,Solved);
+                        EndPass();
+                    }
+                    clock.AdvanceContinuous(interval,fixedStep,new(queue,0,Before,Integrate,_ => true,
+                        _ => throw new InvalidDataException(),() => throw new InvalidDataException())
+                    {
+                        Memory = new(Prepare,Admit), Rebase = shift => world.RebaseFree(shift,b => b)
+                    });
+                    var times = row.GetProperty("times");
+                    if (visit != before.GetArrayLength() || clock.Current != times[0].GetSingle() ||
+                        clock.Discrete != times[1].GetSingle() || clock.LastDelta != times[2].GetSingle() ||
+                        clock.Marker != times[3].GetSingle()) throw new InvalidDataException($"Free marker {index}.");
+                }
+                else foreach (var step in clock.Advance(interval,fixedStep))
+                {
+                    if (step.Delta == 0) continue;
+                    bases = clock.Epoch != null && step.Rebase == null ? Times() : null;
+                    Budget(step,world.AdvanceFree(step,ref selection,b => b,Settings,Vector3.Zero,true,Changed,Solved));
+                    EndPass();
                 }
                 var bits = row.GetProperty("selection");
                 if (n != passes.GetArrayLength() || events != changes.GetArrayLength() ||
@@ -13652,6 +13707,7 @@ internal static class NativeComparison
         IslandSleepCases(data.GetProperty("agentWake"), Check);
         SleepWorldCases(data.GetProperty("sleepWorld"), Check);
         SleepWorldCases(data.GetProperty("rebasedWorld"), Check);
+        SleepWorldCases(data.GetProperty("pressureWorld"), Check);
         SleepWorldCases(data.GetProperty("smallIslands"), Check);
         SleepWorldCases(data.GetProperty("sleepMerges"), Check);
         IslandSplitCases(data.GetProperty("islandSplits"), Check);
@@ -14107,7 +14163,7 @@ internal static class NativeComparison
         Console.WriteLine($"PE {data.GetProperty("sha256")}");
         foreach (var (key, stat) in stats)
             Console.WriteLine($"{key}: {stat.Count} comparisons, peak error {stat.Peak:G6}");
-        return stats.Count == (stock ? 1155 : 1133) && stats.All(s => s.Value.Count > 0 &&
+        return stats.Count == (stock ? 1157 : 1135) && stats.All(s => s.Value.Count > 0 &&
             s.Value.Peak < (s.Key == "composed clocks" ? 1e-5 : 2e-6)) ? 0 : 1;
     }
 

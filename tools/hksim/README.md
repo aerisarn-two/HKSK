@@ -1609,6 +1609,13 @@ constraints. Keep the same `PhysicsSelection` for the whole world.
 Call it on every positive `PhysicsClock` interval, including those
 with no active islands. Zero-only frames retain pending requests.
 
+For a continuous world with solver admission, use `RebaseFree` in
+`ContinuousPass.Rebase`, `Prepare(activity: ...)` in `Memory.Prepare`,
+and `IntegrateFree` in `Integrate`. Pass the current selection and
+step start to `IslandActivity` and return `budget.PeakBytes`. A refused
+attempt keeps the updated active list and sweep bases but does not
+advance selection or solve bodies. Run `Prepare` again on each retry.
+
 For these free islands, set `MinimumIslandSize` from world `+124`
 when `+148` is enabled. `B62160` searches active slots backwards
 on wake or cancellation of a pending sleep. The combined size must
@@ -4904,6 +4911,7 @@ in memory for comparisons that use several groups together.
 | `104AF64`, `B6E8A0`, `B6CE7C`, `10D5AC2` | [World clocks](native_registration.py): 128 serial schedules, 2,048 frames, 3,484 listener calls including 420 zero steps, 3,064 solver intervals and all clocks exact. Discrete and continuous simulations agreed with no islands or impacts. Lock services, broadphase maintenance and the solver are supplied. |
 | `B80A30`, `B80A60`, `B80D60`, `B6CF8E` | [Rebased clocks](native_registration.py): 128 shifts across 2,048 frames, 3,484 listener calls and 3,062 solver and collision intervals. The endpoints differed in 32 intervals. All 44 subsequent listeners in the same frame received fraction zero. Three target/limit pairs, both simulation vtables, no pending impacts. |
 | `B80E42`, `B6E286`, `B838A0` | [Rebased free worlds](native_islands.py): 24 worlds, 1,152 frames, 192 shifts, 8,772 pre-preparation sweep bases, 116 sleeps, 97 wakes and 3,440 solves. |
+| `B6E295`, `B6E5F6`, `B6E5A5` | [Free worlds under pressure](native_islands.py): 2,019 budget scans, 557 refusals including 39 just after rebasing. 31 sleeps and 23 wakes on refused attempts. 3,440 solves and 6,912 exact final body states over 1,152 frames. Supplied allocator decisions and wake requests; no collision agents. |
 | `B80E6C`, `C07140`, `B889C0` | [Rebased live rigs](native_registration.py): 480 frames, 96 shifts including five on split steps, 4,952 sweep bases, 1,206 agent visits, 720 solves and 6,865 point histories. Shortened epochs changed 339 poses, 70 world tracks, 58 transform event frames and 30 Actor frames compared with `groupedRigs`. |
 | `10D5BE0`, `10D4610`, `10D6020`, `B7DBE0` | [Continuous event queues](native_toi.py): 192 schedules, 2,400 offers, 960 horizons, 14,945 listener calls and 1,018 accepted dispatches (523 simple). All 6,722 pending records exact. Stable sorting would change the visit order in 41 schedules. |
 | `B7DCF0`, `B6F2F0`, `B8A870`, `C27CE0` | [Continuous impact response](native_toi.py): 2,048 events, 1,205 sliding, 900 breaches and 52 two-body selections. Both mixed speeds and final velocities exact, including 943 extrapolated sweeps and 1,025 restitution bytes at or below 38. |

@@ -392,6 +392,34 @@ public sealed partial class RigidIslands<T> where T : class
         RequireFree();
         if (step.Rebase is { } shift) Rebase(shift,motion);
         var budget = Prepare(activity:new(step.Start,selection,motion,changed));
+        SolveFree(step,ref selection,motion,settings,gravity,deactivationEnabled,solved);
+        return budget;
+    }
+
+    /// <summary>ContinuousPass.Rebase for isolated free islands. Run once
+    /// before the first budget scan, even if admission later fails.</summary>
+    public void RebaseFree(PhysicsRebase shift, Func<T,IslandMotion> motion)
+    {
+        RequireFree();
+        Rebase(shift,motion);
+    }
+
+    /// <summary>ContinuousPass.Integrate after Prepare has returned an
+    /// admitted budget. Use the same selection and motion lookup for
+    /// Prepare and IntegrateFree. Only admission advances selection.</summary>
+    public void IntegrateFree(PhysicsSubstep step, ref PhysicsSelection selection,
+        Func<T,IslandMotion> motion, Func<T,FreeMotionSettings> settings, Vector3 gravity,
+        bool deactivationEnabled, Action<RigidIsland<T>,int>? solved = null)
+    {
+        if (!(step.Duration > 0)) throw new ArgumentOutOfRangeException(nameof(step));
+        RequireFree();
+        SolveFree(step,ref selection,motion,settings,gravity,deactivationEnabled,solved);
+    }
+
+    private void SolveFree(PhysicsSubstep step, ref PhysicsSelection selection,
+        Func<T,IslandMotion> motion, Func<T,FreeMotionSettings> settings, Vector3 gravity,
+        bool deactivationEnabled, Action<RigidIsland<T>,int>? solved)
+    {
         selection = selection.Next();
         for (int j = active.Count-1; j >= 0; j--)
         {
@@ -410,7 +438,6 @@ public sealed partial class RigidIslands<T> where T : class
             solved?.Invoke(island,minimum);
             AfterSolve(island,minimum,deactivationEnabled);
         }
-        return budget;
     }
 
     private void RequireFree(bool draining = false)

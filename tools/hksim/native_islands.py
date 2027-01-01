@@ -685,7 +685,7 @@ def sleep(native, cases=768, agents=False):
             yield row
 
 
-def sleep_world(native, cases=24, consolidate=False, migration=False, rebase=False):
+def sleep_world(native, cases=24, consolidate=False, migration=False, rebase=False, pressure=False):
     """Serial B6E1B0 with three unconnected free islands. Let B838A0
     produce the inactivity minima. Offer wakes between animation frames."""
     from native_tracks import transform
@@ -724,10 +724,20 @@ def sleep_world(native, cases=24, consolidate=False, migration=False, rebase=Fal
             return [islands.index(p) if p else -1 for p in get(arr,f"{n}Q")]
 
         def watch(u,at,size,_):
+            nonlocal attempt
             if at == base+0xb6e286:
                 peak,total,largest = get(u.reg_read(x.UC_X86_REG_RSP)+64,"IIQ")
                 passes.append(dict(budget=[peak,total,islands.index(largest) if largest else -1],
                                    active=ids(64),inactive=ids(80),solves=[]))
+            elif at == w+0x2810:
+                # Only the allocator decision is supplied. The dirty
+                # scan and any activation changes have already happened.
+                peak = u.reg_read(x.UC_X86_REG_EDX)
+                assert peak == passes[-1]["budget"][0]
+                attempt += 1
+                ok = peak == 0 or (seed+attempt)%7 >= 2
+                passes[-1].update(admit=ok,status=get(clock.sim+56,"I")[0])
+                if not ok: u.reg_write(x.UC_X86_REG_RIP,w+0x2800)
             elif at == base+0xb6e5aa:
                 i = islands.index(u.reg_read(x.UC_X86_REG_RBX))
                 passes[-1]["solves"].append([i,u.reg_read(x.UC_X86_REG_EAX)])
@@ -742,6 +752,8 @@ def sleep_world(native, cases=24, consolidate=False, migration=False, rebase=Fal
 
         for r in (0xb6e286,0xb6e5aa,0xb6bc60,0xb6b930):
             stack.callback(u.hook_del,u.hook_add(UC_HOOK_CODE,watch,begin=base+r,end=base+r))
+        if pressure:
+            stack.callback(u.hook_del,u.hook_add(UC_HOOK_CODE,watch,begin=w+0x2810,end=w+0x2810))
         if consolidate or migration:
             for r in (0xb5ef36,0xb62160):
                 stack.callback(u.hook_del,u.hook_add(UC_HOOK_CODE,watch,begin=base+r,end=base+r))
@@ -791,7 +803,8 @@ def sleep_world(native, cases=24, consolidate=False, migration=False, rebase=Fal
                 first += count
             fixed = (.016,1/60,.03125)[seed%3]
             tolerance = (0,.0001,.00390625)[seed//3%3]
-            clock.start(False,0,0,tolerance)
+            clock.start(pressure,0,0,tolerance)
+            attempt = 0
             rows = []
             offers = 0
             for frame in range(48):
@@ -840,6 +853,9 @@ def sleep_world(native, cases=24, consolidate=False, migration=False, rebase=Fal
                 rows.append(dict(interval=dt,wake=wake,changes=changes,passes=passes,dirty=ids(96),
                                  flags=[get(p+50,"B")[0] if i in live else -1 for i,p in enumerate(islands)],selection=get(w+0x3e5,"3B"),
                                  states=[motion_state(get,b+0x150) for b in bodies]))
+                if pressure:
+                    assert not get(clock.sim+56,"I")[0]
+                    rows[-1].update(before=timing["before"],times=timing["times"])
                 if consolidate or migration:
                     ownership = []
                     for b in bodies:
