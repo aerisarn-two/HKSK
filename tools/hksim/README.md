@@ -149,6 +149,9 @@ six missing event names and 11 unsupported executions.
 Resolving expression destinations against the owning file adds
 FalmerProject locomotion (180 completions, 123 with an immediate
 transition). Its `State` assignment has no corresponding variable.
+Independent cyclic machine arms add FalmerProject stagger (181 complete,
+124 with an immediate transition, six missing names and nine unsupported
+executions). The 20,015 validated frames contain 28,900 clock samples.
 
 | Scope | Evidence | What a pass does not establish |
 |---|---|---|
@@ -555,6 +558,17 @@ and then the parent blender run. During a fade
 each state tree can own its own machine. If an arm retires during a
 child fade, in-place replay keeps the change notification pending for
 the first update after reactivation. A fresh clone clears that flag.
+
+An independent parametric or cyclic blender can also put a single
+direct machine among direct clips in either key order. `ACE720` finds
+the machine even if its weight starts at zero. `B2A21E` retires the old
+records in order: a clip preceding the machine leaves before the source
+of a completed child fade. `weightedMachines` checks both descriptor
+orders, cyclic wrap, repeated departures and returns, 112 forced entries,
+cuts and independent fades. Across 224 native schedules it compares
+6,720 frames, 11,776 clocks and movement entries, 13,986 deliveries,
+11,008 machine updates and the generated pose. Falmer's `Stagger_Blend`
+uses the cyclic form with keys 0 and 0.5.
 
 A fixed blender may instead have **two simultaneous machine children**,
 each with pose weight 1 and an optional fixed bone mask. Use independent

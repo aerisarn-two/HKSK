@@ -302,9 +302,16 @@ public static class ActiveGenerators
                 else return null;
             return alternative == null ? null : machine;
         }
+        // A clip has no nested state descriptor, regardless of key order.
+        // Membership follows the parameter at each active-list rebuild.
+        if (node is hkbBlenderGenerator { m_indexOfSyncMasterChild: -1, m_subtractLastChild: false } weighted &&
+            (BlenderFlags)weighted.m_flags is BlenderFlags.Parametric or (BlenderFlags.Parametric | BlenderFlags.Cyclic) &&
+            weighted.m_children.All(c => c.m_generator is hkbClipGenerator or hkbStateMachine) &&
+            weighted.m_children.Select(c => c.m_generator).OfType<hkbStateMachine>().ToArray() is [var armMachine])
+            return armMachine;
         HashSet<hkbBlenderGenerator> seen = new(ReferenceEqualityComparer.Instance);
         while (Unwrap(node) is hkbBlenderGenerator
-               { m_flags: 16, m_indexOfSyncMasterChild: -1, m_children: [var first, ..] } group)
+               { m_flags: (short)BlenderFlags.Parametric, m_indexOfSyncMasterChild: -1, m_children: [var first, ..] } group)
         {
             if (!seen.Add(group)) throw new InvalidDataException($"Cyclic blender on {group.m_name}.");
             node = first.m_generator;

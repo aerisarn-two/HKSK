@@ -1210,11 +1210,7 @@ public sealed class MotionPlayer
                     if (shared != null) shared.SiblingControl = peer.Clip;
                     peer.ClipOwner = null;
                 }
-                if (!tree.MachineLast) tree.Deactivate(shared);
-                if (shared == null)
-                    foreach (int j in tree.Current.Active)
-                        if (tree.Primary(j) && tree.ClipAt(j) != peer?.Leaf) ActivationChanged?.Invoke(tree.ClipAt(j), false);
-                if (tree.MachineLast) tree.Deactivate(shared);
+                tree.Deactivate(shared, ActivationChanged, peer?.Leaf);
             }
             else if (!layers[i].Borrowed && !layers[i].RepeatedClip && layers[i].UnwrappedBy == null) ActivationChanged?.Invoke(layers[i].Clip, false);
             layers[i].OwnModifiers?.Run(ModifierPass.Deactivate);
@@ -1618,9 +1614,6 @@ public sealed class MotionPlayer
             if (shared == null && !work.Owner.MachineLast)
                 foreach (int j in current.Activated) ActivationChanged?.Invoke(work.Owner.ClipAt(j), true);
             foreach (var seek in current.Seeks) Seeked?.Invoke(work.Owner.ClipAt(seek.Child), seek.Seconds);
-            if (shared == null && !work.Owner.MachineLast)
-                foreach (int j in current.Deactivated)
-                    if (work.Owner.Primary(j)) ActivationChanged?.Invoke(work.Owner.ClipAt(j), false);
         }
         var delta = BoneTransform.Identity;
         for (int i = 0; i < layers.Count; i++)

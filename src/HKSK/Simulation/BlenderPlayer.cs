@@ -349,6 +349,9 @@ public sealed partial class BlenderPlayer
     private MachineArm[] liveArms = [];
     private Dictionary<Node, (GeneratorPose Pose, BoneTransform Delta)>? sharedOutputs;
     internal bool PublishesMachineClock => MachinePair || Directional || arms.Length > 0 && (root.Selector != null || root.Master == 0 || root.Split);
+    // Independent arms need no clock for the parent's sync pass. Retire
+    // their completed effects in the old record order with the other leaves.
+    private bool OrderedRetirement => root.Parametric && !root.Synchronized && !PublishesMachineClock;
     private bool Parallel => MachinePair && root.Selector == null;
     internal bool IndependentMachinePair => Parallel && !root.Switch && !root.Synchronized && root.Master < 0 &&
         arms is [{ Wrapper: null }, { Wrapper: null }];
@@ -1196,7 +1199,7 @@ public sealed partial class BlenderPlayer
                 throw new NotSupportedException($"Changing the owner of shared group {group.Name}.");
             if (live.Borrowed && root.Switch && arms[0].Live!.Player.DestinationMachine != live.Live)
                 throw new NotSupportedException($"Changing the default owner of a shared bone switch arm: {live.Name}.");
-            if (!live.Borrowed) live.Live!.Player.RetainArm();
+            if (!live.Borrowed && !OrderedRetirement) live.Live!.Player.RetainArm();
             if (PublishesMachineClock) live.Sync = live.Live!.Player.PublishedClock;
         }
         else if (node is Branch b)
@@ -1459,12 +1462,18 @@ public sealed partial class BlenderPlayer
         Current = Publish(0, order, []);
     }
 
-    internal void Deactivate(SharedLeaves? shared = null)
+    internal void Deactivate(SharedLeaves? shared, Action<MotionClip, bool>? activation, MotionClip? retained)
     {
-        foreach (var arm in arms)
-            if (arm.Live != null) arm.Leave();
+        // B2A21E walks the previous records, not the machine table.
+        // An ordinary clip can precede a machine in the same blender.
         List<BlenderOperation> order = [];
-        foreach (var node in active) Retire(node, order, shared);
+        foreach (var node in active)
+        {
+            if (node is MachineArm arm) arm.Leave();
+            else if (shared == null && node is Leaf leaf && Primary(leaf.Index) && leaf.Clip != retained)
+                activation?.Invoke(leaf.Clip, false);
+            Retire(node, order, shared);
+        }
     }
 
     private void Retire(Node node, List<BlenderOperation> order, SharedLeaves? shared)
@@ -1591,10 +1600,12 @@ public sealed partial class BlenderPlayer
             if (!node.Active)
             {
                 if (node is MachineArm machine) machine.Leave();
-                else if (MachineLast && node is Leaf leaf) activation?.Invoke(leaf.Clip, false);
+                else if (shared == null && node is Leaf leaf && Primary(leaf.Index)) activation?.Invoke(leaf.Clip, false);
                 Retire(node, order, shared); // B2A21E, in the old record order
                 order.Add(new(BlenderAction.Deactivate, node.Index));
             }
+            else if (OrderedRetirement && node is MachineArm { Borrowed: false } arm)
+                arm.Live!.Player.RetainArm();
         active = next;
         if (!Directional && arms.Length > 0)
         {

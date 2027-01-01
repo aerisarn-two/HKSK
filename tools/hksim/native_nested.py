@@ -272,7 +272,7 @@ class ParallelJob(MachineWords):
         self.unwrap = "unwrap" in config
         self.directional = "directions" in config
         put = native.movement.put
-        inputs = [blend] if config.get("selector") or self.split else []
+        inputs = [blend] if config.get("selector") or self.split or "machineKey" in config else []
         if self.directional:
             inputs = [blend, 0x13ac20]
         if "hands" in config:
@@ -291,7 +291,7 @@ class ParallelJob(MachineWords):
             table = 0x13fa00+i*256
             put(node+16, "Q", table)
             put(table+16, "QIIiB", table+64, 1, 1, -1, 0)
-            member, kind = (0x4d, 11) if self.split or self.directional else (0x59, 3)
+            member, kind = (0x4d, 11) if self.split or self.directional or "machineKey" in config else (0x59, 3)
             if config.get("alias"):
                 member, kind = 0x41, 11
             put(table+80, "iiiibBBBB", member, 0, 0, slot, -1, 0, kind, 4, 0)
@@ -655,6 +655,11 @@ def install(native, graph, states, spec, tracks):
                         put(node+0x250, "Q", 0)
                         put(node+16, "Q", 0x13f900)
                         put(0x13ac20+384+128*j+48, "Q8xff", node, config["directions"][j], 1)
+                elif "machineKey" in config:
+                    put(child+0x50, "ff", 0, 1)
+                    for j, generator in enumerate((CHILD, states[3])):
+                        slot = j ^ config["machineKey"]
+                        put(descriptor+128*slot+48, "Q8xff", generator, slot*.5, 1)
                 elif config.get("split"):
                     from native_tree import blender_node
                     pair = 0x13b800
@@ -1703,6 +1708,26 @@ def directional_machines(native):
                               loop=loop, seconds=.1875, mode=mode, flags=[0]*4, sync=shapes, nested=spec, tree=tree)
     finally:
         native.u.mem_unmap(COMMON-16, 8192)
+
+
+def weighted_machines(native):
+    """An independent parameter moves a machine into and out of the active set."""
+    for target, flags, slot, dt, markers, duration, mode, fade in itertools.product(
+            (-1, 32), (16, 48), (0, 1), (.0625, 1/30), (0, 2), (0, .25), (1, 2, 3), (False, True)):
+        if not duration and (fade or mode != 1):
+            continue
+        tree = dict(groups=[[1, 3]], states=[0, -1, 2, 3, 4, 5], blendFlags=flags, initial=[0])
+        config = dict(master=-1, event=16, fade=False, mixed=True, machineKey=slot, masks=[])
+        spec = dict(target=target, guard=-1, event=4, seconds=duration, childFade=fade,
+                    wrapper=None, timers=None, arm=True, parallel=config,
+                    machineWords=dict(fields=["isActive", "currentStateId"], mode=0))
+        shapes = [(d, r, [(0, .125), (1, d*.675)][:markers]) for d, r in (
+            (1, 1), (1.2, .75), (1.375, 1.3), (2, 1), (.875, 1.1), (1.5, .9))]
+        events = {1: [1], 3: [2], 7: [2], 11: [2], 15: [2], 23: [4]}
+        keys = [0, .125, .375, .5, .75, .875, 0, .5, 0, .25, .75, .125, .5, .25, 0]
+        frames = [(events.get(i, []), dt, [keys[i//2]]) for i in range(30)]
+        yield graph_steps(native, [(0, 5), (.175, 10)], frames, [0, .125, .2, .25, .3, 0],
+                          seconds=duration, mode=mode, flags=[0]*4, sync=shapes, nested=spec, tree=tree)
 
 
 def split_machines(native, unwrap=False):
