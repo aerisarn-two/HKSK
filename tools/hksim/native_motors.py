@@ -7,7 +7,7 @@ from unicorn import x86_const as x
 from native_tracks import transform
 
 
-def conversions(native, cases=128, linked=False, contacts=False, predictive=False):
+def conversions(native, cases=128, linked=False, contacts=False, predictive=False, crossings=False):
     """Unlocked B4D3F0 and real operation-4 drains. Optionally keep the
     actual sweep, fixed partners, managers and agent track across requests."""
     from native_machine import STUB
@@ -21,6 +21,7 @@ def conversions(native, cases=128, linked=False, contacts=False, predictive=Fals
     handles = [b+0x44 for b in bodies]
     assert not contacts or linked
     assert not predictive or contacts
+    assert not crossings or predictive
 
     def get(p,fmt="Q"):
         return struct.unpack("<"+fmt,u.mem_read(p,struct.calcsize("<"+fmt)))
@@ -85,6 +86,36 @@ def conversions(native, cases=128, linked=False, contacts=False, predictive=Fals
     def pending():
         return [get(world+0x8100+144*j+40,"B")[0] for j in range(get(world+0x8048,"I")[0])]
 
+    def cross(result,center,end,q):
+        # Stress the two destruction paths with the original queue still
+        # populated. Do not drain synthetic stale records through a manager.
+        side = 1 if seed%2 else -1
+        edge = (.3125+side*(1.125+.0625*(seed//2%10)),0,.125)
+        far = (.3125+side*3,0,.125)
+        old = {get(world+0x8100+144*j+32)[0] for j in range(len(result["offers"]))}
+        result["crossings"] = []
+        for i,(a,b) in enumerate(((edge,edge),(far,far),(far,edge),(center,end))):
+            start = 33.4375+i*.125
+            put(m+0x60,"20f",*a,start,*b,8,*q,*q,0,0,0,0)
+            put(m+0xe0,"3f",*(8*(y-x) for x,y in zip(a,b)))
+            native.call(0xc023c0,m+0x60,0,m+0x20,xmm1=start+.125)
+            put(body+0x50,"I12xI",1,0)
+            put(world+0x2b00,"Q",body)
+            events.clear()
+            put(world+0xf8,"I",1)
+            native.call(0x10d4790,world+0x8000,world+0x2b00,1,world,limit=500000)
+            put(world+0xf8,"I",0)
+            result["crossings"].append(dict(state=state(m),events=events.copy(),after=support(),pending=pending()))
+        n = len(pending())
+        result["again"] = collide(26,.125)
+        result["fresh"] = []
+        for j in range(n,len(pending())):
+            p = world+0x8100+144*j
+            a,b,mgr = get(p+16,"3Q")
+            assert a==body and mgr not in old and get(mgr+0xa0,"QQ")== (a,b)
+            result["fresh"].append([bodies.index(b),*get(p,"2f"),*get(p+112,"3f4x4f")])
+            put(p+40,"B",j)
+
     def impact_filter():
         # A fresh sweep after the last conversion. Keep the actual four
         # new agents, including their initial support caches and managers.
@@ -120,6 +151,7 @@ def conversions(native, cases=128, linked=False, contacts=False, predictive=Fals
             if j%2: put(p+32,"Q",world+0x8c00)
             result["copies"].append([source,bool(j%2)])
         put(world+0x8048,"I",3*n)
+        if crossings: cross(result,center,end,q)
         for layer,quality,mode in ((4+2*(seed%2),9,seed//2%2),(0,2,seed//4%2)):
             if layer: native.call(0x107cae0,group,4,layer,0)
             put(body+0x4a,"B",quality)
@@ -172,6 +204,15 @@ def conversions(native, cases=128, linked=False, contacts=False, predictive=Fals
             events.append([12,*pending()])
         elif at==base+0xb7db50:
             raise AssertionError("Unexpected TOI removal notification")
+        elif at==base+0xc0b130:
+            assert reg(x.UC_X86_REG_R9D)==1
+            events.append([13,*get(reg(x.UC_X86_REG_R8),"3I4x3I")])
+        elif at==base+0xb7b4f0:
+            a,b = get(reg(x.UC_X86_REG_RDX),"QQ")
+            assert a==handles[0]
+            events.append([14,handles.index(b)])
+        elif at==world+0x2810:
+            events.append([15,reg(x.UC_X86_REG_EDX)])
         else:
             assert at==base+0xb4c373 and reg(x.UC_X86_REG_R8D)==320
             events.append([5])
@@ -219,6 +260,16 @@ def conversions(native, cases=128, linked=False, contacts=False, predictive=Fals
                 for r in (0x10d46d0,0x10d4760,0xb7db50):
                     stack.callback(u.hook_del,u.hook_add(UC_HOOK_CODE,watch,begin=base+r,end=base+r))
             grid = [(v,)*3 for v in (8,8,134209536)]
+            if crossings:
+                for i,v in enumerate(grid): put(inputs+48+16*i,"3f",*v)
+                put(world+0x41c,"I",64)
+                stack.callback(u.mem_write,base+0x325bb70,bytes(u.mem_read(base+0x325bb70,8)))
+                put(base+0x325bb70,"Q",world+0x2900)
+                put(world+0x2900,"Q",world+0x2a00)
+                put(world+0x2a40,"Q",world+0x2810)
+                u.mem_write(world+0x2810,b"\xb8\x01\x00\x00\x00\xc3")
+                for addr in (base+0xc0b130,base+0xb7b4f0,world+0x2810):
+                    stack.callback(u.hook_del,u.hook_add(UC_HOOK_CODE,watch,begin=addr,end=addr))
             sweep = stack.enter_context(axis_sweep(native,[-8]*3+[8]*3,grid))
             put(world+0x88,"Q",sweep)
             for j,h in enumerate(handles):

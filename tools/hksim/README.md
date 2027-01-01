@@ -1524,6 +1524,14 @@ swaps in the tail and sends no TOI removal notice. Matching endpoints
 alone are insufficient. Ordinary broadphase removal (`B7B51C`) enters
 `B7EF10` directly and skips this operation.
 
+`crossingCasts` exercises that difference by forcing new sweeps before
+draining the queue. `10D4790` refits the capsule, removes every link
+through real endpoint crossings, and creates new links on return.
+The second `10D5280` uses the new caches and managers. The final filter
+removes only the new managers' records. This is a teardown stress test:
+the deliberately retained records are inspected by slot, never resolved
+through a destroyed manager. The sweeps are supplied, not a clock run.
+
 `ContactListener.AddToi` runs before queue insertion, in reverse list
 order within the world, first body and second body. The listeners share
 `ToiDiscovery`: speed, geometry and property edits on `Contact` reach
@@ -5272,6 +5280,7 @@ in memory for comparisons that use several groups together.
 | `B573D3`, `B57410`, `B5744A`, `B5752C`, `B5754A` | [Linked conversions](native_motors.py): 1,152 requests, 1,145 filter entries, 713 queries, 475 retained-child calls, 2,357 offers, 1,497 creations and 1,180 destructions. 232 nonzero replacements including 128 without a query. All four mode combinations, pair qualities 0–6, 2,143 final link snapshots. Published bounds and layer edits supplied. |
 | `10D5280`, `B82A45`, `B82DEF`, `B6140A` | [Contact-bearing conversions](native_motors.py): 128 worlds, 1,280 track visits, 1,856 agent queries, 1,733 point snapshots and 384 retained-child calls. 960 removals at keyframing (901 points); 256 class-1 to class-3 replacements (231 points). Master order differed from discovery order in 417 visits. Checked delay, geometry, material, reverse links, storage, high-water mark and priority across conversions. |
 | `10D5D44`, `B7F018`, `10D46D0` | [Filter after predictive casts](native_motors.py): 512 natural class-3 offers and 172 endpoint contacts after conversion. Added 512 duplicate records and 512 controls with identical bodies but a different manager. Two refreshes per world discarded 1,024 records across 512 teardowns, preserving all controls in exact slot order without removal notices. |
+| `10D49C9`, `10D4CA7`, `B7B51C`, `10D4DD1` | [Predictive crossings](native_motors.py): 512 refits, 398 reservations, 512 removals and 512 recreations. Each generation produced 512 TOIs and 172 endpoint contacts; offer order changed in 96 of 128 worlds. The filter discarded only the 512 new offers, preserving all 1,536 earlier records including synthetic duplicates and controls. |
 | `AC81F5`, `B7FB7D`, `B6E384`, `B838A0` | [Live conversions](native_motors.py): 16 schedules of 32 drives on four persistent, unlinked bodies. 1,024 hard writes, 254 conversions to keyframes, 208 restores, 583 filter calls and 2,048 integrated sweeps with both histories exact. 1,007 untargeted body steps carried nonzero velocities. Supplied positive steps, no constraints, overlaps, sleeping or outer frame clears. |
 | `AC7061`, `AC6FB0`, `104B173`, `104B238`, `104B27A` | [Clocked hard drives](native_motors.py): 512 frames with one supplied pose per frame, 669 positive callbacks, 161 zero-only frames, 1,371 hard writes and 444 queued operations. 556 frame-end clears including 96 on zero-only frames. The all-keyframed latch remained set on 131 frames without a four-command pass. Skipping the native clear scan changed 464 body-transform frames at identical clocks. Four always-active free bodies, no contacts or joints. |
 | `BF1210`, `BF0FE0`, `C45AF0`, `C452C0` | [Rigid hierarchy](native_rigid.py): 128 six-step schedules, 192 resets, 1,459 parent blends, 4,608 world targets and history records, 7,242 setters and 1,435 stress writes exact. |
