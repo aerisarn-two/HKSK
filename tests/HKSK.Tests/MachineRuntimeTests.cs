@@ -28,6 +28,20 @@ public sealed class MachineRuntimeTests
     };
 
     [Fact]
+    public void ClipInventoryCountsOrdinaryIdentitiesEvenAfterAPrivateFirstVisit()
+    {
+        var shared = new hkbClipGenerator { m_name = "same" };
+        var other = new hkbClipGenerator { m_name = "same" };
+        var root = Machine();
+        root.m_states[0].m_generator = new BSSynchronizedClipGenerator { m_pClipGenerator = shared };
+        root.m_states[1].m_generator = new BSOffsetAnimationGenerator
+            { m_pDefaultGenerator = other, m_pOffsetClipGenerator = new hkbClipGenerator() };
+        root.m_states[2].m_generator = new hkbManualSelectorGenerator { m_generators = [shared, other, shared] };
+        var inventory = new MachineDescriptors(root).OrdinaryClips;
+        Assert.Collection(inventory, c => Assert.Same(other, c), c => Assert.Same(shared, c));
+    }
+
+    [Fact]
     public void ObjectSequencePublishesDistinctKeyPayloadsAndStopsWhenItsStateRetires()
     {
         var rig = new Skeleton { Name = "object", Bones = [new Bone("root", -1, BoneTransform.Identity)] };
@@ -520,12 +534,15 @@ public sealed class MachineRuntimeTests
         var player = new MachinePlayer(root, Variables.Of(), g => new(g == child.m_states[0].m_generator ? "a" : "b", rig,
             new() { Duration = 1, TrackCount = 1, FrameCount = 1, FrameDuration = 1,
                 Transforms = [BoneTransform.Identity] }), int.Parse);
+        List<int> slots = [];
+        player.Descriptors[child].UpdatingState += slots.Add;
         player.Step(.0625f, [7]);
         Assert.Equal(0, player.Nested!.Id);
         player.Step(.0625f, [2, 7]);
         Assert.Equal(1, player.Nested!.Id);
         Assert.Equal([0], player.Nested.Pending);
         var result = player.Step(.0625f, [8]);
+        Assert.Equal([0, 1, 1], slots); // the pending target becomes current after this update
         Assert.Equal("b", Assert.Single(result.ClipUpdates).Clip);
         Assert.Equal(("a", 0f), Assert.Single(player.ActiveClocks));
         Assert.Empty(player.Nested!.Pending);

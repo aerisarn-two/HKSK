@@ -582,6 +582,7 @@ public sealed class MachineRuntime
     internal Edge? Update(float dt, ReadOnlySpan<float> effectSteps, bool reenter = false, int? entryId = null)
     {
         if (!float.IsFinite(dt) || dt < 0) throw new ArgumentOutOfRangeException(nameof(dt));
+        descriptor?.Updating(Current);
         TimeInState += dt;
         Span<ActiveEffect> effects = stackalloc ActiveEffect[active.Count];
         for (int i = 0; i < active.Count; i++)

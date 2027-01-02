@@ -18,6 +18,9 @@ public sealed class MachineDescriptors
         public int ParentSlot { get; }
         public int ParentState => Parent?.Machine.m_states[ParentSlot].m_stateId ?? -1;
         public Descriptor? this[int slot] => targets[slot];
+        /// <summary>Current state array slot at update entry, before retiring effects.</summary>
+        public event Action<int>? UpdatingState;
+        internal void Updating(hkbStateMachineStateInfo state) => UpdatingState?.Invoke(slots[state]);
         internal hkbStateMachine? Target(hkbStateMachineStateInfo state) =>
             targets[slots[state]]?.Machine;
 
@@ -33,13 +36,18 @@ public sealed class MachineDescriptors
 
     private readonly Dictionary<hkbStateMachine, Descriptor> machines = new(ReferenceEqualityComparer.Instance);
     public IReadOnlyList<Descriptor> Ordered { get; }
+    /// <summary>Ordinary clip controls in descriptor descent order. Excludes
+    /// private synchronized and offset inputs and transition-only subtrees.</summary>
+    public IReadOnlyList<hkbClipGenerator> OrdinaryClips { get; }
     public Descriptor this[hkbStateMachine machine] => machines[machine];
 
     public MachineDescriptors(hkbGenerator root, BehaviorLinks? links = null)
     {
         List<Descriptor> order = [];
-        new Discovery(this, links, order).Visit(root, default);
+        var discovery = new Discovery(this, links, order);
+        discovery.Visit(root, default);
         Ordered = order.AsReadOnly();
+        OrdinaryClips = root is hkbClipGenerator clip ? [clip] : discovery.Clips.AsReadOnly();
     }
 
     private record struct Path(Descriptor? Parent, int Slot, Descriptor? Result = null);
@@ -47,6 +55,9 @@ public sealed class MachineDescriptors
     private sealed class Discovery(MachineDescriptors table, BehaviorLinks? links, List<Descriptor> order)
         : GraphVisitor<hkbGenerator, Path, Descriptor>
     {
+        private readonly HashSet<hkbClipGenerator> ordinary = new(ReferenceEqualityComparer.Instance);
+        public List<hkbClipGenerator> Clips { get; } = [];
+
         protected override Descriptor? Cycle(hkbGenerator node) => node is hkbStateMachine
             ? throw new NotSupportedException($"Recursive state machine {node.m_name}.")
             : throw new InvalidDataException($"Cyclic generator at {node.m_name}.");
@@ -76,6 +87,11 @@ public sealed class MachineDescriptors
 
         protected override hkbGenerator? Resolve(hkbGenerator node, Path path, ChildEdge edge, out Path incoming)
         {
+            // Classify the incoming edge, not the first visit: a saved child
+            // can also appear on a later ordinary path.
+            if (edge.Generator is hkbClipGenerator clip && node is not BSSynchronizedClipGenerator &&
+                !(node is BSOffsetAnimationGenerator && edge.Slot == 1) && ordinary.Add(clip))
+                Clips.Add(clip);
             incoming = node is hkbStateMachine ? new(path.Result, edge.Slot) : new(path.Parent, path.Slot);
             return edge.Generator;
         }

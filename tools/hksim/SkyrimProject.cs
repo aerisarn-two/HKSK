@@ -24,6 +24,7 @@ internal sealed class SkyrimProject
     public List<string> Bindings { get; } = [];
     public HashSet<string> Additive { get; } = [];
     public Dictionary<string, (string Behavior, string CacheName, MovementBinding Binding)> Sources { get; } = [];
+    internal Dictionary<string, hkbClipGenerator>? TraceControls { get; init; }
     public TransitionEvents DefaultEvents { get; }
     internal GraphEditor Editor => graph;
     private readonly Dictionary<string, float> values = [];
@@ -136,6 +137,7 @@ internal sealed class SkyrimProject
         if (Additive.Contains(clip.Name) && !(liveInputs && clip.Additive))
             throw new NotSupportedException($"Additive clip without base: {g.m_name}.");
         clips.Add(clip.Name, clip);
+        TraceControls?.Add(clip.Name, g);
         return clip;
     }
 

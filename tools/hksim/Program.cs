@@ -96,7 +96,8 @@ if (args is ["--verify-tagfiles", var tagMeshes])
 if (args is ["--verify-splines"]) return NativeComparison.Splines();
 if (args is ["--verify-bank", var directory]) return NativeComparison.Bank(directory);
 if (args is ["--verify-foot-bank"]) return NativeComparison.FootBank();
-if (args.Length != 3 && args is not ["--measure-skin" or "--check-bank" or "--probe-roots" or "--probe-objects"
+if (args.Length != 3 && args is not ["--probe-coverage", _, _, ..] &&
+    args is not ["--measure-skin" or "--check-bank" or "--probe-roots" or "--probe-objects"
         or "--sample-nif-floats" or "--sample-nif-bools" or "--sample-nif-points" or "--sample-nif-visits"
         or "--sample-nif-transforms" or "--sample-nif-paths" or "--sample-nif-appearance", _])
 {
@@ -116,6 +117,7 @@ if (args.Length != 3 && args is not ["--measure-skin" or "--check-bank" or "--pr
     Console.Error.WriteLine("hksim --sample-descriptors <extracted meshes> > descriptors.jsonl");
     Console.Error.WriteLine("hksim --probe-sync-states <extracted meshes> > sync-states.jsonl");
     Console.Error.WriteLine("hksim --probe-events <extracted meshes> <plan.json> > events.json");
+    Console.Error.WriteLine("hksim --probe-coverage <extracted meshes> <plan.json> [more plans...] > coverage.json");
     Console.Error.WriteLine("hksim --play-sequences <behavior.hkx | object-project.hkx> <plan.json> > sequences.json");
     Console.Error.WriteLine("hksim --play-nif <extracted meshes> <model.nif> < plan.json > sequences.json");
     Console.Error.WriteLine("hksim --probe-nifs <extracted meshes> <model directory> > scenes.json");
@@ -224,6 +226,18 @@ try
         var inputs = JsonSerializer.Deserialize<HleReplay.Inputs>(Console.OpenStandardInput(),json)
             ?? throw new InvalidDataException("Expected a replay input plan.");
         Console.WriteLine(JsonSerializer.Serialize(HleReplay.Compare(assets,recording,inputs),json));
+        return 0;
+    }
+    if (args is ["--probe-coverage", var coverageMeshes, _, ..])
+    {
+        var eventCoverage = new EventCoverage();
+        foreach (var path in args.Skip(2))
+        {
+            var eventPlan = JsonSerializer.Deserialize<EventProbe.Plan>(File.ReadAllText(path),json)
+                ?? throw new InvalidDataException("Expected an event probe plan.");
+            EventProbe.Run(coverageMeshes,eventPlan,eventCoverage);
+        }
+        Console.WriteLine(JsonSerializer.Serialize(eventCoverage.Report(),json));
         return 0;
     }
     if (args is ["--probe-events",var meshes, var planFile])

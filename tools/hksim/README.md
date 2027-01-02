@@ -97,6 +97,37 @@ DragonProject requires a foot caster. With `--ground` both routes complete
 without a scene stops at `FootIKModifier` (48 of 49). These are managed
 startup checks with a supplied surface, not a reconstruction of a game cell.
 
+### Distinct updates across stock event plans
+
+```sh
+dotnet "$sim" --probe-coverage /path/to/extracted/meshes \
+  cases/stock-events.json cases/stock-stances.json cases/stock-synchronized.json > coverage.json
+```
+
+The denominator includes every selected project, counted separately even
+when two characters share a behavior file. `MachineDescriptors` numbers
+machines and ordinary clip generators during the same saved descent used
+for playback. State slots are local to the owning machine. A state counts
+when it is current at update entry, before retiring delayed transitions.
+`MachineFrame.ClipUpdates` counts actual updates, including zero delta and
+controls retired by later dispatch. Loading a clip, generating a pose or
+mentioning a child in a saved descriptor does not count. Private synchronized
+and offset inputs and transition-only subtrees are outside this clip metric.
+
+Each schedule runs from a fresh load. The probe checks the ordered layout
+before merging hits by project and discovery index. It lists failed runs
+and discards their partial hits. A project with no inventory stops the report.
+On 1.7.104 these plans completed 257 of 263 runs across 49 projects (30,945
+frames); six requested event names were absent. Distinct updated counts:
+
+| Projects | Machines | Current state slots | Ordinary clip generators |
+|---|---:|---:|---:|
+| All 49 | 630 / 4,378 | 906 / 12,405 | 346 / 11,500 |
+| Excluding DefaultMale, DefaultFemale and FirstPerson | 515 / 1,327 | 770 / 3,808 | 318 / 4,193 |
+
+These are paths exercised by these managed schedules, not native code
+coverage or an estimate of how many other paths the simulator can execute.
+
 ### Stock event probes
 
 ```sh

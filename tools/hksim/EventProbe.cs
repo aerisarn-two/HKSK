@@ -44,7 +44,7 @@ internal static class EventProbe
         public RootProbe.Queries? Scene { get; } = ground ? new() : null;
     }
 
-    public static object Run(string meshes, Plan plan)
+    public static object Run(string meshes, Plan plan, EventCoverage? coverage = null)
     {
         if (plan.Schedules is not { Length: > 0 } || plan.Schedules.Any(s => s == null ||
             string.IsNullOrWhiteSpace(s.Name) || s.Frames <= 0 || s.Events is not { Count: > 0 } ||
@@ -86,16 +86,18 @@ internal static class EventProbe
             var result = new Result(name,schedule.Name,plan.Ground,plan.TracePump)
                 { ParticipantFrames = plan.SynchronizedSymbols.HasValue ? [] : null };
             Dictionary<string,MotionClip> clips = [];
+            var trace = coverage?.Begin(name, schedule.Name);
             try
             {
                 var actor = cache.OpenActor(name) ?? throw new InvalidDataException("Missing actor.");
-                var project = new SkyrimProject(actor);
+                var project = new SkyrimProject(actor) { TraceControls = trace?.Controls };
                 var root = actor.Graph.Root as hkbStateMachine ?? throw new NotSupportedException("Expected a root machine.");
                 result.Stage = Stage.Activate;
                 var (player,words) = project.Machine(null,schedule.Variables ?? [],clips,RootProbe.Seed,speeds,activation: GraphActivation.Skyrim,
                     footCloneScratch: RootProbe.FootCloneScratch,castFootRay: result.Scene?.FootQuery(),
                     limbScene: result.Scene == null ? null : result.Scene.Batch,
                     synchronizedSymbols: plan.SynchronizedSymbols);
+                trace?.Attach(player.Descriptors);
                 Delivery Describe(int frame, string name, DispatchResult d)
                 {
                     List<Visit> visits = [];
@@ -139,6 +141,7 @@ internal static class EventProbe
                     if (result.Scene != null) result.Scene.LimbWrites += frame.Limbs.Count(l => l.WrotePose);
                     result.Stage = Stage.Validate;
                     RootProbe.Validate(frame.Pose,project.Rig.Count);
+                    trace?.Record(frame.ClipUpdates);
                     if (result.ParticipantFrames is { } counts)
                         foreach (var actorClip in player.Participants)
                         {
@@ -175,6 +178,7 @@ internal static class EventProbe
                 result.Reason = ex.Message;
             }
             result.Clips = clips.Count;
+            trace?.Finish(result.Stage == Stage.Complete, result.Frames, result.Reason);
             return result;
         }
     }
