@@ -147,6 +147,13 @@ def tree_steps(native, specs, groups, flags, initial, frames, selectors=None, lo
              0xb01990: "Update", 0xae8210: "Update", 0xae90a0: "Seek",
              0xb01b00: "Deactivate", 0xae85b0: "Deactivate", 0xacfc70: "Event"}
     log, events = [], []
+    inactive = {}
+
+    def zero_rate(u, address, size, data):
+        # AE8FC9 only clears +40. +44 can contain old record bytes,
+        # including a NaN. A subsequent ACDFE0 seek *does* publish it.
+        record = u.reg_read(x.UC_X86_REG_RBX)
+        inactive[u.reg_read(x.UC_X86_REG_RDI)] = bytes(u.mem_read(record+0x44, 4))
     if switch or switch_nodes:
         calls[0xad20d0] = "Activate"
         calls[0xad21e0] = "Update"
@@ -214,6 +221,13 @@ def tree_steps(native, specs, groups, flags, initial, frames, selectors=None, lo
             else:
                 local, elapsed = struct.unpack("<ff", u.mem_read(node + 0xf0, 8))
                 start, rate = struct.unpack("<ff", u.mem_read(node + 0x60, 8))
+                if freq == 0 and rate == 0:
+                    seeks = [t for op, slot, t in log if op == "Seek" and slot == index]
+                    if seeks:
+                        assert sync == seeks[-1]
+                    else:
+                        assert u.mem_read(record+0x44, 4) == inactive[node]
+                        sync = 0  # canonical unpublished local
                 active.append([index, freq, sync, local, elapsed, start, rate])
         put(CONTEXT + 8, "Q", graph)
         entries = t.visit(root, .025, 0x134000, .625, .75) if switch else t.visit(root, .025, 0x134000)
@@ -309,9 +323,11 @@ def tree_steps(native, specs, groups, flags, initial, frames, selectors=None, lo
             row["pose"] = t.result()
         log.clear()
         events.clear()
+        inactive.clear()
         return row
 
     hooks = [u.hook_add(UC_HOOK_CODE, observe, begin=native.base+a, end=native.base+a) for a in calls]
+    hooks.append(u.hook_add(UC_HOOK_CODE, zero_rate, begin=native.base+0xae8fc9, end=native.base+0xae8fc9))
     try:
         control(initial)
         put(CONTEXT + 8, "Q", graph)
@@ -533,6 +549,22 @@ def master_vectors(native):
             masters = [p if mode & (1 if not i else 2) else -1 for i,p in enumerate(positions)]
             yield tree_steps(native, specs, groups, [flags[0]]+[flags[1]]*(len(groups)-1), controls[0],
                              [(v, dt) for v in controls*2], masters=masters)
+
+
+def slow_masters(native):
+    """Zero-frequency entry under nested master, parametric and kept arms."""
+    for speed, marked, dt, mode, root, child in itertools.product(
+            (0, .0001, -.0001), (False, True), (1/30, .0625), (16, 17, 25), (-1, 0, 1), (-1, 0, 1)):
+        specs = [(d, 1, [(0, .125), (1, .75)] if marked else []) for d in (1, 1.25, 1.375)]
+        for i in range(3):
+            def values(j):
+                rates = [1, -1, 1]
+                rates[i] = speed if j % 4 < 2 else -1
+                rates[(i+1) % 3] = 0 if j % 5 == 2 else .875
+                return ([(.375, .75), (1, 0), (0, 1), (.5, .25), (.25, .75)][j % 5], rates, [0, .25, 0])
+
+            yield tree_steps(native, specs, [[-2, 2], [0, 1]], [mode, 17], values(0),
+                             [(values(j), dt) for j in range(15)], masters=[root, child])
 
 
 def overlay_vectors(native):

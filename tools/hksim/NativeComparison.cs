@@ -15562,6 +15562,7 @@ internal static class NativeComparison
         Blenders(data.GetProperty("blenders"), rig, Check);
         MaskedBindings(data.GetProperty("maskedBindings"), Check);
         NativeTreeComparison.Run(data.GetProperty("trees"), rig, Check);
+        NativeTreeComparison.Run(data.GetProperty("slowMasters"), rig, Check, "slow masters");
         NativeTreeComparison.Selectors(data.GetProperty("selectorBindings"), Check);
         NativeTreeComparison.Run(data.GetProperty("selectorTrees"), rig, Check);
         Graphs(data.GetProperty("selectorMachines"), rig, Check);
@@ -16726,7 +16727,7 @@ internal static class NativeComparison
         Console.WriteLine($"PE {data.GetProperty("sha256")}");
         foreach (var (key, stat) in stats)
             Console.WriteLine($"{key}: {stat.Count} comparisons, peak error {stat.Peak:G6}");
-        return stats.Count == (stock ? 1342 : 1318) && stats.All(s => s.Value.Count > 0 &&
+        return stats.Count == (stock ? 1345 : 1321) && stats.All(s => s.Value.Count > 0 &&
             s.Value.Peak < (s.Key == "composed clocks" ? 1e-5 : 2e-6)) ? 0 : 1;
     }
 

@@ -2015,10 +2015,11 @@ def collect(native, args, output):
     import native_marker_order
     result["blenders"].extend(native_marker_order.blenders(native))
     result["graphs"].extend(native_marker_order.graphs(native))
-    from native_tree import vectors as trees, overlay_vectors as tree_overlays, master_vectors, nested_deltas
+    from native_tree import vectors as trees, overlay_vectors as tree_overlays, master_vectors, nested_deltas, slow_masters
     result["trees"] = list(trees(native))
     result["trees"].extend(tree_overlays(native))
     result["trees"].extend(master_vectors(native))
+    result["slowMasters"] = list(slow_masters(native))
     result["trees"].extend(nested_deltas(native))
     from native_tree import cyclic_vectors, jump_vectors, split_attacks, moving_attacks, single_children, compass_paths
     result["singleChildren"] = list(single_children(native))

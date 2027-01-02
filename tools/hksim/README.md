@@ -5598,6 +5598,16 @@ even though its world weight is zero. Its sibling has no frequency.
 `fMagicForceEquipBlendValue` moves the sibling between two clips; the
 retimed equip clip leaves on row 36 and starts again at zero on row 54.
 
+`native_tree.slow_masters` varies signed bound rates across zero on
+three leaves under two nested blenders, with automatic and explicit
+masters, independent roots and kept arms. Across 972 schedules, 69,552
+active records, 225,490 operations, 29,253 events and 36,936 movement
+entries match. On 1,604 zero-rate leaf records, `AE8FC9` clears only
+frequency. The fixture checks that the original bytes at `+44` survive
+unchanged in 1,524 cases (unpublished time, represented as zero). In
+the other 80 cases `ACDFE0` seeks through the subtree and publishes
+seconds even on the inactive clock. These values are compared exactly.
+
 Two saved stagger trees exercise the clock donor through real bindings.
 Run [sabrecat-stagger.json](cases/sabrecat-stagger.json) against
 `meshes/actors/sabrecat/sabrecatproject.hkx`. The three single-play
