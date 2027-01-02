@@ -15,6 +15,9 @@ public sealed record SequenceBinding(float Start, float End, float Frequency, bo
 public sealed record SequenceService(Func<string, float, SequenceBinding?>? Open)
 {
     public static SequenceService Unavailable { get; } = new(Open: null);
+    /// <summary>Character graph availability at the BAF6BD lookup boundary.
+    /// A missing graph delays lookup without suspending generator time.</summary>
+    public Func<bool>? GraphAvailable { get; init; }
 }
 
 public readonly record struct SequenceState(string Name, float Time, bool Delayed, bool Bound);
@@ -34,7 +37,7 @@ internal sealed class GamebryoSequence(BGSGamebryoSequenceGenerator node, Sequen
     public void Update(float delta, float percent, List<Crossing> events)
     {
         time += delta;
-        if (delayed)
+        if (delayed && service.GraphAvailable?.Invoke() != false)
         {
             binding = service.Open?.Invoke(node.m_pSequence, delta);
             delayed = false;

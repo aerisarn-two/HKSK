@@ -392,11 +392,53 @@ internal static class NativeComparison
         return (loop.ValueKind == JsonValueKind.Array ? loop[index] : loop).GetBoolean();
     }
 
+    private static void SequenceLookups(JsonElement cases, Action<string, double, double, double> check)
+    {
+        foreach (var test in cases.EnumerateArray())
+        {
+            string stage = test.GetProperty("stage").GetString()!;
+            var names = test.GetProperty("names").Deserialize<string[]>()!;
+            var keys = test.GetProperty("keys").EnumerateArray()
+                .Select(k => new SequenceTextKey(k[0].GetSingle(), k[1].GetString()!)).ToArray();
+            var controller = new SequenceController("mBegin", .125f, .875f, test.GetProperty("frequency").GetSingle(),
+                test.GetProperty("loop").GetBoolean(), stage == "noKeys" ? [] : keys);
+            var scene = stage is "noWrapper" or "noModel" or "noManager" ? null : new SequenceScene([controller], names);
+            var prior = stage == "busy" ? scene!.Open("mBegin", 0) : null;
+            prior?.Sample!(.25f, 1);
+            var binding = scene?.Open(test.GetProperty("name").GetString()!, test.GetProperty("delta").GetSingle());
+            if (controller.Active != (binding != null) || controller.Active != test.GetProperty("found").GetBoolean() ||
+                controller.Offset != test.GetProperty("offset").GetSingle() ||
+                (binding?.Loop ?? false) != test.GetProperty("looping").GetBoolean())
+                throw new InvalidDataException($"Sequence acquisition: {test}.");
+            var expected = test.GetProperty("resolved").EnumerateArray().Select(r =>
+                new SequenceKey(r[0].GetSingle(), names[r[1].GetInt32()], r[2].GetString()));
+            if (!(binding?.Keys ?? []).SequenceEqual(expected))
+                throw new InvalidDataException($"Sequence key order: {test}.");
+            check("54CAD0 sequence keys", binding?.Keys.Count ?? 0, test.GetProperty("resolved").GetArrayLength(), 0);
+            foreach (var row in test.GetProperty("samples").EnumerateArray())
+            {
+                binding!.Sample!(row[0].GetSingle(), row[1].GetSingle());
+                if (controller.Clock != new SequenceClock(row[2].GetSingle(), row[3].GetSingle(), row[4].GetSingle(), row[1].GetSingle()) ||
+                    (binding.End - binding.Start) / binding.Frequency != row[5].GetSingle())
+                    throw new InvalidDataException($"Sequence sample {stage}: {controller.Clock} vs {row}.");
+                check("F58A80 controller time", controller.Clock.Local, row[4].GetSingle(), 0);
+            }
+            binding?.Stop!();
+            prior?.Sample!(.75f, 1);
+            if (controller.Active || controller.Offset != test.GetProperty("stopOffset").GetSingle() ||
+                test.TryGetProperty("stopped", out var stopped) && controller.Clock != new SequenceClock(
+                    stopped[0].GetSingle(), stopped[1].GetSingle(), stopped[2].GetSingle(), 1))
+                throw new InvalidDataException($"Sequence stop {stage}: {controller.Clock} vs {test}.");
+        }
+    }
+
     private sealed class SequenceProbe(JsonElement spec)
     {
         private readonly List<(string Call, float Time, float Weight)> calls = [];
+        private int frame;
         public SequenceService Service => spec.GetProperty("service").GetBoolean()
-            ? new(Open) : SequenceService.Unavailable;
+            ? new(Open) { GraphAvailable = () => !spec.TryGetProperty("ready", out var ready) || frame >= ready.GetInt32() }
+            : SequenceService.Unavailable;
 
         private SequenceBinding? Open(string name, float delta)
         {
@@ -417,11 +459,12 @@ internal static class NativeComparison
             if (!calls.SequenceEqual(expected) || live.Length != nativeCalls.Count(c => c[0].GetString() == "generate") ||
                 live.Length > 1 || live.Length == 1 &&
                 (live[0].Time != row[0].GetSingle() || live[0].Delayed != row[1].GetBoolean() ||
-                 live[0].Bound != spec.GetProperty("found").GetBoolean()))
+                  live[0].Bound != (!row[1].GetBoolean() && spec.GetProperty("found").GetBoolean())))
                 throw new InvalidDataException($"Sequence calls {string.Join(", ", calls)} vs {row}.");
             foreach (var (actual, native) in calls.Zip(expected))
                 if (actual.Call == "sample") check("54CA40 sequence weight", actual.Weight, native.Item3, 0);
             calls.Clear();
+            frame++;
         }
     }
 
@@ -15379,6 +15422,8 @@ internal static class NativeComparison
             Bones = [new Bone("root", -1, new(7 * Vector3.UnitX, Quaternion.Identity, Vector3.One))] };
         Graphs(data.GetProperty("referenceStates"), restRig, Check);
         Graphs(data.GetProperty("sequenceStates"), restRig, Check);
+        Graphs(data.GetProperty("sequenceDelay"), restRig, Check);
+        SequenceLookups(data.GetProperty("sequenceLookups"), Check);
         ReferenceTracks(data.GetProperty("referenceTracks"), Check);
         Graphs(data.GetProperty("commonChildren"), rig, Check);
         Graphs(data.GetProperty("commonExits"), rig, Check);
@@ -16674,7 +16719,7 @@ internal static class NativeComparison
         Console.WriteLine($"PE {data.GetProperty("sha256")}");
         foreach (var (key, stat) in stats)
             Console.WriteLine($"{key}: {stat.Count} comparisons, peak error {stat.Peak:G6}");
-        return stats.Count == (stock ? 1337 : 1313) && stats.All(s => s.Value.Count > 0 &&
+        return stats.Count == (stock ? 1339 : 1315) && stats.All(s => s.Value.Count > 0 &&
             s.Value.Peak < (s.Key == "composed clocks" ? 1e-5 : 2e-6)) ? 0 : 1;
     }
 

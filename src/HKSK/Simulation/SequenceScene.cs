@@ -1,0 +1,104 @@
+namespace HKSK.Simulation;
+
+/// <summary>Raw NiTextKeyExtraData entry, before graph symbol resolution.</summary>
+public readonly record struct SequenceTextKey(float Time, string Text);
+
+/// <summary>NiControllerSequence timing, independent of the generator's event interval.</summary>
+public readonly record struct SequenceClock(float Time, float Accumulated, float Local, float Weight);
+
+/// <summary>One persistent controller on a supplied scene. Multiple generators
+/// can bind it, but the controller has only one active state and clock.</summary>
+public sealed class SequenceController(string name, float start, float end, float frequency, bool loop,
+    IReadOnlyList<SequenceTextKey> keys)
+{
+    public string Name { get; } = name;
+    public bool Active { get; private set; }
+    public float Offset { get; private set; }
+    public SequenceClock Clock { get; private set; }
+    public Action<SequenceClock>? Publish { get; init; }
+
+    internal SequenceBinding Bind(float delta, Func<SequenceTextKey, SequenceKey?> resolve)
+    {
+        if (!(end > start && frequency > 0 && float.IsFinite(frequency) && float.IsFinite(end - start) &&
+            float.IsFinite((end - start) / frequency)))
+            throw new InvalidDataException($"Invalid controller interval for {Name}.");
+        List<SequenceKey> events = [];
+        foreach (var key in keys)
+            if (resolve(key) is { } entry) events.Add(entry);
+        // F57D7B refuses a second activation. 54C99E still replaces the
+        // offset and 54CAD0 creates a separate key list for that generator.
+        if (!Active)
+        {
+            Active = true;
+            Clock = new(float.MinValue, 0, 0, 1);
+        }
+        Offset = -delta;
+        return new(start, end, frequency, loop, events, Sample, Stop);
+    }
+
+    private void Sample(float time, float weight)
+    {
+        // 54CA69 writes the weight even if another generator has stopped us.
+        if (!Active)
+        {
+            Clock = Clock with { Weight = weight };
+            return;
+        }
+        // F57648 -> F58A80 accumulates float32 differences, not time * frequency.
+        float current = time + Offset;
+        float accumulated = Clock.Time == float.MinValue ? current * frequency :
+            Clock.Accumulated + (current - Clock.Time) * frequency;
+        float local = accumulated;
+        if (loop)
+        {
+            float length = end - start, relative = accumulated - start;
+            // F58B04 keeps the very first upper endpoint, but wraps later ones.
+            local = relative == length ? end : relative % length + start;
+            if (local < start) local += length;
+        }
+        Clock = new(current, accumulated, Math.Clamp(local, start, end), weight);
+        Publish?.Invoke(Clock);
+    }
+
+    private void Stop()
+    {
+        if (!Active) return;
+        if (Clock.Time != float.MinValue) Offset += Clock.Accumulated / frequency - Clock.Time;
+        Active = false;
+    }
+}
+
+/// <summary>The named controllers of a supplied NiControllerManager and
+/// the wrapper's event table. Keep the scene alive across graph updates.</summary>
+public sealed class SequenceScene
+{
+    private readonly Dictionary<string, SequenceController> controllers;
+    private readonly Dictionary<string, string> events;
+
+    public SequenceScene(IEnumerable<SequenceController> controllers, IEnumerable<string> eventNames)
+    {
+        this.controllers = controllers.ToDictionary(c => Symbol(c.Name));
+        events = eventNames.ToDictionary(Symbol);
+    }
+
+    // EB0FD0 folds ASCII letters; EB2C20 compares with _stricmp.
+    // Preserve the graph's canonical event name and the original payload.
+    private static string Symbol(string name) => string.Create(name.Length, name, (result, value) =>
+    {
+        for (int i = 0; i < value.Length; i++)
+            result[i] = char.IsAsciiLetterLower(value[i]) ? char.ToUpperInvariant(value[i]) : value[i];
+    });
+
+    public SequenceController? Find(string name) => controllers.GetValueOrDefault(Symbol(name));
+
+    public SequenceBinding? Open(string name, float delta) => Find(name)?.Bind(delta, Resolve);
+
+    private SequenceKey? Resolve(SequenceTextKey key)
+    {
+        if (!float.IsFinite(key.Time) || key.Text == null) throw new InvalidDataException("Invalid controller text key.");
+        if (events.TryGetValue(Symbol(key.Text), out var name)) return new(key.Time, name);
+        int dot = key.Text.IndexOf('.');
+        return dot >= 0 && events.TryGetValue(Symbol(key.Text[..dot]), out name)
+            ? new(key.Time, name, key.Text[(dot + 1)..]) : null;
+    }
+}

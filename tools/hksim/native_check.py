@@ -264,6 +264,7 @@ class Native:
                                             ("BGSFootIkRaycastInterfaceDB", 0x18e9d20, 2, 0x54aef0),
                                             ("CachedRaycastData", 0x18e9d40, 1, 0x54b1e0),
                                             ("CachedRaycastData", 0x18e9d40, 2, 0x54af00),
+                                            ("NiControllerSequence", 0x1a525c8, 37, 0xf57ed0),
                                             ("BGSGamebryoSequenceGeneratorHolderSingleton", 0x18e9e18, 1, 0x54c830),
                                             ("BGSGamebryoSequenceGeneratorHolderSingleton", 0x18e9e18, 2, 0x54ca10),
                                             ("BGSGamebryoSequenceGeneratorHolderSingleton", 0x18e9e18, 3, 0x54ca40),
@@ -442,7 +443,10 @@ class Native:
             if pe.qword(base+0x1a03548+8*slot) != base+function:
                 raise ValueError(("Cyclic", slot))
         for site, dest in ((0x6752ba, 0x10645e0), (0x7cf269, 0x10645e0), (0x6a96af, 0x10645e0),
+                           (0x54c89d, 0xbd02e0), (0x54c8b5, 0xeeb7a0), (0x54c992, 0xf57d50),
+                           (0x54c9d0, 0x54cad0), (0x54cbd7, 0xbaf1d0), (0x54cd38, 0xbaf1f0),
                            (0x54ca61, 0xbafa60), (0x54ca85, 0xf573e0),
+                           (0xf57659, 0xf58a80), (0xf58b0c, 0x15a988e),
                            (0xbaf786, 0x15a988e), (0xbaf7a9, 0x15a988e),
                            (0x675145, 0x722110), (0x675171, 0x6d3890), (0x6751b1, 0x7ae440),
                            (0x675237, 0x78db80), (0x67528f, 0x2e6f30), (0x6752a2, 0xb97880),
@@ -1229,6 +1233,9 @@ class Native:
                        (0x1a09000, 0x1a0a000), (0x19e3000, 0x19e4000),
                        (0x1a07000, 0x1a09000), (0xbe1000, 0xbe2000), (0xc43000, 0xc46000),
                        (0xeb0000, 0xeb3000), (0xce0000, 0xce1000), (0xbaf000, 0xbb0000),
+                       (0xeeb000, 0xeec000), (0xf57000, 0xf59000), (0xf5b000, 0xf5c000),
+                       (0x1a52000, 0x1a53000),
+                       (0x1a41000, 0x1a42000),
                        (0xae6000, 0xae8000), (0x19de000, 0x19e0000), (0xadd000, 0xae2000),
                        (0xbfb000, 0xbfd000), (0xc51000, 0xc52000), (0x1a0c000, 0x1a0e000),
                        (0x1866000, 0x1867000),
@@ -1823,6 +1830,8 @@ def collect(native, args, output):
     result["referenceStates"] = list(reference_states(native))
     import native_sequence
     result["sequenceStates"] = list(native_sequence.vectors(native))
+    result["sequenceLookups"] = list(native_sequence.lookups(native))
+    result["sequenceDelay"] = list(native_sequence.delayed(native))
     result["graphs"].extend(bound_vectors(native))
     from native_machine import duration_vectors, deadline_vectors, fraction_vectors, tree_fractions, clip_returns
     result["clipReturns"] = list(clip_returns(native))

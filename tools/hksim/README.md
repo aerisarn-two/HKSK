@@ -338,7 +338,10 @@ nested updates, queued deliveries by pass and the combined export list.
 No Ni scene graph is rendered.
 
 `54CAD0` resolves the whole text first, then the prefix before the first
-period, with the remaining text as payload. Unknown keys are ignored.
+period, with the remaining text as payload. Controller and key lookup
+ignore ASCII case (`EB0FD0`, `EB2C20`). The event uses the graph's
+spelling; the payload keeps its original case, dots and empty suffix.
+Unknown keys are ignored.
 The stages example delivers the complete dotted `SoundPlay` name on
 frame 0, changes state at 3 and 11, and sends `example.object` as a
 payload at 4. In the blend example the two controller weights first
@@ -379,8 +382,10 @@ unverified.
 Pass a `SequenceService` to the graph player for `BGSGamebryoSequenceGenerator`.
 `Unavailable` represents a missing singleton. An omitted service is an
 unsupplied dependency. `BAF630` defers lookup to `BAF650` after advancing
-time. `54CA40` samples unwrapped time with the clamped `BAFA60` weight;
-looping affects key delivery only. The period is `(end-start)/frequency`.
+time. `SequenceService.GraphAvailable` can delay that lookup further
+while time keeps advancing. A failed lookup with an available character
+graph consumes the attempt. `54CA40` receives unwrapped generator time
+with the clamped `BAFA60` weight. The key period is `(end-start)/frequency`.
 Each interval compares its two float32 endpoints once, preserving key
 storage order across a wrap. `BAF930` stops a bound controller on retirement.
 `BAF4F0` copies character world and clears the local validity bits. A
@@ -392,8 +397,28 @@ event masks and unsorted keys. Controller lookup, resolved keys, external
 sampling and stop are supplied; Skyrim executes the generator, weight and
 duration calculations, queue insertion and parent generation. Comparisons
 cover 4,032 frames, 1,800 controller samples and 1,140 delivered key events.
-This does not verify scene-controller lookup, NIF interpolation or shared
-controller ownership across overlapping activations.
+Another 96 schedules supply the graph pointer at `BAF6BD` on different
+updates, including retirement before lookup and interrupted transitions:
+3,264 frames, 486 delayed observations, 66 attempts and 294 samples.
+
+`--play-sequences` uses `new SequenceService(scene.Open)` with a
+`SequenceScene` built from the supplied controller definitions and graph
+event names. Each sample records the generator's `time` and a separate
+controller `clock`. `54C99E` sets the offset to minus the lookup delta;
+`F57648` adds the offset and `F58A80` accumulates float32 differences times
+frequency. The controller's `local` time clamps or loops within the keyed
+interval. Looping retains the first exact upper endpoint. Two bindings
+to one `SequenceController` share this clock. A second open replaces the
+offset even if `F57D50` declines activation. Either stop deactivates it.
+
+`native_sequence.lookups` executes `54C830`, `EEB7A0`, `54CAD0`, payload
+allocation, `F57D50`, `BAFBA0`, `54CA40`, `F573E0`, `F58A80` and `F57ED0`
+on supplied Ni objects. The fixture provides RTTI responses, fixed-string
+storage, CRT calls, a single-thread heap and colliding name tables. There
+are 84 lookup cases, 192 resolved keys and 324 controller clock samples,
+including missing links, starts above zero, backward seeks and a second
+binding to an active controller. These cases have no interpolator targets;
+controller time is not a rendered NIF pose.
 
 The stock archive has 603 sequence generators in 146 behaviors. With
 one-second controllers, no text keys and saved inputs, the 119 files

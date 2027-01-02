@@ -102,7 +102,7 @@ def allocator(native):
                 origin == 0xaa3a28 and 16 < length <= 80)
             trigger_array = length == 32 and origin in (0xae7d6a, 0xae7da5)
             pointer_map = length == 2048 and origin == 0xaa6d81
-            tag_listener = length == 24 and origin == 0xc44e86
+            tag_listener = length == 24 and origin in (0xc44e86, 0xbaf235)  # listener or text-key payload
             mirror = (length == 80 and origin == 0xafff08) or (origin == 0xaa3992 and 32 < length <= 2080)
             atom = origin == 0xb8cac2 and length in (128, 192, 320, 640, 2048, 4096)
             collision |= (length, origin) in ((960, 0xc076a1), (32, 0xc81b04), (240, 0xb7dea4))

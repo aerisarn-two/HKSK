@@ -9,13 +9,13 @@ using HKX2;
 /// supplies controller metadata and text keys instead of an attached NIF.</summary>
 internal static class SequenceReplay
 {
-    public sealed record Key(float Time, string Text);
-    public sealed record Controller(float End, float Start = 0, float Frequency = 1, bool Loop = false, Key[]? Keys = null);
+    public sealed record Controller(float End, float Start = 0, float Frequency = 1, bool Loop = false, SequenceTextKey[]? Keys = null);
     public sealed record Plan(int Frames, Dictionary<string, Controller> Controllers, int Hz = 30,
         Dictionary<string, double>? Variables = null, Dictionary<int, Dictionary<string, double>>? VariableFrames = null,
         Dictionary<int, string[]>? Events = null, uint RandomState = 0, TransitionEvents? DefaultEvents = null);
     private enum Operation { Open, Missing, Sample, Stop }
-    private sealed record Call(Operation Operation, string Sequence, float? Time = null, float? Weight = null);
+    private sealed record Call(Operation Operation, string Sequence, float? Time = null, float? Weight = null,
+        SequenceClock? Clock = null);
 
     public static object Run(string path, Plan plan)
     {
@@ -29,29 +29,30 @@ internal static class SequenceReplay
         if (editor.Graph.m_rootGenerator is not hkbStateMachine root)
             throw new NotSupportedException("Expected a state machine root.");
         List<Call> calls = [];
+        var controllers = plan.Controllers.Select(pair =>
+        {
+            var c = pair.Value ?? throw new InvalidDataException($"Missing controller data for {pair.Key}.");
+            return new SequenceController(pair.Key, c.Start, c.End, c.Frequency, c.Loop, c.Keys ?? []);
+        }).ToArray();
+        var scene = new SequenceScene(controllers, editor.Strings.m_eventNames);
         SequenceBinding? Open(string name, float delta)
         {
-            if (!plan.Controllers.TryGetValue(name, out var c))
+            if (scene.Open(name, delta) is not { } binding)
             {
                 calls.Add(new(Operation.Missing, name, delta));
                 return null;
             }
-            if (c == null || !(c.End > c.Start && c.Frequency > 0) || !float.IsFinite((c.End - c.Start) / c.Frequency))
-                throw new InvalidDataException($"Invalid controller interval for {name}.");
             calls.Add(new(Operation.Open, name, delta));
-            List<SequenceKey> keys = [];
-            foreach (var key in c.Keys ?? [])
+            var controller = scene.Find(name)!;
+            return binding with
             {
-                if (key?.Text == null || !float.IsFinite(key.Time)) throw new InvalidDataException($"Invalid key on {name}.");
-                // 54CB50 checks the whole string first. 54CD25 passes
-                // everything after the first dot, including an empty suffix.
-                if (editor.EventIndex(key.Text) >= 0) keys.Add(new(key.Time, key.Text));
-                else if (key.Text.IndexOf('.') is int dot && dot >= 0 && editor.EventIndex(key.Text[..dot]) >= 0)
-                    keys.Add(new(key.Time, key.Text[..dot], key.Text[(dot + 1)..]));
-            }
-            return new(c.Start, c.End, c.Frequency, c.Loop, keys,
-                (time, weight) => calls.Add(new(Operation.Sample, name, time, weight)),
-                () => calls.Add(new(Operation.Stop, name)));
+                Sample = (time, weight) =>
+                {
+                    binding.Sample!(time, weight);
+                    calls.Add(new(Operation.Sample, name, time, weight, controller.Clock));
+                },
+                Stop = () => { binding.Stop!(); calls.Add(new(Operation.Stop, name)); }
+            };
         }
         var rig = project?.Rig ?? new Skeleton { Name = "object", Bones = [new Bone("root", -1, BoneTransform.Identity)] };
         MachinePlayer player;
