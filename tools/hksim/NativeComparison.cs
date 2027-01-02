@@ -402,7 +402,12 @@ internal static class NativeComparison
                 .Select(k => new SequenceTextKey(k[0].GetSingle(), k[1].GetString()!)).ToArray();
             var controller = new SequenceController("mBegin", .125f, .875f, test.GetProperty("frequency").GetSingle(),
                 test.GetProperty("loop").GetBoolean(), stage == "noKeys" ? [] : keys);
-            var scene = stage is "noWrapper" or "noModel" or "noManager" ? null : new SequenceScene([controller], names);
+            var first = new SequenceController("mbegin", 0, 1, 1, false, []);
+            var other = new SequenceController("other", 0, 1, 1, false, []);
+            var scene = stage is "noWrapper" or "noModel" or "noManager" ? null :
+                new SequenceScene([first, other, controller, first], names);
+            if (scene != null && (scene.Find("MBEGIN") != controller || scene.Find("Other") != other))
+                throw new InvalidDataException("Controller manager duplicate-name binding.");
             var prior = stage == "busy" ? scene!.Open("mBegin", 0) : null;
             prior?.Sample!(.25f, 1);
             var binding = scene?.Open(test.GetProperty("name").GetString()!, test.GetProperty("delta").GetSingle());

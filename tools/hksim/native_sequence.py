@@ -13,8 +13,8 @@ from native_tracks import REFERENCE
 def lookups(native):
     """Run 54C830 through the Ni controller chain, activation and 54CAD0.
 
-    Supply the fixed-string heap and CRT, not the name comparisons in the
-    two lookup tables. A one-bucket map forces the native collision walks.
+    Supply the fixed-string heap and CRT. Populate the manager through
+    F501F0; a one-bucket event table forces native collision walks.
     """
     from native_machine import STUB
     u, put, base = native.u, native.movement.put, native.base
@@ -26,6 +26,11 @@ def lookups(native):
     own_page = not any(lo <= page <= hi for lo, hi, _ in u.mem_regions())
     if own_page:
         u.mem_map(page, 4096)
+    sentinel = base+0x331d000
+    own_sentinel = not any(lo <= sentinel <= hi for lo, hi, _ in u.mem_regions())
+    if own_sentinel:
+        u.mem_map(sentinel, 4096)
+    assert not any(u.mem_read(sentinel+0xd68, 12))
     assert not any(u.mem_read(page+0x278, 4))
     gs = u.reg_read(x.UC_X86_REG_GS_BASE)
     u.mem_map(arena, 0xa0000)
@@ -105,7 +110,19 @@ def lookups(native):
         rows = [(.5, "SoundPlay.Full"), (0, "Unknown"), (.25, "dOnE"), (.125, "SoundPlay.FX.2"),
                 (.75, "open."), (.125, "SoundPlay.FX.2"), (.625, "unknown.ignored"),
                 (.3, "soundplay.full"), (.2, "SOUNDPLAY.Other"), (.1, "Open..tail")]
-        table(manager+0x98, events+512, [("other", controller+256), ("mBegin", controller)])
+        # F4F46B links in storage order. Already owned pointers are rejected;
+        # a distinct sequence with the same fixed name replaces the map value.
+        put(manager+0x50, "Q4H", manager+320, 4, 0, 0, 1)
+        put(manager+0x7c, "IIIQ8xQ", 2, 2, 2, events+560, events+512)
+        for item, name in ((controller+256, "mbegin"), (controller+1536, "other"),
+                           (controller, "mBegin")):
+            put(item+16, "Q", fixed(name))
+            put(item+0x88, "Q", fixed("root"))
+            native.call(0xf501f0, manager, item, stub+768)
+            assert u.reg_read(x.UC_X86_REG_AL)
+        native.call(0xf501f0, manager, controller+256, stub+768)
+        assert not u.reg_read(x.UC_X86_REG_AL) and read(manager+0x5a, "H")[0] == 3
+        assert read(manager+320, "3Q") == (controller+256, controller+1536, controller)
         table(events+0xc8, events+1024, [(name, i) for i, name in enumerate(names)])
         put(wrapper+0x200, "Q", events)
         put(model+24, "Q", model+128)
@@ -119,7 +136,7 @@ def lookups(native):
                 ("noWrapper", "noModel", "noManager", "missing", "noKeys", "ready", "busy"),
                 (False, True), (0, 1/30, .125), (1, 1.7)):
             u.mem_write(node, bytes(256))
-            u.mem_write(controller, bytes(256))
+            u.mem_write(controller+24, bytes(232))
             name = "absent" if stage == "missing" else "MBEGIN"
             u.mem_write(stub+384, name.encode()+b"\0")
             put(graph+48, "Q", 0 if stage == "noWrapper" else wrapper)
@@ -191,6 +208,8 @@ def lookups(native):
         u.mem_unmap(arena, 0xa0000)
         if own_page:
             u.mem_unmap(page, 4096)
+        if own_sentinel:
+            u.mem_unmap(sentinel, 4096)
 
 
 class SequenceJob(IndexedPoseJob):

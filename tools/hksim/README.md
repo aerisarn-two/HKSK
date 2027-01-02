@@ -420,6 +420,48 @@ including missing links, starts above zero, backward seeks and a second
 binding to an active controller. These cases have no interpolator targets;
 controller time is not a rendered NIF pose.
 
+### Replay with an attached NIF
+
+```sh
+dotnet "$sim" --play-nif "$meshes" "$models/weapons/boundweapons/boundbow.nif" \
+  < tools/hksim/cases/nif-bow.json > nif-bow.json
+dotnet "$sim" --play-nif "$meshes" "$models/clutter/eyeofmagnus/eyeofmagnus01.nif" \
+  < tools/hksim/cases/nif-eye.json > nif-eye.json
+dotnet "$sim" --probe-nifs "$meshes" "$models" > scenes.json
+```
+
+`$meshes` is the extracted HKX tree. `$models` is the extracted NIF tree;
+the directories may be the same. Use the same input plan as for
+`--play-sequences` but omit `controllers`. `hksim` uses NIFSharp to read
+the single footer root, its `BSBehaviorGraphExtraData` project path and
+the first `NiControllerManager` in its controller chain. `sceneSource`
+lists the manager and sequence block indices, names, clock intervals,
+frequencies, loop flags and raw text keys. It accepts Skyrim streams
+83 and 100. Interpolator targets, particles and rendering are excluded.
+
+The manager links sequences in storage order (`F4F46B`). `F501F0`
+rejects an already owned pointer. `F52F63` replaces the name lookup
+when another object has the same fixed name. `native_sequence.lookups`
+executes both insertions and a rejected relink before lookup. Seven of
+the installed NIFs have duplicate sequence names.
+
+The real Bound Bow `mBegin` key is at 2.9666667 s, just before its
+2.9666767 s end. At 30 Hz `BoundBowFXEnd` arrives on frame 89 and
+`mLoop` opens at 90. The independent skeletal `BowReleaseOut` still
+arrives at 93. Both Eye of Magnus controllers loop at 9.333334 s.
+
+`--probe-nifs` selects files containing both the behavior extra-data
+and manager type names. It uses saved inputs and 30 wrapper steps at
+30 Hz. Of 909 installed scenes, 877 completed (149 project paths,
+26,310 updates, 30,677 controller samples and 963 exports). The report
+records 15 failed sequence lookups across 14 completed scenes; an absent
+controller consumes its lookup normally. Of the 32 incomplete scenes,
+30 have an HKT tagfile but no requested HKX, one requests the absent
+ScorpionTrap project and ShoutImod names no character. This is a
+managed startup check; it does not certify every graph path.
+
+### Object graph fixture coverage
+
 The stock archive has 603 sequence generators in 146 behaviors. With
 one-second controllers, no text keys and saved inputs, the 119 files
 without skeletal clips all complete 30 wrapper updates (4,140 samples).

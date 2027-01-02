@@ -19,6 +19,8 @@ if (args.Length != 3 && args is not ["--measure-skin" or "--check-bank" or "--pr
     Console.Error.WriteLine("hksim --probe-roots <extracted meshes> [--ground] > roots.json");
     Console.Error.WriteLine("hksim --probe-events <extracted meshes> <plan.json> > events.json");
     Console.Error.WriteLine("hksim --play-sequences <behavior.hkx | object-project.hkx> <plan.json> > sequences.json");
+    Console.Error.WriteLine("hksim --play-nif <extracted meshes> <model.nif> < plan.json > sequences.json");
+    Console.Error.WriteLine("hksim --probe-nifs <extracted meshes> <model directory> > scenes.json");
     Console.Error.WriteLine("hksim --probe-objects <extracted meshes> > objects.json");
     Console.Error.WriteLine("hksim --compare-hle <extracted meshes> <stream.jsonl> < inputs.json");
     Console.Error.WriteLine("hksim --measure-skin <case.json> < capture.json");
@@ -27,6 +29,18 @@ if (args.Length != 3 && args is not ["--measure-skin" or "--check-bank" or "--pr
 
 try
 {
+    if (args is ["--probe-nifs", var hkxDirectory, var nifDirectory])
+    {
+        Console.WriteLine(JsonSerializer.Serialize(NifScene.Probe(hkxDirectory, nifDirectory), json));
+        return 0;
+    }
+    if (args is ["--play-nif", var hkxMeshes, var modelPath])
+    {
+        var playback = JsonSerializer.Deserialize<SequenceReplay.Plan>(Console.OpenStandardInput(), json)
+            ?? throw new InvalidDataException("Expected a sequence playback plan.");
+        Console.WriteLine(JsonSerializer.Serialize(NifScene.Load(modelPath).Play(hkxMeshes, playback), json));
+        return 0;
+    }
     if (args is ["--probe-objects", var objectMeshes])
     {
         Console.WriteLine(JsonSerializer.Serialize(ObjectProbe.Run(objectMeshes), json));

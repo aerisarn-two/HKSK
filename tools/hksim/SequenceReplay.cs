@@ -5,21 +5,33 @@ using HKSK.Havok;
 using HKSK.Simulation;
 using HKX2;
 
-/// <summary>Object behaviors without an actor AnimationData block. The plan
-/// supplies controller metadata and text keys instead of an attached NIF.</summary>
+/// <summary>Object behaviors without an actor AnimationData block.</summary>
 internal static class SequenceReplay
 {
-    public sealed record Controller(float End, float Start = 0, float Frequency = 1, bool Loop = false, SequenceTextKey[]? Keys = null);
-    public sealed record Plan(int Frames, Dictionary<string, Controller> Controllers, int Hz = 30,
+    public sealed record Controller(float End, float Start = 0, float Frequency = 1, bool Loop = false, SequenceTextKey[]? Keys = null)
+    {
+        internal SequenceController Create(string name) => new(name, Start, End, Frequency, Loop, Keys ?? []);
+    }
+    public sealed record Plan(int Frames, Dictionary<string, Controller>? Controllers = null, int Hz = 30,
         Dictionary<string, double>? Variables = null, Dictionary<int, Dictionary<string, double>>? VariableFrames = null,
         Dictionary<int, string[]>? Events = null, uint RandomState = 0, TransitionEvents? DefaultEvents = null);
     private enum Operation { Open, Missing, Sample, Stop }
     private sealed record Call(Operation Operation, string Sequence, float? Time = null, float? Weight = null,
         SequenceClock? Clock = null);
 
-    public static object Run(string path, Plan plan)
+    internal sealed class Summary
     {
-        if (plan.Controllers == null || plan.Frames < 1 || plan.Hz is < 1 or > 1000 ||
+        public int Frames { get; set; }
+        public List<string> Opens { get; } = [];
+        public List<string> Missing { get; } = [];
+        public int Samples { get; set; }
+        public int Exports { get; set; }
+        public int Clocks { get; set; }
+    }
+
+    public static object Run(string path, Plan plan, NifScene? sceneSource = null, Summary? summary = null)
+    {
+        if (plan.Controllers == null && sceneSource == null || plan.Frames < 1 || plan.Hz is < 1 or > 1000 ||
             plan.Events?.Any(p => (uint)p.Key >= plan.Frames || p.Value == null) == true ||
             plan.VariableFrames?.Any(p => (uint)p.Key >= plan.Frames || p.Value == null) == true)
             throw new InvalidDataException("Supply controllers, positive frames, valid hz and in-range inputs.");
@@ -29,20 +41,20 @@ internal static class SequenceReplay
         if (editor.Graph.m_rootGenerator is not hkbStateMachine root)
             throw new NotSupportedException("Expected a state machine root.");
         List<Call> calls = [];
-        var controllers = plan.Controllers.Select(pair =>
-        {
-            var c = pair.Value ?? throw new InvalidDataException($"Missing controller data for {pair.Key}.");
-            return new SequenceController(pair.Key, c.Start, c.End, c.Frequency, c.Loop, c.Keys ?? []);
-        }).ToArray();
+        var controllers = sceneSource != null ? sceneSource.Controllers.Select(c => c.Data.Create(c.Name)) :
+            plan.Controllers!.Select(pair => pair.Value?.Create(pair.Key)
+                ?? throw new InvalidDataException($"Missing controller data for {pair.Key}."));
         var scene = new SequenceScene(controllers, editor.Strings.m_eventNames);
         SequenceBinding? Open(string name, float delta)
         {
             if (scene.Open(name, delta) is not { } binding)
             {
+                summary?.Missing.Add(name);
                 calls.Add(new(Operation.Missing, name, delta));
                 return null;
             }
             calls.Add(new(Operation.Open, name, delta));
+            summary?.Opens.Add(name);
             var controller = scene.Find(name)!;
             return binding with
             {
@@ -87,6 +99,14 @@ internal static class SequenceReplay
                 }
             var frame = player.StepWrapper(1f / plan.Hz);
             RootProbe.Validate(frame.Pose, rig.Count);
+            if (summary != null)
+            {
+                summary.Frames++;
+                summary.Samples += calls.Count(c => c.Operation == Operation.Sample);
+                summary.Exports += frame.WrapperExports.Count();
+                summary.Clocks += frame.Pose.Clocks.Length;
+                continue;
+            }
             var state = player.Runtime.Current;
             trace.Add(new { frame = i, id = state.m_stateId, state = state.m_name, active = player.Sequences.ToArray(),
                 notifications, frame.NestedUpdates,
@@ -97,8 +117,9 @@ internal static class SequenceReplay
                     name = editor.Strings.m_eventNames[e.EventId], e.Payload, e.TargetState, e.Child
                 }).ToArray()).ToArray() });
         }
-        return new { scope = project == null ? "Object behavior with supplied sequence controllers and a single reference bone"
+        return new { scope = sceneSource != null ? "NIF sequence clocks and text keys with object HKX assets; no target interpolation"
+                : project == null ? "Object behavior with supplied sequence controllers and a single reference bone"
                 : "Object project with supplied sequence controllers and character assets",
-            fullGraph = false, bones = rig.Count, initial, trace };
+            fullGraph = false, sceneSource, bones = rig.Count, initial, trace };
     }
 }

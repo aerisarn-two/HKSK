@@ -72,12 +72,16 @@ public sealed class SequenceController(string name, float start, float end, floa
 /// the wrapper's event table. Keep the scene alive across graph updates.</summary>
 public sealed class SequenceScene
 {
-    private readonly Dictionary<string, SequenceController> controllers;
+    private readonly Dictionary<string, SequenceController> controllers = [];
     private readonly Dictionary<string, string> events;
 
     public SequenceScene(IEnumerable<SequenceController> controllers, IEnumerable<string> eventNames)
     {
-        this.controllers = controllers.ToDictionary(c => Symbol(c.Name));
+        // F501F0 skips a second link to the same object. F52F63 replaces
+        // the name entry when a different object has the same fixed name.
+        HashSet<SequenceController> linked = new(ReferenceEqualityComparer.Instance);
+        foreach (var controller in controllers)
+            if (linked.Add(controller)) this.controllers[Symbol(controller.Name)] = controller;
         events = eventNames.ToDictionary(Symbol);
     }
 
