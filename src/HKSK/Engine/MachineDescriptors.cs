@@ -49,7 +49,11 @@ public sealed class MachineDescriptors
                 if (cached != null) parent?.Write(slot, cached); // AD04EE
                 return cached;
             }
-            if (!visiting.Add(node)) throw new InvalidDataException($"Cyclic generator at {node.m_name}.");
+            if (!visiting.Add(node))
+            {
+                if (node is hkbStateMachine) throw new NotSupportedException($"Recursive state machine {node.m_name}.");
+                throw new InvalidDataException($"Cyclic generator at {node.m_name}.");
+            }
             System.Runtime.CompilerServices.RuntimeHelpers.EnsureSufficientExecutionStack();
             Descriptor? result = null;
             if (node is hkbStateMachine machine)
