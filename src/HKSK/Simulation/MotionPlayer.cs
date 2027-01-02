@@ -311,10 +311,13 @@ public sealed class MotionPlayer
         }
     }
     internal NestedMachine? DestinationMachine => layers[^1].Machine;
+    internal MachineRuntime? NestedRuntime(hkbStateMachine? target) =>
+        DestinationTree is { } tree && target != null
+            ? tree.ResolveArm(target)
+            : DestinationMachine?.Runtime;
     internal MachineRuntime? ResolveArm(hkbStateMachine saved)
     {
-        if (DestinationTree is { IndependentMachinePair: true, Machines: [var first, _] } &&
-            first.Saved == saved) return first.Runtime;
+        if (DestinationTree?.ResolveArm(saved) is { } live) return live;
         if (ParentTree is { Machines: [var arm], SavedRoot: hkbBlenderGenerator group } &&
             arm.Saved == saved && ActiveGenerators.FixedSlots(group)) return arm.Runtime;
         return null;

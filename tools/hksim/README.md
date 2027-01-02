@@ -2096,6 +2096,36 @@ on row 66. This tests scheduling and pose generation, not water physics.
 
 ### Nested machines
 
+`MachinePlayer.Descriptors` is a graph-wide lookup built once before
+activation. `ACE720 → AD03A0` enumerates generator edges through virtual
+slots 8 and 9 with flags 2, including dormant states, zero-weight arms
+and linked roots. Discovery order assigns each machine one index and
+its first parent and parent **array slot**. Each successful visit writes
+the current parent slot. On the first visit to a composite, the last
+write wins, but `AD0C90` caches the first nonnegative result. A repeated
+visit writes only that cached index (`AD04EE`). For example, two states
+sharing the same selector `[clip, A, B]` point to B and A respectively.
+The selected pose arm need not be either state's lookup target.
+
+```sh
+dotnet "$sim" --sample-descriptors "$meshes" |
+  python3 tools/hksim/native_descriptors.py "$exe"
+```
+
+The [native comparison](native_descriptors.py) reconstructs the generator
+topology with original virtual tables and a supplied class registry.
+It checks each machine pointer, discovery position, parent, parent slot
+and every state lookup. All 49 actor projects matched: 23,006 projected
+nodes, 4,378 machine descriptors, 12,405 state slots and 4,752 nonempty
+lookups (shared files counted per project). Another 96 synthetic graphs
+with duplicate names, repeated subgraphs and up to 15 added layers
+matched 480 descriptors and 960 state slots. The fixture projects
+direct state tags to their default generator and treats synchronized
+children as private. It omits transition data, modifier contents and
+resource loading. This verifies static discovery, not execution of
+every active combination. Borrowed machines can still receive a
+cascading exit without a second update or dispatch.
+
 A state may also reference another file whose root is a state machine.
 Use the calling file as `behavior`. Events in the plan are names, including
 names private to the child. `eventId` uses the replay table (calling file

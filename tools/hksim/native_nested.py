@@ -11,8 +11,7 @@ GRAND = 0x135610
 COMMON = 0x962010
 
 
-def build_table(native, graph, deep, siblings, assign_ids=False, parallel=False, common=False, reverse=False,
-                third=False, extra_arm=False, transfer=False, pairs=False, directions=(), choices=None, triple=False):
+def discover(native, graph, assign_ids=False, limit=50000):
     """58366 -> 58381. Supply only the external hkClass lookup for this graph."""
     put, u = native.movement.put, native.u
     registry = 0x13f100
@@ -34,12 +33,18 @@ def build_table(native, graph, deep, siblings, assign_ids=False, parallel=False,
         u.reg_write(x.UC_X86_REG_RAX, result)
     hook = u.hook_add(UC_HOOK_CODE, lookup, begin=registry+80, end=registry+80)
     try:
-        native.call(0xace720, graph)
+        native.call(0xace720, graph, limit=limit)
         if assign_ids:
             native.call(0xace8e0, graph)
     finally:
         u.hook_del(hook)
         u.mem_write(pointer, old)
+
+
+def build_table(native, graph, deep, siblings, assign_ids=False, parallel=False, common=False, reverse=False,
+                third=False, extra_arm=False, transfer=False, pairs=False, directions=(), choices=None, triple=False):
+    discover(native, graph, assign_ids)
+    u = native.u
     def ptr(addr):
         return struct.unpack("<Q", u.mem_read(addr, 8))[0]
     descriptors, count = struct.unpack("<QI", u.mem_read(ptr(graph + 0xb0) + 16, 12))

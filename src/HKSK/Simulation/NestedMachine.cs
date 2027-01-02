@@ -30,7 +30,7 @@ internal sealed class NestedMachine
     internal delegate NestedMachine Factory(hkbStateMachine machine, int? entry, NestedMachine? sibling = null,
         ForcedEntry? below = null, Lookup? reuse = null);
     internal delegate BlenderPlayer TreeFactory(hkbGenerator group, Factory create, int? entry,
-        MotionPlayer? owner = null);
+        hkbStateMachine? target, MotionPlayer? owner = null);
     private readonly TreeFactory tree;
     private readonly BehaviorLinks? links;
     internal GraphEvents Events { get; }
@@ -48,10 +48,8 @@ internal sealed class NestedMachine
     private readonly Func<hkbGenerator?, MotionPlayer, StateModifiers?> activate;
     private readonly Factory create;
     private readonly HashSet<hkbStateMachine>? pendingChanges;
-    private readonly HashSet<State> cachedPairs;
     private readonly ModifierContext context;
-    private MachineRuntime? NestedRuntime => Player.DestinationTree is { IndependentMachinePair: true, Machines: [var first, _] }
-        && cachedPairs.Contains(Runtime.PlaybackState) ? first.Runtime : Player.DestinationMachine?.Runtime;
+    private MachineRuntime? NestedRuntime => Player.NestedRuntime(Runtime.Target(Runtime.PlaybackState));
     private Edge? pending;
     private ForcedEntry? pendingBelow;
     private NestedMachine? commonOwner, commonBorrower, pendingBorrow;
@@ -86,19 +84,18 @@ internal sealed class NestedMachine
         List<NestedLifetime> lifetimes, List<NestedUpdate> updates,
         Action<MotionClip, bool> activation, Func<hkbGenerator?, MotionPlayer, StateModifiers?> activate,
         hkbStateMachine[] ancestors, HashSet<hkbStateMachine>? pendingChanges, BehaviorLinks? links,
-        ModifierContext context, HashSet<State> cachedPairs, NestedMachine? sibling = null, ForcedEntry? below = null,
+        ModifierContext context, MachineDescriptors descriptors, NestedMachine? sibling = null, ForcedEntry? below = null,
         Lookup? reuse = null)
     {
         if (ancestors.Any(a => ReferenceEquals(a, machine)))
             throw new NotSupportedException($"Recursive state machine {machine.m_name}.");
         this.links = links;
-        this.cachedPairs = cachedPairs;
         this.context = context;
         var scope = links?.Of(machine);
         Events = new(queue, scope);
         Referenced = scope != null && !ReferenceEquals(scope, links!.Of(ancestors[^1]));
         create = (child, start, peer, path, lookup) => new(child, start, words, clip, tree, mode, queue, lifetimes, updates,
-            activation, activate, [.. ancestors, machine], pendingChanges, links, context, cachedPairs, peer, path, lookup);
+            activation, activate, [.. ancestors, machine], pendingChanges, links, context, descriptors, peer, path, lookup);
         this.pendingChanges = pendingChanges;
         this.machine = machine;
         this.clip = clip;
@@ -107,7 +104,7 @@ internal sealed class NestedMachine
         this.updates = updates;
         this.activate = activate;
         Runtime = new(machine, scope?.Words ?? words, graphClocks: true, entryId: entry, allowNested: true,
-            writes: context.MachineWrites, links: links, onEntry: context.EnterState);
+            writes: context.MachineWrites, links: links, onEntry: context.EnterState, descriptors: descriptors);
         if (pendingChanges?.Remove(machine) == true) Runtime.RestoreChange();
         // AF7339 stores the array index; AF8D6A consumes it once to recover the ID.
         lifetimes.Add(new(machine.m_name, true, entry == null ? null :
@@ -149,7 +146,7 @@ internal sealed class NestedMachine
                 reuse: below == null && !Referenced && ActiveGenerators.Unwrap(saved!) == nested ? reuse : null),
                 machine.m_maxSimultaneousTransitions) { DefaultEvents = mode }
             : BlenderPlayer.IsTree(generator)
-            ? new(tree(generator!, create, null), machine.m_maxSimultaneousTransitions) { DefaultEvents = mode }
+            ? new(tree(generator!, create, null, Runtime.Target(Runtime.Current)), machine.m_maxSimultaneousTransitions) { DefaultEvents = mode }
             : new(clip(Runtime.Current), machine.m_maxSimultaneousTransitions)
                 { DefaultEvents = mode };
         Player.ActivationChanged = activation;
@@ -267,7 +264,7 @@ internal sealed class NestedMachine
         else if (BlenderPlayer.IsTree(generator))
         {
             if (Player.UnwrapTree(saved!, fade, pending.m_toStateId, entry)) return;
-            var group = tree(generator!, create, entry, Player);
+            var group = tree(generator!, create, entry, Runtime.Target(state), Player);
             MotionPlayer? carried = null;
             if (saved == generator && entry == null && parent.DestinationTree is
                 { IndependentMachinePair: true, Machines: [var owner, var sibling] } && owner == this &&

@@ -67,11 +67,12 @@ class ReturningWrapperJob(TreePoseJob):
         self.probe.close()
 
 
-def allocator(native):
+def allocator(native, descriptor_arena=False):
     """Bounded scratch for hkArray growth. Return the actual capacity in bytes."""
     u, put = native.u, native.movement.put
     native.machine_scratch = HEAP
-    u.mem_map(HEAP, HEAP_SIZE)
+    capacity = 0x400000 if descriptor_arena else HEAP_SIZE
+    u.mem_map(HEAP, capacity)
     put(native.base + 0x20bce08, "Q", STUB + 64)
     put(STUB + 64 + 8, "Q", STUB + 24)
     put(STUB + 64 + 16, "QQQQ", STUB + 8, STUB, STUB + 8, STUB + 16)
@@ -101,7 +102,8 @@ def allocator(native):
             expression = (length, origin) in ((112, 0xbbafe2), (112, 0xb08aba), (32, 0xb080c1)) or (
                 origin == 0xaa3a28 and 16 < length <= 80)
             trigger_array = length == 32 and origin in (0xae7d6a, 0xae7da5)
-            pointer_map = length in (2048, 4096, 8192, 16384) and origin == 0xaa6d81
+            pointer_map = origin == 0xaa6d81 and (length in (2048, 4096, 8192, 16384) or
+                descriptor_arena and length in (32768, 65536, 131072, 262144, 524288))
             sync_binding = (length, origin) == (72, 0xbbc87c)
             tag_listener = length == 24 and origin in (0xc44e86, 0xbaf235, 0xbbd21c)  # listener or string payload
             mirror = (length == 80 and origin == 0xafff08) or (origin == 0xaa3992 and 32 < length <= 2080)
@@ -113,7 +115,7 @@ def allocator(native):
             range_clone = (length, origin) == (112, 0xb0a3ba)
             if sync_binding or range_clone or time_step or atom or collision or tag_listener or expression or mirror or trigger_array or pointer_map or listener or matching or pose or look or foot or prediction or length in (8, 16, 56, 96, 104, 128, 160, 192, 256, 304, 384, 512, 768, 1024, 1536):
                 cursor, = struct.unpack("<Q", u.mem_read(STUB + 32, 8))
-                assert HEAP <= cursor <= HEAP + HEAP_SIZE - length
+                assert HEAP <= cursor <= HEAP + capacity - length
                 put(STUB + 32, "Q", cursor + ((length + 15) & ~15))
                 u.reg_write(x.UC_X86_REG_RAX, cursor)
                 return
@@ -130,7 +132,7 @@ def allocator(native):
         cursor, = struct.unpack("<Q", u.mem_read(STUB + 32, 8))
         # A stack of four wrapper chains can double a 33-record active list.
         growing_records = resize and length <= 96*144 and length % 288 == 0 and length == 2*u.reg_read(x.UC_X86_REG_R8D)
-        assert (0 < length <= 8192 or growing_records) and HEAP <= cursor <= HEAP + HEAP_SIZE - length
+        assert (0 < length <= (131072 if descriptor_arena else 8192) or growing_records) and HEAP <= cursor <= HEAP + capacity - length
         if resize:
             old = u.reg_read(x.UC_X86_REG_RDX)
             count = u.reg_read(x.UC_X86_REG_R8D)

@@ -114,7 +114,7 @@ public sealed class MachinePlayer
     private readonly HashSet<MotionClip> live = [];
     private readonly HashSet<MotionClip> updating = [];
     private readonly HashSet<hkbStateMachine>? pendingChanges;
-    private readonly HashSet<hkbStateMachineStateInfo> cachedPairs = new(ReferenceEqualityComparer.Instance);
+    public MachineDescriptors Descriptors { get; }
     private readonly Queue<GraphEvent> queue = [];
     private readonly BehaviorLinks? links;
     private readonly GraphEvents events;
@@ -131,8 +131,7 @@ public sealed class MachinePlayer
     private readonly List<NestedUpdate> nestedUpdates = [];
     private readonly TransitionEvents defaultEvents;
     private readonly hkbStateMachine root;
-    private sealed record Descriptor(hkbStateMachine Machine, Descriptor? Parent, int ParentState);
-    private sealed record GlobalEntry(Descriptor Owner, hkbStateMachineTransitionInfo Edge)
+    private sealed record GlobalEntry(MachineDescriptors.Descriptor Owner, hkbStateMachineTransitionInfo Edge)
     {
         private Expression? guard;
 
@@ -224,10 +223,10 @@ public sealed class MachinePlayer
                 RangeCloneScratch = rangeCloneScratch };
         this.defaultEvents = defaultEvents;
         states = machine.m_states.ToDictionary(s => s.m_stateId);
-        RegisterGlobals(new(machine, null, -1), new(ReferenceEqualityComparer.Instance) { machine },
-            new(ReferenceEqualityComparer.Instance));
+        Descriptors = new(machine, links);
+        RegisterGlobals();
         Runtime = new(machine, variables, graphClocks: true, allowNested: true, writes: modifierContext.MachineWrites,
-            links: links, onEntry: modifierContext.EnterState);
+            links: links, onEntry: modifierContext.EnterState, descriptors: Descriptors);
         EnqueueNotifications();
         var first = MachineRuntime.Playback(Runtime.Current) ?? throw new NotSupportedException("Missing initial generator.");
         InitialGenerator = first.m_name;
@@ -235,7 +234,7 @@ public sealed class MachinePlayer
         player = generator is hkbStateMachine nested ?
             new(CreateNested(nested, null), machine.m_maxSimultaneousTransitions) { DefaultEvents = defaultEvents } :
             BlenderPlayer.IsTree(generator) ?
-            new(Tree(generator!, CreateNested, null), machine.m_maxSimultaneousTransitions) { DefaultEvents = defaultEvents } :
+            new(Tree(generator!, CreateNested, null, Runtime.Target(Runtime.Current)), machine.m_maxSimultaneousTransitions) { DefaultEvents = defaultEvents } :
             new(Clip(Runtime.Current), machine.m_maxSimultaneousTransitions)
                 { DefaultEvents = defaultEvents };
         foreach (var clip in player.ActiveLeaves) Enter(clip);
@@ -259,7 +258,7 @@ public sealed class MachinePlayer
         InitialInterpolationWrites = modifierContext.InterpolationWrites.ToArray();
         InitialTimeStepWrites = modifierContext.TimeStepWrites.ToArray();
         Runtime.ResolveArm = player.ResolveArm;
-        Runtime.Nested = player.DestinationMachine?.Runtime;
+        Runtime.Nested = player.NestedRuntime(Runtime.Target(Runtime.PlaybackState));
         // BCED53 -> ACBB50 activates the entire hierarchy, then BCED71
         // resets the queue indices and count. Later child entries survive.
         if (activation == GraphActivation.Skyrim) queue.Clear();
@@ -268,22 +267,11 @@ public sealed class MachinePlayer
 
     // ACE720 retains the first parent descriptor. AD09B6 keeps the first
     // priority tie per event in each machine.
-    private void RegisterGlobals(Descriptor parent, HashSet<hkbStateMachine> seen, HashSet<hkbBlenderGenerator> pairs)
+    private void RegisterGlobals()
     {
-        foreach (var state in parent.Machine.m_states)
+        foreach (var owner in Descriptors.Ordered.Skip(1))
         {
-            var saved = MachineRuntime.Playback(state);
-            // AD0C90 caches the first descriptor returned by the children.
-            // Later occurrences of the whole blender write that cached index
-            // at AD04EE instead of traversing and overwriting it a second time.
-            if (ActiveGenerators.Unwrap(saved) is hkbBlenderGenerator { m_indexOfSyncMasterChild: -1,
-                m_children: [{ m_generator: hkbStateMachine }, { m_generator: hkbStateMachine }] } pair &&
-                ActiveGenerators.FixedSlots(pair) &&
-                !pairs.Add(pair)) cachedPairs.Add(state);
-            var child = BehaviorLinks.Machine(saved, links);
-            if (child == null || !seen.Add(child)) continue;
-            var owner = new Descriptor(child, parent, state.m_stateId);
-            RegisterGlobals(owner, seen, pairs);
+            var child = owner.Machine;
             foreach (var candidates in (child.m_wildcardTransitions?.m_transitions ?? [])
                 .Where(e => e.m_eventId >= 0 && (e.m_flags & (short)TransitionFlags.FLAG_IS_GLOBAL_WILDCARD) != 0)
                 .GroupBy(e => e.m_eventId))
@@ -320,7 +308,7 @@ public sealed class MachinePlayer
         // its layer before AF8D6A consumes it. AF7339 may overwrite it.
         if (deferredEntries.Remove(machine, out int saved)) entry ??= saved;
         return new(machine, entry, variables, Clip, Tree, defaultEvents, queue, lifetimes, nestedUpdates, Activation, Activate,
-            [root], pendingChanges, links, modifierContext, cachedPairs, sibling, below, reuse);
+            [root], pendingChanges, links, modifierContext, Descriptors, sibling, below, reuse);
     }
 
     /// <summary>Published leaf clocks in native active-record order, newest destination first.</summary>
@@ -393,7 +381,7 @@ public sealed class MachinePlayer
         return new(Resolve(clip, inputs == null ? resolve : resolveLeaf), inputs, inPlaceRates);
     }
 
-    private BlenderPlayer Tree(hkbGenerator group, NestedMachine.Factory create, int? entry,
+    private BlenderPlayer Tree(hkbGenerator group, NestedMachine.Factory create, int? entry, hkbStateMachine? target,
         MotionPlayer? owner = null)
     {
         // AF10B0 visits the retained first arm before the second clip.
@@ -409,7 +397,7 @@ public sealed class MachinePlayer
                     throw new NotSupportedException($"Shared active modifiers on {wrapper.m_name}.");
                 return modifiers;
             }, owner, modifierContext.Cloned ? modifierContext.Properties : null, links, offsetBinding,
-            characterRig ?? player?.Rig, sequences, inPlaceRates, Synchronized, queue, inPlaceProgress);
+            characterRig ?? player?.Rig, sequences, inPlaceRates, Synchronized, queue, inPlaceProgress, target);
     }
 
     private MotionClip Resolve(hkbClipGenerator clip, Func<hkbClipGenerator, MotionClip> read)
@@ -474,7 +462,7 @@ public sealed class MachinePlayer
             int? entry = (edge.m_flags & (short)TransitionFlags.FLAG_TO_NESTED_STATE_ID_IS_VALID) != 0 ?
                 edge.m_toNestedStateId : null;
             if (!player.UnwrapTree(saved!, fade, edge.m_toStateId, entry))
-                player.Transition(Tree(group, CreateNested, entry, player), fade, edge.m_toStateId, Activate(saved));
+                player.Transition(Tree(group, CreateNested, entry, Runtime.Target(state), player), fade, edge.m_toStateId, Activate(saved));
             peak = Math.Max(peak, Runtime.ActiveCount);
             return;
         }
@@ -643,7 +631,7 @@ public sealed class MachinePlayer
         player.RebuildChildren(player);
         // A fading child can still receive events, but is no longer the
         // machine looked up by the current parent state's source guard.
-        Runtime.Nested = player.DestinationMachine?.Runtime;
+        Runtime.Nested = player.NestedRuntime(Runtime.Target(Runtime.PlaybackState));
     }
 
     /// <summary>Advance both event passes. By default run one current-pose modifier pass.

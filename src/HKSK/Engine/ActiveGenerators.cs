@@ -104,38 +104,6 @@ public static class ActiveGenerators
 
     internal static bool FixedSlots(hkbBlenderGenerator b) => IndependentSlots(b) && b.m_children.All(FixedSlot);
 
-    // Clip membership may change without retiring a machine on a different
-    // edge. KeepActive preserves every slot, even a zero-weight nonmaster.
-    // An explicit master supplies the parent clock without synchronizing
-    // the other descriptors.
-    internal static IEnumerable<hkbStateMachine> FixedMachines(hkbGenerator node, BehaviorLinks? links)
-    {
-        // A fixed edge can pass through more independent groups. Preserve
-        // descriptor order for the last-machine lookup at AD03A0.
-        Stack<hkbGenerator?> pending = new();
-        HashSet<hkbBlenderGenerator> seen = new(ReferenceEqualityComparer.Instance);
-        pending.Push(node);
-        while (pending.TryPop(out var next))
-        {
-            var child = Unwrap(next);
-            if (child is hkbBlenderGenerator b)
-            {
-                bool kept = b.GetType() == typeof(hkbBlenderGenerator) && !b.m_subtractLastChild &&
-                    (BlenderFlags)b.m_flags == BlenderFlags.KeepActive;
-                if (!kept && !IndependentSlots(b)) continue;
-                if (!seen.Add(b)) continue;
-                for (int i = b.m_children.Count - 1; i >= 0; i--)
-                    if (kept || FixedSlot(b.m_children[i])) pending.Push(b.m_children[i].m_generator);
-            }
-            else if (child is hkbManualSelectorGenerator selector &&
-                selector.m_generators.All(g => g is hkbClipGenerator or hkbStateMachine))
-            {
-                foreach (var arm in selector.m_generators.OfType<hkbStateMachine>()) yield return arm;
-            }
-            else if (BehaviorLinks.Machine(child, links) is { } machine) yield return machine;
-        }
-    }
-
     // The same attack contributes directly and as the first child of a
     // masked pair. The second child supplies independent locomotion.
     internal static hkbGenerator? SplitBasis(hkbGenerator? node) =>
@@ -176,27 +144,6 @@ public static class ActiveGenerators
             ? (hkbStateMachine)directions.m_children[^1].m_generator! : null;
     }
 
-    // AD03A0 writes the lookup again for every saved occurrence, even if
-    // ACE720 has already assigned the machine a descriptor. Walk backwards
-    // so the first unique machine is the final write, including aliases.
-    internal static IEnumerable<hkbStateMachine> SelectedMachines(hkbManualSelectorGenerator selector)
-    {
-        Stack<hkbGenerator> pending = new();
-        HashSet<hkbGenerator> seen = new(ReferenceEqualityComparer.Instance);
-        pending.Push(selector);
-        while (pending.TryPop(out var node))
-        {
-            if (!seen.Add(node)) continue;
-            if (node is hkbManualSelectorGenerator choices)
-            {
-                foreach (var child in choices.m_generators)
-                    if (child != null) pending.Push(child);
-            }
-            else if (node is hkbStateMachine machine) yield return machine;
-            else if (OverlayBasis(node) is { } basis) pending.Push(basis);
-        }
-    }
-
     // Clip-only selector graphs can reuse a selector both on its own
     // and as one side of a switch. FromState checks cycles on descent.
     internal static bool SelectsClips(hkbGenerator? node)
@@ -230,61 +177,6 @@ public static class ActiveGenerators
             m_ChildrenA: [{ m_pGenerator: var arm }] } &&
         (arm is hkbClipGenerator || SelectsClips(arm)) ? basis : null;
 
-    // A clip-only blender subtree contributes no state descriptor to
-    // AD03A0, even when a sibling selector slot leads to a machine.
-    private static bool BlendsClips(hkbBlenderGenerator root)
-    {
-        HashSet<hkbBlenderGenerator> seen = new(ReferenceEqualityComparer.Instance);
-        Stack<hkbBlenderGenerator> pending = new();
-        pending.Push(root);
-        while (pending.TryPop(out var blend))
-        {
-            if (!seen.Add(blend)) continue;
-            if (blend.GetType() != typeof(hkbBlenderGenerator)) return false;
-            foreach (var descriptor in blend.m_children)
-                if (descriptor.m_generator is hkbBlenderGenerator child) pending.Push(child);
-                else if (descriptor.m_generator is not hkbClipGenerator) return false;
-        }
-        return true;
-    }
-
-    // A selector DAG may expose the same machine through several pose
-    // paths. Follow the default edges as well as override descriptors,
-    // but never descend into the machine's own states here.
-    internal static hkbStateMachine? SingleMachine(hkbGenerator? root)
-    {
-        HashSet<hkbGenerator> seen = new(ReferenceEqualityComparer.Instance);
-        Stack<hkbGenerator?> pending = new();
-        pending.Push(root);
-        hkbStateMachine? target = null;
-        while (pending.TryPop(out var node))
-        {
-            if (node == null) return null;
-            if (!seen.Add(node)) continue;
-            switch (node)
-            {
-                case hkbStateMachine machine:
-                    if (target != null && !ReferenceEquals(target, machine)) return null;
-                    target = machine;
-                    break;
-                case hkbManualSelectorGenerator selector:
-                    foreach (var child in selector.m_generators) pending.Push(child);
-                    break;
-                case BSBoneSwitchGenerator bones:
-                    pending.Push(bones.m_pDefaultGenerator);
-                    foreach (var child in bones.m_ChildrenA) pending.Push(child.m_pGenerator);
-                    break;
-                case BSOffsetAnimationGenerator offset:
-                    pending.Push(offset.m_pDefaultGenerator);
-                    break;
-                case hkbBlenderGenerator blend when BlendsClips(blend): break;
-                case hkbClipGenerator: break;
-                default: return null;
-            }
-        }
-        return target;
-    }
-
     // Two descriptors apply different masks to the same machine. The
     // second one is permanently active, even when the first weight is zero.
     internal static hkbStateMachine? RepeatedOverlay(hkbGenerator? node) =>
@@ -297,53 +189,6 @@ public static class ActiveGenerators
         b.GetType() == typeof(hkbBlenderGenerator) && ReferenceEquals(machine, other) &&
         (basis is hkbClipGenerator || IndependentPair(basis) &&
             ((hkbBlenderGenerator)basis!).m_children.All(c => c.m_generator is hkbClipGenerator)) ? machine : null;
-
-    // AD03A0 stores one machine index per state. A second descriptor
-    // writes over the first even when the first is the sync master.
-    internal static hkbStateMachine? NestedTarget(hkbGenerator? node, BehaviorLinks? links)
-    {
-        if (node is hkbManualSelectorGenerator or BSBoneSwitchGenerator or BSOffsetAnimationGenerator &&
-            SingleMachine(node) is { } single) return single;
-        if (node is BSBoneSwitchGenerator bones && ParallelMachines(bones))
-            return (hkbStateMachine)Unwrap(bones.m_ChildrenA[0].m_pGenerator)!;
-        if (OverlayBasis(node) is { } basis) return basis;
-        if (SplitBasis(node) is hkbStateMachine attack) return attack;
-        if (DirectionalTarget(node) is { } direction) return direction;
-        if (node is hkbBlenderGenerator pair && ParallelMachines(pair))
-            return (hkbStateMachine)pair.m_children[1].m_generator!;
-        if (node is hkbBlenderGenerator && FixedMachines(node, links).LastOrDefault() is { } last) return last;
-        // A clip has no descriptor to overwrite the first arm's entry.
-        // BlenderBindings resolves a fixed mask before the first pose.
-        if (node is hkbBlenderGenerator blend && FixedPair(blend) &&
-            ((BlenderFlags)blend.m_flags == BlenderFlags.None || blend.m_indexOfSyncMasterChild == 0) &&
-            blend.m_children is [{ m_generator: var armRoot }, { m_generator: hkbClipGenerator }] &&
-            armRoot is hkbStateMachine or hkbModifierGenerator { m_generator: hkbStateMachine,
-                m_modifier: BSIsActiveModifier { m_enable: true } } &&
-            blend.m_children.All(c => c.m_variableBindingSet is null or { m_bindings: [{ m_memberPath: "boneWeights" }] }))
-            return (hkbStateMachine)Unwrap(armRoot)!;
-        if (node is hkbManualSelectorGenerator selector)
-        {
-            if (SelectedMachines(selector).FirstOrDefault() is { } selected) return selected;
-            if (selector.m_generators.Distinct().Select(RepeatedOverlay).OfType<hkbStateMachine>().ToArray()
-                is [var repeated]) return repeated;
-            return null;
-        }
-        // A clip has no nested state descriptor, regardless of key order.
-        // Membership follows the parameter at each active-list rebuild.
-        if (node is hkbBlenderGenerator { m_indexOfSyncMasterChild: -1, m_subtractLastChild: false } weighted &&
-            (BlenderFlags)weighted.m_flags is BlenderFlags.Parametric or (BlenderFlags.Parametric | BlenderFlags.Cyclic) &&
-            weighted.m_children.All(c => c.m_generator is hkbClipGenerator or hkbStateMachine) &&
-            weighted.m_children.Select(c => c.m_generator).OfType<hkbStateMachine>().ToArray() is [var armMachine])
-            return armMachine;
-        HashSet<hkbBlenderGenerator> seen = new(ReferenceEqualityComparer.Instance);
-        while (Unwrap(node) is hkbBlenderGenerator
-               { m_flags: (short)BlenderFlags.Parametric, m_indexOfSyncMasterChild: -1, m_children: [var first, ..] } group)
-        {
-            if (!seen.Add(group)) throw new InvalidDataException($"Cyclic blender on {group.m_name}.");
-            node = first.m_generator;
-        }
-        return BehaviorLinks.Machine(node, links);
-    }
 
     /// <summary>Every generator active below one, the root itself first.</summary>
     /// <remarks>

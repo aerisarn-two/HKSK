@@ -74,7 +74,8 @@ public sealed class MachineRuntime
     private readonly List<(int Index, string Member)> outputs = [];
     private readonly List<MachineWrite>? writes;
     private readonly Action<hkbStateMachine,int,int>? onEntry;
-    private readonly BehaviorLinks? links;
+    private readonly MachineDescriptors.Descriptor? descriptor;
+    internal hkbStateMachine? Target(State state) => descriptor?.Target(state);
     private readonly Dictionary<int, State> states;
     private readonly Dictionary<int, Candidate[]> local;
     private readonly Candidate[] wild;
@@ -123,14 +124,14 @@ public sealed class MachineRuntime
 
     internal MachineRuntime(hkbStateMachine machine, Variables variables, bool graphClocks,
         int? entryId = null, bool allowNested = false, List<MachineWrite>? writes = null, BehaviorLinks? links = null,
-        Action<hkbStateMachine,int,int>? onEntry = null)
+        Action<hkbStateMachine,int,int>? onEntry = null, MachineDescriptors? descriptors = null)
     {
         this.machine = machine;
         notifications = new(new(), links?.Of(machine));
         this.variables = variables;
         this.writes = writes;
         this.onEntry = onEntry;
-        this.links = links;
+        descriptor = descriptors?[machine];
         // AF7C0F only consults selfTransitionMode after AF3790 marks a
         // machine for generator re-entry. Ordinary edges never set that byte.
         if (machine.m_startStateMode is not (0 or 1 or 2) || machine.m_selfTransitionMode is < 0 or > 2 ||
@@ -170,8 +171,8 @@ public sealed class MachineRuntime
             foreach (var e in (state.m_enterNotifyEvents?.m_events ?? []).Concat(state.m_exitNotifyEvents?.m_events ?? []))
                 GraphEvents.Payload(e);
         }
-        local = states.ToDictionary(p => p.Key, p => Compile(p.Value.m_transitions, graphClocks, allowNested, links));
-        wild = Compile(machine.m_wildcardTransitions, graphClocks, allowNested, links);
+        local = states.ToDictionary(p => p.Key, p => Compile(p.Value.m_transitions, graphClocks, allowNested));
+        wild = Compile(machine.m_wildcardTransitions, graphClocks, allowNested);
         // AF8D6A consumes a forced nested entry before testing the start mode.
         Current = StartState(entryId);
         PreviousId = Current.m_stateId;
@@ -249,8 +250,7 @@ public sealed class MachineRuntime
         return choices.Length - 1;
     }
 
-    private Candidate[] Compile(hkbStateMachineTransitionInfoArray? array, bool graphClocks, bool allowNested,
-        BehaviorLinks? links)
+    private Candidate[] Compile(hkbStateMachineTransitionInfoArray? array, bool graphClocks, bool allowNested)
     {
         static bool Timed(Interval gate) => gate.m_enterEventId == -1 && gate.m_exitEventId == -1;
         return (array?.m_transitions ?? []).Select(edge =>
@@ -268,8 +268,7 @@ public sealed class MachineRuntime
                 (Has(edge, FLAG_IS_GLOBAL_WILDCARD) &&
                     (array != machine.m_wildcardTransitions || !allowNested && !Has(edge, FLAG_IS_LOCAL_WILDCARD))) ||
                 (!allowNested && Has(edge, FLAG_FROM_NESTED_STATE_ID_IS_VALID | FLAG_TO_NESTED_STATE_ID_IS_VALID)) ||
-                (Has(edge, FLAG_TO_NESTED_STATE_ID_IS_VALID) &&
-                    ActiveGenerators.NestedTarget(BehaviorLinks.Generator(Playback(states[edge.m_toStateId]), links), links) == null) ||
+                (Has(edge, FLAG_TO_NESTED_STATE_ID_IS_VALID) && Target(states[edge.m_toStateId]) == null) ||
                 (Has(edge, FLAG_USE_TRIGGER_INTERVAL) && Timed(edge.m_triggerInterval)) ||
                 (Has(edge, FLAG_USE_INITIATE_INTERVAL) && Timed(edge.m_initiateInterval)))
                 throw new NotSupportedException($"Unsupported transition to {edge.m_toStateId}, flags {edge.m_flags}.");
@@ -354,8 +353,7 @@ public sealed class MachineRuntime
         // AF8107 looks up the new state's descriptor after AF7FEA has
         // exited the old chain. AF8154 re-enters a still-active child
         // without resetting its state, intervals, time or playing effects.
-        if (cascade && Nested != null &&
-            ActiveGenerators.NestedTarget(ActiveGenerators.Unwrap(Playback(target)), links) is { } saved)
+        if (cascade && Nested != null && Target(target) is { } saved)
         {
             // The previous descriptor can point to a different machine
             // than the one still live under the new state's saved path.
