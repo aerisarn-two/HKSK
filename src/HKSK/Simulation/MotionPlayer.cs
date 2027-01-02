@@ -181,7 +181,7 @@ public sealed record PoseFrame(double Time, BoneTransform[] Local, Matrix4x4[] M
 /// live chain into its target. The caller supplies accepted transitions;
 /// there is no event routing, actor AI, collision or IK in this layer.
 /// </summary>
-public sealed class MotionPlayer
+public sealed class MotionPlayer : IMovementNode
 {
     private sealed class Layer(MotionClip? clip, double time, BlenderPlayer? tree = null, NestedMachine? nested = null,
         bool borrowed = false)
@@ -759,26 +759,26 @@ public sealed class MotionPlayer
     {
         if (!nativeClocks || !float.IsFinite(offset))
             throw new InvalidOperationException("Expected native clocks and a finite prediction offset.");
-        List<PlayingClip> result = [];
+        return new MovementVisit(cache, offset).Collect(this, pose, motion);
+    }
+
+    IEnumerable<MovementEdge> IMovementNode.Movement(MovementVisit visit, MovementPath path)
+    {
+        float pose = path.Pose, motion = path.Motion;
         for (int i = layers.Count - 1; i >= 0; i--)
         {
             var l = layers[i];
-            if (l.UnwrappedBy != null) continue;
             var fade = l.Fade;
-            float w = fade?.PredictedWeight(l.Age, offset) ?? 1;
+            float w = fade?.PredictedWeight(l.Age, visit.Offset) ?? 1;
             float m = fade?.Root switch { RootSource.From => 0, RootSource.To => 1, _ => w };
-            // First visit wins, but the effect still reduces its source weight.
-            if (!l.Borrowed)
-            {
-                if (l.Nested != null) result.AddRange(l.Nested.Player.Collect(cache, offset, pose * w, motion * m));
-                else if (l.Tree != null) result.AddRange(l.Tree.Collect(cache, offset, pose * w, motion * m));
-                else if (!l.RepeatedClip) result.Add(new(l.Clip.Name, pose * w,
-                    new(cache(l.Clip), l.Clock!.Local + offset, (float)l.Rate, motion * m, l.Clip.Mirrored)));
-            }
+            // C44592 visits the destination before C445D8 reduces the
+            // source weights. Even a repeated destination consumes weight.
+            IMovementNode destination = l.Nested?.Player ?? l.SharedGroup ??
+                l.OutputTree?.MovementRoot ?? (IMovementNode)l.Clock!;
+            yield return new(destination, new(pose * w, motion * m, (float)l.Rate));
             pose *= 1 - w;
             motion *= 1 - m;
         }
-        return result.ToArray();
     }
 
     /// <summary>A two-child blend, useful for testing one interval of a speed ladder.</summary>

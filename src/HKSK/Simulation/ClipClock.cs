@@ -11,9 +11,15 @@ public readonly record struct ControlSample(string Clip, float Local, float Elap
 }
 
 /// <summary>Signed single, loop and ping-pong playback. AE 59253 with default animation control.</summary>
-public sealed class ClipClock
+public sealed class ClipClock : IMovementNode
 {
     private readonly MotionClip clip;
+    IEnumerable<MovementEdge> IMovementNode.Movement(MovementVisit visit, MovementPath path)
+    {
+        visit.Add(clip, Local, path);
+        return [];
+    }
+
     private readonly List<PoseEcho> echoes = new(2);
     public IReadOnlyList<PoseEcho> Echoes => echoes;
     public float Local { get; private set; }

@@ -4,6 +4,10 @@ namespace HKSK.Engine;
 /// records and weighted paths. Context belongs to the incoming edge. Only
 /// the completed node result can be reused by another edge.</summary>
 internal abstract class GraphVisitor<TNode, TPath, TResult>(bool reuse = true)
+    : GraphVisitor<TNode, TPath, TResult, ChildEdge>(reuse)
+    where TNode : class where TResult : class;
+
+internal abstract class GraphVisitor<TNode, TPath, TResult, TEdge>(bool reuse = true)
     where TNode : class where TResult : class
 {
     private readonly Dictionary<TNode, (bool Complete, TResult? Result)> records =
@@ -39,8 +43,8 @@ internal abstract class GraphVisitor<TNode, TPath, TResult>(bool reuse = true)
         return value;
     }
 
-    protected abstract IEnumerable<ChildEdge> Enter(TNode node, ref TPath path);
-    protected abstract TNode? Resolve(TNode node, TPath path, ChildEdge edge, out TPath incoming);
+    protected abstract IEnumerable<TEdge> Enter(TNode node, ref TPath path);
+    protected abstract TNode? Resolve(TNode node, TPath path, TEdge edge, out TPath incoming);
     protected abstract TResult? Finish(TNode node, TPath path);
     protected virtual void Publish(TNode node, TPath path) { }
     protected virtual void Connect(ref TPath path, TResult? child) { }

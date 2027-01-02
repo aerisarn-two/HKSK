@@ -36,7 +36,7 @@ public sealed record BlenderFrame(PoseFrame Pose, int[] Active, float[] Weights,
 /// <summary>Persistent tree of blenders and manual selectors with clip leaves.</summary>
 public sealed partial class BlenderPlayer
 {
-    internal abstract class Node(int index, string name)
+    internal abstract class Node(int index, string name) : IMovementNode
     {
         public readonly int Index = index;
         public readonly string Name = name;
@@ -57,6 +57,45 @@ public sealed partial class BlenderPlayer
         public StateModifiers? Modifiers;
         public ModifierTracks Controls;
         public abstract void Copy(List<BlenderOperation> order);
+
+        IEnumerable<MovementEdge> IMovementNode.Movement(MovementVisit visit, MovementPath path)
+        {
+            if (this is Leaf leaf)
+            {
+                yield return new(leaf.Clock, path with { Rate = leaf.Rate });
+                yield break;
+            }
+            if (this is MachineArm arm)
+            {
+                yield return new(arm.Live!.Player, path);
+                yield break;
+            }
+            var group = (Branch)this;
+            if (group.Participant is { } participant) visit.Add(participant, path);
+            foreach (var edge in group.Edges)
+            {
+                int i = edge.Slot;
+                var child = group.Children[i];
+                var incoming = path;
+                if (group.Switch)
+                {
+                    // C43D72 forwards the default path. C43D94 clears
+                    // only movement for each override, not its pose weight.
+                    if (i != 0) incoming = path with { Motion = 0 };
+                }
+                else if (group.Saved == null || group.Saved?.GetType() == typeof(hkbBlenderGenerator))
+                {
+                    // C438EE checks the exact class. C43976 skips a zero
+                    // master before lookup, except for KeepActive.
+                    float weight = group.Weights[i];
+                    if (weight == 0 && !group.KeepActive) continue;
+                    incoming = new(path.Pose * weight, path.Motion * (weight * group.Inputs.WorldWeights[i]));
+                }
+                // C4436D/C4442B and C44653 forward the path unchanged
+                // through the other active generator edges, including matchers.
+                yield return new(child.Mirror ?? child, incoming);
+            }
+        }
 
         public void ValidateDeltaModifiers()
         {
@@ -454,6 +493,7 @@ public sealed partial class BlenderPlayer
     internal Skeleton Rig => rig;
     internal hkbGenerator? SavedRoot { get; private init; }
     internal GraphClock Sync => root.Sync;
+    internal Node MovementRoot => root.Mirror ?? root;
     public IEnumerable<BlenderParents> ActiveParents => active.Select(node =>
         new BlenderParents(node.Index, node.References, node.DeltaParent?.Index, node.EventParent?.Index,
             node.SynchronizedEdge));
@@ -775,42 +815,7 @@ public sealed partial class BlenderPlayer
         if (!float.IsFinite(offset)) throw new ArgumentOutOfRangeException(nameof(offset));
         if (!float.IsFinite(poseWeight)) throw new ArgumentOutOfRangeException(nameof(poseWeight));
         if (!float.IsFinite(motionWeight)) throw new ArgumentOutOfRangeException(nameof(motionWeight));
-        List<PlayingClip> playing = [];
-        HashSet<Node>? visited = null;
-        void Visit(Branch b, float pose, float motion)
-        {
-            if (b.SharedPath && !(visited ??= []).Add(b)) return;
-            if (b.Participant != null) playing.Add(b.Participant.Collect(cache, offset, pose, motion));
-            foreach (int i in b.Slots)
-            {
-                // C438EE checks for the exact blender class. A pose matcher
-                // takes C43E20 instead: enumerate active children and forward
-                // both incoming visitor weights unchanged (C43F25).
-                float weight = b.Matcher == null && b.Cyclic == null ? b.Weights[i] : 1;
-                float world = b.Matcher == null ? b.Inputs.WorldWeights[i] : 1;
-                if (weight == 0 && !b.KeepActive) continue;
-                if (b.Children[i] is MachineArm { Borrowed: true }) continue;
-                if (b.Children[i] is Branch child) Visit(child, pose * weight, motion * (weight * world));
-                else if (b.Children[i] is MachineArm machine)
-                {
-                    // A zero-weight master still owns the update record, but
-                    // BE1C00 may first reach its clip through another machine.
-                    var control = machine.ClockAlias as MachineArm ?? machine;
-                    if (!(visited ??= []).Add(control)) continue;
-                    playing.AddRange(control.Live!.Player.Collect(cache, offset, pose * weight, motion * (weight * world)));
-                }
-                else
-                {
-                    var c = (Leaf)b.Children[i];
-                    if (!Primary(c.Index) || (c.SharedPath || HasCyclicTransition) && !(visited ??= []).Add(c)) continue;
-                    var value = AnimationMovement.Collect(new(cache(c.Clip), c.Clock.Local, c.Rate, motion, c.Clip.Mirrored),
-                        offset, weight, world, b.KeepActive);
-                    if (value is { } e) playing.Add(new(c.Clip.Name, pose * e.PoseWeight, e.Motion));
-                }
-            }
-        }
-        Visit(root, poseWeight, motionWeight);
-        return playing.ToArray();
+        return new MovementVisit(cache, offset).Collect(MovementRoot, poseWeight, motionWeight);
     }
 
     // Independent blenders pass through the parent step. The wrapper

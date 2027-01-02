@@ -2156,6 +2156,30 @@ simultaneous effects have additional restrictions.
 Enumerating a generator transition's children does not implement its
 timing, pose generation or reset lifecycle.
 
+### Movement collection
+
+`C436B0` looks up the current generator at `C4376F` and inserts it at
+`C43849` before visiting any child. [MovementVisit](../../src/HKSK/Simulation/MovementVisit.cs)
+uses one `GraphVisitor` identity table across live trees, nested players,
+effect destinations, sources and clip clocks. It follows the published
+edges even when another parent owns the update. The first path reaching
+a control supplies its pose and movement weights; later paths do not
+repeat the cache lookup.
+
+* `C438EE` checks for the exact blender class. `C43971`–`C4397A` skip
+  a zero-weight descriptor unless `KeepActive` is set. `C439AB`–`C439DA`
+  multiply pose by weight and movement by `(worldWeight * weight)`.
+* `C43D72` visits the bone switch default, then `C43D94` clears the
+  movement contribution for overlays. `C4436D`–`C4442B` enumerate
+  active generator edges; `C44653` forwards both weights unchanged.
+* `C44592` descends into the newest destination before reducing the
+  source weights. A repeated destination still consumes its share.
+  `C43A74`–`C43A98` explicitly visit a synchronized private clip.
+
+The cumulative stock run checks 75 groups labelled `65237` (2,632,047
+comparisons, zero numerical error). This covers the playing entries
+with supplied visitor inputs. It does not derive actor movement policy.
+
 ### Nested machines
 
 `MachinePlayer.Descriptors` is a graph-wide lookup built once before
