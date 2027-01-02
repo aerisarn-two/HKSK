@@ -48,7 +48,15 @@ internal sealed class NifHierarchy
             sources.Add(id, source);
             if (kind != Kind.Property) avObjects.Add(id);
             SequenceObject? Resolve(int? key) => key is int k ? Read(model.Blocks[k], depth + 1) : null;
-            var node = new SequenceObject(id, kind, SequenceVisibility.FromSaved((SequenceObjectFlags)source.Flags),
+            var flags = (SequenceObjectFlags)source.Flags;
+            if (block.Name == "BSOrderedNode")
+            {
+                // 157030B replaces bit 13 from the saved enable byte and radius.
+                var b = model.FindItem(block, "Alpha Sort Bound")!.Value.Get<NifVector4>();
+                flags = model.GetUInt(block, "Static Bound") != 0 && b.W != 0
+                    ? flags | SequenceObjectFlags.StaticBound : flags & ~SequenceObjectFlags.StaticBound;
+            }
+            var node = new SequenceObject(id, kind, SequenceVisibility.FromSaved(flags),
                 source.Controllers, children.Select(Resolve).ToArray(), Resolve(source.Shader), Resolve(source.Alpha));
             objects.Add(id, node);
             return node;

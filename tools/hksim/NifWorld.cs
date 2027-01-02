@@ -12,6 +12,7 @@ internal sealed class NifWorld
     private readonly Dictionary<int, Slot> slots = [];
     private readonly NifTransformWrites? transforms;
     internal List<object> Source { get; } = [];
+    internal SceneLocal Current(int id) => slots[id].World.Current;
     private readonly List<object> visits = [];
 
     internal NifWorld(NifModel model, NifHierarchy hierarchy, NifTransformWrites? transforms)
@@ -78,9 +79,23 @@ internal sealed class NifWorld
                 bool reset = i == 4;
                 if (reset) world.ResetPrevious = true;
                 world.Update(local, parent, flags, context, counter, mode);
+                var a = new SequenceBound(new(i * .25f, -.3f, .4f), i % 3 + .5f);
+                var b = new SequenceBound(i switch
+                {
+                    1 => a.Center,
+                    2 => a.Center + new Vector3(.0000005f, 0, 0),
+                    _ => new(i * -.4f, .1f, 1)
+                }, i == 2 ? a.Radius : initial);
+                var state = new SequenceVisibility(SequenceObjectFlags.BoundUnchanged |
+                    (i == 6 ? SequenceObjectFlags.StaticBound : SequenceObjectFlags.None));
+                var before = (uint)state.Flags;
+                var geometry = a.Geometry(world.Current, b, state);
                 return new { counter, local = Raw(local), parent = parent is { } p ? Raw(p) : null,
                     flags = (uint)flags, context = (uint)context, reset, world.ResetPrevious, world.Stamp,
-                    current = Raw(world.Current), previous = Raw(world.Previous) };
+                    current = Raw(world.Current), previous = Raw(world.Previous),
+                    inverse = Raw(SequenceWorld.Inverse(world.Current)), before, after = (uint)state.Flags,
+                    a = NifBounds.Raw(a), b = NifBounds.Raw(b), merged = NifBounds.Raw(a.Merge(b)),
+                    geometry = NifBounds.Raw(geometry) };
             }).ToArray();
             yield return new { mode, current = Raw(current), previous = Raw(previous), stamp = 4, steps };
         }

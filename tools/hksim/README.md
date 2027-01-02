@@ -822,6 +822,39 @@ The fixture starts installed objects at identity (`EE118C`), supplies
 the resolved parent links and omits external transform providers,
 camera-facing changes during rendering and bounding-volume evaluation.
 
+Add `"writeBounds": true` to that schedule to enable bounds, or run:
+
+```sh
+dotnet "$sim" --sample-nif-bounds "$meshes" "$models" > bounds.jsonl
+python3 tools/hksim/native_nif_float.py "$exe" --controllers < bounds.jsonl
+```
+
+`boundSource` supplies model spheres, static alpha-sort bounds and skin
+palettes. `boundTrace` follows the downward pass: geometry runs slot 47
+after its world update but before property controllers. Nodes accumulate
+children in storage order (`EE255B`, `EFECA0`), retaining the old center
+if no radius word is nonzero. This also applies to billboards; the inline
+pass does not call `F02ED0`. `157030B` sets bit 13 from an enabled,
+nonzero alpha-sort radius. `15707F0` transforms this sphere instead of
+using child bounds. The installed schedules exercise 101 such nodes and
+two with zero radius.
+
+`F097D9` links each bone to a live world transform. `F09CB0` combines
+its bone spheres at the geometry's visit, then applies the skin transform
+composed with the inverse skeleton-root world (`6BDFD0`, `3059A0`).
+`EFC810` applies the shape world separately. A final-world palette is
+incorrect: 357 of 7,118 linked bone slots occur later than their shape.
+These are render bounds, not Havok collision shapes. The fixture supplies
+resolved skin links and model data; it does not simulate particle births,
+dynamic bound modifiers or alternate skin providers.
+
+The 907-scene comparison matched 674,850 bounds (396,297 nonempty),
+including 14,700 intermediate and final skin bounds from 213,540 bone
+slots. Of 490 shapes with skins in the runnable scenes, 172 changed
+their bound over the 30-frame schedule. `--sample-world-history` also
+checks the inverse, sphere containment, near-coincident centers, signed
+scaling, static geometry and bit 22 against native calls.
+
 The manager links sequences in storage order (`F4F46B`). `F501F0`
 rejects an already owned pointer. `F52F63` replaces the name lookup
 when another object has the same fixed name. `native_sequence.lookups`

@@ -17,7 +17,8 @@ public delegate void SequenceWorldVisit(SequenceObject node, SequenceObject? par
 public sealed class SequenceHierarchy(SequenceObject root)
 {
     public SequenceUpdateFlags Update(SequenceUpdateFlags flags, SequenceVisit visit,
-        Action<SequenceObject, bool>? enter = null, SequenceWorldVisit? world = null)
+        Action<SequenceObject, bool>? enter = null, SequenceWorldVisit? world = null,
+        Action<SequenceObject>? bounds = null)
     {
         void Dispatch(SequenceObject owner)
         {
@@ -45,9 +46,11 @@ public sealed class SequenceHierarchy(SequenceObject root)
                     culled |= !node.Visibility.Visible;
                     foreach (var child in node.Children)
                         if (child != null) Walk(child, node, culled);
+                    bounds?.Invoke(node);
                     break;
                 case SequenceObjectKind.Geometry:
                 case SequenceObjectKind.Particle:
+                    bounds?.Invoke(node);
                     // EFC7A0 / F0B0D0: shader first, then alpha. A shared
                     // property is reached once for each referring geometry.
                     if ((flags & SequenceUpdateFlags.Controllers) != 0 &&
@@ -58,6 +61,7 @@ public sealed class SequenceHierarchy(SequenceObject root)
                     }
                     break;
                 case SequenceObjectKind.Leaf:
+                    bounds?.Invoke(node);
                     break;
                 default:
                     throw new NotSupportedException($"Invalid downward pass for {node.Kind}.");

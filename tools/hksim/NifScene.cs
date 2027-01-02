@@ -252,22 +252,25 @@ internal sealed record NifScene(string Project, int? Manager, NifScene.Entry[] C
         }
     }
 
+    internal enum ProbeStage { Controllers, Managers, Locals, Worlds, Bounds }
+
     // Stream one independent scene at a time; large managers can have hundreds
     // of controllers and a single failing asset must not erase the other rows.
-    internal static IEnumerable<object> ControllerProbes(string meshes, string directory, bool manager, bool transforms, bool worlds)
+    internal static IEnumerable<object> ControllerProbes(string meshes, string directory, ProbeStage stage)
     {
+        bool transforms = stage >= ProbeStage.Locals;
         // Independent context timestamps, including a hold, a seek and
         // a jump well past the end of most controllers.
-        float[]? times = manager ? Enumerable.Range(0, 30).Select(i => i switch
+        float[]? times = stage >= ProbeStage.Managers ? Enumerable.Range(0, 30).Select(i => i switch
         {
             7 => .25f, 8 => .25f, 9 => -.125f, 18 => 35.5f, _ => (i + 1) / 24f
         }).ToArray() : null;
-        uint[]? counters = worlds ? Enumerable.Range(0, 30).Select(i => i switch
+        uint[]? counters = stage >= ProbeStage.Worlds ? Enumerable.Range(0, 30).Select(i => i switch
         {
             7 or 8 => 6u, 9 => 3u, 18 => uint.MaxValue, 19 => 1u, 20 => 0u, _ => (uint)i
         }).ToArray() : null;
         var plan = new SequenceReplay.Plan(30, WriteBools: true, WriteShaders: true, SceneVisits: true, SceneTimes: times,
-            WriteTransforms: transforms, WorldCounters: counters);
+            WriteTransforms: transforms, WorldCounters: counters, WriteBounds: stage >= ProbeStage.Bounds);
         foreach (var (relative, bytes) in Scenes(directory))
         {
             object? report = null;

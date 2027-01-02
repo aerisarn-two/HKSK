@@ -38,6 +38,7 @@ if (args.Length != 3 && args is not ["--measure-skin" or "--check-bank" or "--pr
     Console.Error.WriteLine("hksim --sample-nif-managers <extracted meshes> <model directory> > managers.jsonl");
     Console.Error.WriteLine("hksim --sample-nif-locals <extracted meshes> <model directory> > locals.jsonl");
     Console.Error.WriteLine("hksim --sample-nif-worlds <extracted meshes> <model directory> > worlds.jsonl");
+    Console.Error.WriteLine("hksim --sample-nif-bounds <extracted meshes> <model directory> > bounds.jsonl");
     Console.Error.WriteLine("hksim --sample-world-history > history.jsonl");
     Console.Error.WriteLine("hksim --sample-nif-floats <model directory> > floats.jsonl");
     Console.Error.WriteLine("hksim --sample-nif-bools <model directory> > bools.jsonl");
@@ -69,12 +70,11 @@ try
             Console.WriteLine(JsonSerializer.Serialize(row, json));
         return 0;
     }
-    if (args is ["--sample-nif-controllers" or "--sample-nif-managers" or "--sample-nif-locals" or "--sample-nif-worlds",
+    if (args is ["--sample-nif-controllers" or "--sample-nif-managers" or "--sample-nif-locals" or "--sample-nif-worlds" or "--sample-nif-bounds",
         var controllerMeshes, var controllerDirectory])
     {
-        foreach (var row in NifScene.ControllerProbes(controllerMeshes, controllerDirectory,
-            args[0] != "--sample-nif-controllers", args[0] is "--sample-nif-locals" or "--sample-nif-worlds",
-            args[0] == "--sample-nif-worlds"))
+        var stage = Enum.Parse<NifScene.ProbeStage>(args[0]["--sample-nif-".Length..], ignoreCase: true);
+        foreach (var row in NifScene.ControllerProbes(controllerMeshes, controllerDirectory, stage))
             Console.WriteLine(JsonSerializer.Serialize(row, json));
         return 0;
     }

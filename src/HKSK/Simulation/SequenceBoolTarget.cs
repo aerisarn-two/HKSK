@@ -5,7 +5,8 @@ namespace HKSK.Simulation;
 public enum SequenceObjectFlags : uint
 {
     None = 0, AppCulled = 1, UpdateTransform = 2, LoadedMask = 0xe, ClearOnLoad = 0x10,
-    TransformTarget = 0x80, CopyParentWorld = 1 << 9, PropertyControllers = 1 << 18
+    TransformTarget = 0x80, CopyParentWorld = 1 << 9, StaticBound = 1 << 13,
+    PropertyControllers = 1 << 18, BoundUnchanged = 1 << 22
 }
 
 [Flags]
@@ -23,6 +24,8 @@ public sealed class SequenceVisibility(SequenceObjectFlags flags)
     // EE064F normalizes the serialized word before any controller visits.
     public static SequenceVisibility FromSaved(SequenceObjectFlags saved) =>
         new((saved & ~SequenceObjectFlags.ClearOnLoad) | SequenceObjectFlags.LoadedMask);
+
+    internal void BoundChanged() => Flags &= ~SequenceObjectFlags.BoundUnchanged;
 
     // F8A340 updates the caller's flag only on a hidden-to-visible edge.
     public void Apply(bool? value, ref SequenceUpdateFlags update)

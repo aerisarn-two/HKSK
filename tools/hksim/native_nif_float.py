@@ -285,11 +285,15 @@ def replay(native, load, traversal, report, cleanup):
                     counts["tailSwaps"] += 1
         cleanup.callback(u.hook_del, u.hook_add(UC_HOOK_CODE, returned, begin=base+0xf4fe68, end=base+0xf4fe68))
     worlds = report.get("worldSource")
+    bounds = report.get("boundSource")
+    if bounds is not None:
+        assert worlds and len(report["boundTrace"]) == len(report["trace"])
+        skinned = {b["id"]: len(b["skin"]["bones"]) for b in bounds if b.get("skin")}
     if worlds:
         assert hierarchy and len(report["worldTrace"]) == len(report["trace"])
     if hierarchy:
         assert len(report["sceneTrace"]) == len(report["trace"])
-        update = bind(hierarchy, live, objects, worlds)
+        update = bind(hierarchy, live, objects, worlds, bounds, alloc)
     if shade:
         assert len(report["shaderTrace"]) == len(report["trace"])
     if visit:
@@ -310,7 +314,16 @@ def replay(native, load, traversal, report, cleanup):
             assert scene["frame"] == frame
             visits.clear()
             world = report["worldTrace"][frame] if worlds else None
-            entries, dispatched = update(scene, checks, timed[frame]["time"] if timed else None, world)
+            bound = report["boundTrace"][frame] if bounds is not None else None
+            entries, dispatched = update(scene, checks, timed[frame]["time"] if timed else None, world, bound)
+            if bound:
+                assert bound["frame"] == frame
+                counts["bounds"] += len(bound["visits"])
+                for v in bound["visits"]:
+                    counts["nonemptyBounds"] += v["sphere"][3] != 0
+                    if v["id"] in skinned:
+                        counts["skinBounds"] += 1
+                        counts["boneSlots"] += skinned[v["id"]]
             if world:
                 assert world["frame"] == frame
                 counts["worlds"] += len(world["visits"])

@@ -20,10 +20,32 @@ public sealed class SequenceWorld
 
     // 3059A0 uses three rounded products per component, then applies
     // uniform parent scale to the rotated translation only.
-    private static Vector3 Rotate(Matrix4x4 r, Vector3 v) =>
+    internal static Vector3 Rotate(Matrix4x4 r, Vector3 v) =>
         new(v.X*r.M11 + v.Y*r.M21 + v.Z*r.M31,
             v.X*r.M12 + v.Y*r.M22 + v.Z*r.M32,
             v.X*r.M13 + v.Y*r.M23 + v.Z*r.M33);
+
+    // 6BDFD0 computes the adjugate even for a near-singular basis.
+    // Treating the basis as orthogonal loses the original rounding.
+    public static SceneLocal Inverse(SceneLocal transform)
+    {
+        var m = transform.Rigid;
+        var r = new Matrix4x4(
+            m.M22*m.M33 - m.M23*m.M32, m.M13*m.M32 - m.M12*m.M33, m.M12*m.M23 - m.M13*m.M22, 0,
+            m.M23*m.M31 - m.M21*m.M33, m.M11*m.M33 - m.M13*m.M31, m.M13*m.M21 - m.M11*m.M23, 0,
+            m.M21*m.M32 - m.M22*m.M31, m.M12*m.M31 - m.M11*m.M32, m.M11*m.M22 - m.M12*m.M21, 0,
+            0, 0, 0, 1);
+        float determinant = r.M12*m.M21 + r.M11*m.M11 + r.M13*m.M31;
+        if (MathF.Abs(determinant) > 1e-6f)
+        {
+            float factor = 1 / determinant;
+            for (int i = 0; i < 3; i++)
+                for (int j = 0; j < 3; j++) r[i, j] *= factor;
+        }
+        float scale = 1 / transform.Scale;
+        r.Translation = Rotate(r, -m.Translation) * scale;
+        return new(r, scale);
+    }
 
     public static SceneLocal Compose(SceneLocal parent, SceneLocal local)
     {

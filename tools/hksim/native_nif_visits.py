@@ -13,7 +13,8 @@ from native_check import Native, PE
 def prepare(native, pe):
     base, u, put = native.base, native.u, native.movement.put
     for page in (0xee0000, 0xee2000, 0xefc000, 0xf0b000, 0xf99000, 0xfe0000, 0x1570000,
-                 0xeec000, 0xf02000, 0xf03000, 0xfd3000, 0xef1000, 0x1b5c000):
+                 0xeec000, 0xf02000, 0xf03000, 0xfd3000, 0xef1000, 0x1b5c000,
+                 0x26d000, 0xefe000, 0xf09000, 0xf0c000):
         if any(a <= base+page <= b for a, b, _ in u.mem_regions()):
             continue
         u.mem_map(base+page, 4096, UC_PROT_READ | UC_PROT_EXEC)
@@ -53,7 +54,7 @@ def prepare(native, pe):
 
     # Keep slot 44's entry thunk and the isolated slot 47. Select the
     # actual slot 48 independently: several NiNode subclasses override it.
-    world_tables, world_order = {}, []
+    world_tables, world_order, bound_tables, bound_order = {}, [], {}, []
     particles = ("NiParticleSystem", "BSStripParticleSystem")
     for name, table in tables.items():
         if name.endswith("Property"):
@@ -65,6 +66,14 @@ def prepare(native, pe):
         u.mem_write(dest, bytes(u.mem_read(table, 400)))
         put(dest+48*8, "Q", base+method)
         world_tables[name] = dest
+        bound = pe.qword(pe.rtti_vftables(name)[0]+47*8)-base
+        assert bound in (0xefc810, 0xf0c600, 0xef1950, 0xee2920, 0xf02ed0)
+        full = start+0x6000+len(bound_tables)*512
+        u.mem_write(full, bytes(u.mem_read(dest, 400)))
+        put(full+47*8, "Q", base+bound)
+        if bound == 0xefc810:
+            put(full+54*8, "Q", pe.qword(pe.rtti_vftables(name)[0]+54*8))
+        bound_tables[name] = full
 
     def composed(uc, address, size, unused):
         ptr = uc.reg_read(x.UC_X86_REG_RCX)
@@ -74,6 +83,25 @@ def prepare(native, pe):
 
     for method in (0xeebf40, 0xf02f60, 0xf99f40):
         u.hook_add(UC_HOOK_CODE, composed, begin=base+method, end=base+method)
+
+    skin_models = {}
+
+    def bounded(uc, address, size, reg):
+        obj = uc.reg_read(reg)
+        if obj in ids:
+            bound_order.append(ids[obj])
+
+    def model_bound(uc, address, size, unused):
+        index = ids[uc.reg_read(x.UC_X86_REG_RDI)]
+        skin_models[index] = list(struct.unpack("<4i", uc.mem_read(uc.reg_read(x.UC_X86_REG_RSP)+32, 16)))
+
+    u.hook_add(UC_HOOK_CODE, model_bound, begin=base+0xefc8cb, end=base+0xefc8cb)
+
+    # EE24D0 accumulates child bounds inline, never via the billboard's
+    # slot 47. For BSOrderedNode the override then replaces the result.
+    for method, reg in ((0xee2655, x.UC_X86_REG_RDI), (0xefc810, x.UC_X86_REG_RCX),
+                        (0xf0c600, x.UC_X86_REG_RCX), (0xef1950, x.UC_X86_REG_RCX)):
+        u.hook_add(UC_HOOK_CODE, bounded, reg, begin=base+method, end=base+method)
 
     pending = {}
 
@@ -100,9 +128,9 @@ def prepare(native, pe):
     for call in (0xee2509, 0xee0b69, 0xef26d9):
         u.hook_add(UC_HOOK_CODE, dispatched, begin=base+call, end=base+call)
         u.hook_add(UC_HOOK_CODE, returned, begin=base+call+6, end=base+call+6)
-    arena = start+0x6000
+    arena = start+0x9000
 
-    def bind(row, live, targets, worlds=None):
+    def bind(row, live, targets, worlds=None, bounds=None, alloc=None):
         objects = row["objects"]
         pointers = {obj["id"]: targets.get(obj["id"], arena+i*512) for i, obj in enumerate(objects)}
         ids.clear()
@@ -148,7 +176,7 @@ def prepare(native, pe):
                 index = item["id"]
                 p = pointers[index]
                 kind = by_id[index]["type"]
-                put(p, "Q", world_tables[kind])
+                put(p, "Q", (bound_tables if bounds is not None else world_tables)[kind])
                 put(p+48, "Q", pointers.get(parents.get(index), 0))
                 if index in targets and any(u.mem_read(p+72, 52)):
                     assert u.mem_read(p+72, 52) == struct.pack("<13i", *item["local"])
@@ -160,16 +188,53 @@ def prepare(native, pe):
                 if kind == "BSValueNode":
                     put(p+0x128, "B", item["valueFlags"])
 
-        def update(step, checks=(), time=None, world=None):
+        if bounds is not None:
+            for item in bounds:
+                index = item["id"]
+                p = pointers[index]
+                if "ordered" in item:
+                    put(p+0x128, "4iB", *item["ordered"], item["enabled"])
+                    u.reg_write(x.UC_X86_REG_RSI, p)
+                    u.reg_write(x.UC_X86_REG_RSP, native.stack)
+                    u.emu_start(base+0x157030b, base+0x1570346, count=20)
+                    assert u.reg_read(x.UC_X86_REG_RIP) == base+0x1570346
+                    continue
+                if by_id[index]["type"] == "NiTriShape":
+                    data = alloc(48)
+                    put(p+0x120, "Q", data)
+                    put(data+24, "4i", *item["sphere"])
+                    assert not item["skin"]
+                    continue
+                put(p+0x110, "4i", *item["sphere"])
+                skin = item["skin"]
+                if not skin:
+                    continue
+                # F097D9 builds a palette of pointers into live world
+                # transforms, not copies of the final per-frame values.
+                instance, data = alloc(64), alloc(96)
+                n = len(skin["bones"])
+                bones, links = alloc(88*n), alloc(8*n)
+                put(p+0x130, "Q", instance)
+                put(instance+16, "Q8xQ8xQ", data, pointers[skin["root"]], links)
+                put(data+24, "13i", *skin["transform"])
+                put(data+80, "QI", bones, n)
+                for i, bone in enumerate(skin["bones"]):
+                    target = bone["target"]
+                    put(links+8*i, "Q", 0 if target is None else pointers[target]+0x7c)
+                    put(bones+88*i+52, "4i", *bone["sphere"])
+
+        def update(step, checks=(), time=None, world=None, bound=None):
             calls.clear()
             entries.clear()
             world_order.clear()
+            bound_order.clear()
+            skin_models.clear()
             if world:
                 put(base+0x33363f4, "I", world["counter"])
             put(context, "fI", time if time is not None else step.get("frame", .25), step.get("input", 1))
             for check in checks:
                 advance(check)
-            native.call(0xee0930, pointers[row["root"]], context, limit=2000000)
+            native.call(0xee0930, pointers[row["root"]], context, limit=5000000)
             assert not pending, (step.get("frame"), list(pending))
             if world:
                 assert world_order == [v["id"] for v in world["visits"]], (step["frame"], world_order)
@@ -177,6 +242,14 @@ def prepare(native, pe):
                     p = pointers[v["id"]]
                     got = struct.unpack("<26iI", u.mem_read(p+0x7c, 104)+u.mem_read(p+0x104, 4))
                     assert got == (*v["current"], *v["previous"], v["stamp"]), (
+                        step["frame"], by_id[v["id"]]["type"], v, got)
+            if bound:
+                assert bound_order == [v["id"] for v in bound["visits"]], (step["frame"], bound_order)
+                for v in bound["visits"]:
+                    p = pointers[v["id"]]
+                    assert skin_models.get(v["id"]) == v["skinModel"], (step["frame"], v, skin_models.get(v["id"]))
+                    got = struct.unpack("<4iI", u.mem_read(p+0xe4, 20))
+                    assert got[:4] == tuple(v["sphere"]) and bool(got[4] & (1 << 22)) == v["unchanged"], (
                         step["frame"], by_id[v["id"]]["type"], v, got)
             if "entries" in step:
                 assert entries == step["entries"], (row["path"], step["input"], entries, step["entries"])
@@ -211,7 +284,7 @@ def history(exe, rows):
     native = Native(exe)
     context, _ = prepare(native, PE(exe))
     u, put = native.u, native.movement.put
-    node, parent = context+0x6000, context+0x6200
+    node, parent = context+0x9000, context+0x9200
     counts = Counter()
     for line in rows:
         row = json.loads(line)
@@ -237,6 +310,16 @@ def history(exe, rows):
             assert u.mem_read(node+0x7c, 104) == struct.pack("<26i", *step["current"], *step["previous"]), (mode, step)
             assert u.mem_read(node+0x104, 4) == struct.pack("<I", step["stamp"])
             assert bool(u.mem_read(node+0x109, 1)[0] & 0x40) == step["resetPrevious"]
+            out = parent+512
+            native.call(0x6bdfd0, node+0x7c, out)
+            assert u.mem_read(out, 52) == struct.pack("<13i", *step["inverse"]), (mode, step)
+            put(node+0xe4, "4iI", *step["a"], step["before"])
+            put(node+0x110, "4i", *step["b"])
+            native.call(0xefc810, node)
+            assert u.mem_read(node+0xe4, 20) == struct.pack("<4iI", *step["geometry"], step["after"]), (mode, step)
+            put(out, "4i", *step["a"])
+            native.call(0xefeca0, out, node+0x110)
+            assert u.mem_read(out, 16) == struct.pack("<4i", *step["merged"]), (mode, step)
             counts[mode] += 1
     assert counts
     print(json.dumps(counts))
