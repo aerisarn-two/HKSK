@@ -173,6 +173,15 @@ internal sealed record NifScene(string Project, int? Manager, NifScene.Entry[] C
         }
     }
 
+    internal static IEnumerable<object> VisitProbes(string directory)
+    {
+        foreach (var (relative, bytes) in Scenes(directory))
+        {
+            using var stream = new MemoryStream(bytes, writable: false);
+            yield return new NifHierarchy(NifModel.Load(stream, Schema.Value)).Probe(relative);
+        }
+    }
+
     internal static IEnumerable<object> PointProbes(string directory)
     {
         SequencePointKey[] control = [

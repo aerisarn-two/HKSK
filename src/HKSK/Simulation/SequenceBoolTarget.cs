@@ -4,11 +4,14 @@ namespace HKSK.Simulation;
 [Flags]
 public enum SequenceObjectFlags : uint
 {
-    None = 0, AppCulled = 1, LoadedMask = 0xe, ClearOnLoad = 0x10
+    None = 0, AppCulled = 1, LoadedMask = 0xe, ClearOnLoad = 0x10, PropertyControllers = 1 << 18
 }
 
 [Flags]
-public enum SequenceUpdateFlags : uint { None = 0, BecameVisible = 0x1000 }
+public enum SequenceUpdateFlags : uint
+{
+    None = 0, Controllers = 1, DeferParticles = 2, ParticlesDeferred = 1 << 8, BecameVisible = 0x1000
+}
 
 /// <summary>One persistent NiAVObject visited by a manager-controlled NiVisController.</summary>
 public sealed class SequenceVisibility(SequenceObjectFlags flags)

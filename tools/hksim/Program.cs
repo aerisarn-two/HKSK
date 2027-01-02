@@ -18,7 +18,7 @@ if (args is ["--verify-splines"]) return NativeComparison.Splines();
 if (args is ["--verify-bank", var directory]) return NativeComparison.Bank(directory);
 if (args is ["--verify-foot-bank"]) return NativeComparison.FootBank();
 if (args.Length != 3 && args is not ["--measure-skin" or "--check-bank" or "--probe-roots" or "--probe-objects"
-        or "--sample-nif-floats" or "--sample-nif-bools" or "--sample-nif-points", _])
+        or "--sample-nif-floats" or "--sample-nif-bools" or "--sample-nif-points" or "--sample-nif-visits", _])
 {
     Console.Error.WriteLine("hksim <motion bank | HBT_Sample_Project directory | Project.hkx> <case.json> <report.json>");
     Console.Error.WriteLine("hksim --check-bank <directory>");
@@ -32,6 +32,7 @@ if (args.Length != 3 && args is not ["--measure-skin" or "--check-bank" or "--pr
     Console.Error.WriteLine("hksim --sample-nif-floats <model directory> > floats.jsonl");
     Console.Error.WriteLine("hksim --sample-nif-bools <model directory> > bools.jsonl");
     Console.Error.WriteLine("hksim --sample-nif-points <model directory> > points.jsonl");
+    Console.Error.WriteLine("hksim --sample-nif-visits <model directory> > visits.jsonl");
     Console.Error.WriteLine("hksim --verify-tagfiles <extracted meshes> < native-tagfiles.jsonl");
     Console.Error.WriteLine("hksim --probe-objects <extracted meshes> > objects.json");
     Console.Error.WriteLine("hksim --compare-hle <extracted meshes> <stream.jsonl> < inputs.json");
@@ -41,12 +42,13 @@ if (args.Length != 3 && args is not ["--measure-skin" or "--check-bank" or "--pr
 
 try
 {
-    if (args is ["--sample-nif-floats" or "--sample-nif-bools" or "--sample-nif-points", var models])
+    if (args is ["--sample-nif-floats" or "--sample-nif-bools" or "--sample-nif-points" or "--sample-nif-visits", var models])
     {
         var probes = args[0] switch
         {
             "--sample-nif-bools" => NifScene.BoolProbes(models),
             "--sample-nif-points" => NifScene.PointProbes(models),
+            "--sample-nif-visits" => NifScene.VisitProbes(models),
             _ => NifScene.FloatProbes(models)
         };
         foreach (var row in probes)

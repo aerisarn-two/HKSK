@@ -627,6 +627,28 @@ or boolean blend. A scene can exercise clocks or inactive targets
 without exercising any blend. Missing sequence lookups are counted
 separately from failed scene loads.
 
+To isolate the downward pass and controller ordering from their effects:
+
+```sh
+dotnet "$sim" --sample-nif-visits "$models" > visits.jsonl
+python3 tools/hksim/native_nif_visits.py "$exe" < visits.jsonl
+```
+
+`EE0930` dispatches slot 44. `EE24D0` visits the node's controller
+chain before reading its cull bit and passing inherited culling to
+children in array order, skipping null links. Ordinary hidden nodes
+still receive updates. `FE0040` skips hidden damage stages. `F99A30`
+can defer particle systems and mark the shared update context. With
+controllers enabled and object flag `0x40000`, `EFC7A0` and `F0B0D0`
+visit shader then alpha. `EF26B0` follows the property's own controller
+links. A sequence's controlled-block list is not a visit schedule.
+
+All 909 models matched across four input flag combinations: 3,636
+passes, 90,092 object entries, 24,932 controller calls and 954 passes
+reporting deferred particles. The fixture executes the native traversal
+using supplied world-space particle setup, records slot 39 instead of
+running controller bodies and isolates transform and bounds callbacks.
+
 The manager links sequences in storage order (`F4F46B`). `F501F0`
 rejects an already owned pointer. `F52F63` replaces the name lookup
 when another object has the same fixed name. `native_sequence.lookups`
