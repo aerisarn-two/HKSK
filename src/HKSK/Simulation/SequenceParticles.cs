@@ -67,13 +67,18 @@ public sealed class SequenceParticleBatch(ushort capacity, ushort active, Sequen
         return First + Count++;
     }
 
-    // FAB490: newly emitted records follow the active prefix. Removing
-    // from the prefix can leave a stale first index with no pending rows.
-    internal void Commit()
+    // FAB490 temporarily includes the gap, then dispatches slot 39 on
+    // successive holes. Pending rows therefore fill them in reverse order.
+    internal void Commit(Action<int> remove)
     {
-        if (Count != 0 && First != Active)
-            throw new NotSupportedException("Pending particles separated from the active range.");
-        Active += Count;
+        if (Active < First)
+        {
+            int hole = Active;
+            Active = checked((ushort)(First + Count));
+            while (hole < First && Active > First) remove(hole++);
+            if (hole < First) Active = (ushort)hole;
+        }
+        else Active += Count;
         First = Active;
         Count = 0;
     }

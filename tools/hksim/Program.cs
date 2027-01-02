@@ -22,7 +22,7 @@ if (args is ["--sample-scene-random"])
 if (args is ["--sample-particle-life" or "--sample-particle-feedback" or "--sample-particle-rotation"
     or "--sample-particle-atlas" or "--sample-particle-gravity" or "--sample-particle-drag" or "--sample-particle-bomb"
     or "--sample-particle-inherit" or "--sample-particle-recycle" or "--sample-particle-wind" or "--sample-particle-colliders"
-    or "--sample-particle-strips" or "--sample-particle-spawns"])
+    or "--sample-particle-strips" or "--sample-particle-spawns" or "--sample-particle-gaps"])
 {
     var schedule = Enum.Parse<ParticleProbe.Schedule>(args[0]["--sample-particle-".Length..], ignoreCase: true);
     foreach (var row in ParticleProbe.Life(schedule))
@@ -87,6 +87,7 @@ if (args.Length != 3 && args is not ["--measure-skin" or "--check-bank" or "--pr
     Console.Error.WriteLine("hksim --sample-particle-colliders > colliders.jsonl");
     Console.Error.WriteLine("hksim --sample-particle-strips > strips.jsonl");
     Console.Error.WriteLine("hksim --sample-particle-spawns > spawns.jsonl");
+    Console.Error.WriteLine("hksim --sample-particle-gaps > gaps.jsonl");
     Console.Error.WriteLine("hksim --sample-particle-mesh > mesh.jsonl");
     Console.Error.WriteLine("hksim --sample-scene-random > random.jsonl");
     Console.Error.WriteLine("hksim --sample-nif-floats <model directory> > floats.jsonl");

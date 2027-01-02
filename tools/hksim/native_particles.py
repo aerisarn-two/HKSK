@@ -900,6 +900,21 @@ class Life:
     def update(self, step, arrays, key):
         n, obj, data, counts = self.native, self.obj, self.data, self.counts
         u, put = n.u, n.movement.put
+        if step.get("retire") is not None:
+            table, = struct.unpack("<Q", u.mem_read(data, 8))
+            method, = struct.unpack("<Q", u.mem_read(table+39*8, 8))
+            for index in step["retire"]:
+                n.call(method-n.base, data, index)
+                counts["explicitRetire"] += 1
+            active, = struct.unpack("<H", u.mem_read(data+0x7c, 2))
+            pending, first = struct.unpack("<HH", u.mem_read(data+0xa0, 4))
+            if first > active and pending:
+                if step["published"]:
+                    gap = first-active
+                    counts["shortGap" if gap < pending else "equalGap" if gap == pending else "longGap"] += 1
+                    counts["admittedFromTail"] += min(gap, pending)
+                else:
+                    counts["heldGap"] += 1
         view = step["view"]
         if step.get("wind"):
             publish_wind(n, step["wind"], counts)

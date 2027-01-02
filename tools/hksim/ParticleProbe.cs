@@ -148,11 +148,11 @@ internal static class ParticleProbe
     internal static object SpawnState(SequenceSpawnVisit visit) =>
         new { visit.Particle, visit.Draws, clocks = Words(visit.Time, visit.EventTime) };
 
-    internal enum Schedule { Life, Feedback, Rotation, Atlas, Gravity, Drag, Bomb, Inherit, Recycle, Wind, Colliders, Strips, Spawns }
+    internal enum Schedule { Life, Feedback, Rotation, Atlas, Gravity, Drag, Bomb, Inherit, Recycle, Wind, Colliders, Strips, Spawns, Gaps }
 
     internal static IEnumerable<object> Life(Schedule schedule)
     {
-        bool rotate = schedule is Schedule.Rotation or Schedule.Atlas or Schedule.Inherit or Schedule.Colliders;
+        bool rotate = schedule is Schedule.Rotation or Schedule.Atlas or Schedule.Inherit or Schedule.Colliders or Schedule.Gaps;
         var rng = new Random(0x1217);
         for (int i = 0; i < 36; i++)
         {
@@ -192,7 +192,7 @@ internal static class ParticleProbe
             SequenceInheritedVelocity? inheritance = schedule == Schedule.Inherit
                 ? new(new float[] { 0, .5f, 27, 100, 101 }[i % 5], .25f + i / 37f, i % 3 * .71f) : null;
             bool linked = inheritance != null && i % 11 != 0;
-            SequenceStripSettings? strip = schedule == Schedule.Strips
+            SequenceStripSettings? strip = schedule == Schedule.Strips || schedule == Schedule.Gaps && i % 2 == 0
                 ? new((ushort)(2 + i % 8), i % 3 == 0 ? 0 : .033333f) : null;
             static SequenceParticleSpawn Callback(int sample) => new((ushort)(sample % 5 == 0 ? 0 : 1),
                 new float[] { 0, .39f, 1 }[sample % 3]);
@@ -222,6 +222,7 @@ internal static class ParticleProbe
                 controller = new(frequency, phase);
                 modifiers = i % 2 == 0 ? [AgeDeath, Lod, Emitter, Position, BoundUpdate, StripUpdate]
                     : [AgeDeath, Lod, Position, StripUpdate, BoundUpdate];
+                if (rotate) modifiers = [Rotation, .. modifiers];
             }
             if (inheritance != null)
             {
@@ -350,6 +351,18 @@ internal static class ParticleProbe
                 var pending = particles.Pending[carried..].ToArray().Select(Record).ToArray();
                 var first = particles.First;
                 int count = particles.Pending.Length;
+                List<int>? retire = null;
+                if (schedule == Schedule.Gaps)
+                {
+                    retire = [];
+                    int attempts = (frame % 5) switch { 0 => 0, 1 => 2, 2 => count, 3 => count + 5, _ => 1 };
+                    for (int j = 0; j < attempts && !particles.Active.IsEmpty; j++)
+                    {
+                        int index = (i + 13 * j) % particles.Active.Length;
+                        retire.Add(index);
+                        particles.Retire(index);
+                    }
+                }
                 bool enabled = frame != 6, force = frame == 12 || frame == 23;
                 bool published = !clocked || controller.Advance(time, loop ? settings.LifeSpan : null, enabled, force);
                 int birthDraws = draws.Count;
@@ -370,7 +383,7 @@ internal static class ParticleProbe
                     impact: impacts == null ? null : h => impacts.Add(NifParticleCollider.Impact(h)),
                     spawn: spawns == null ? null : s => spawns.Add(SpawnState(s))) : 0;
                 visits.Add(new { time = clock, ages, draws, first, count, particles = pending,
-                    emitter.Remainder, limit, factor, birthDraws, update = new { time, reset, view, visited, particles.First,
+                    emitter.Remainder, limit, factor, birthDraws, update = new { time, reset, view, visited, particles.First, retire,
                         enabled, force, published, pending = particles.Pending.Length, systemTime = particles.Time,
                         sceneDraws = random?.Draws, wind, impacts, spawns, strips = StripState(particles),
                         inheritance = InheritState(inheritance), source = source is { } pos ? Words(pos.X, pos.Y, pos.Z) : null,

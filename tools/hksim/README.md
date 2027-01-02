@@ -1438,6 +1438,25 @@ modifiers with two generations and probability .61. The moving budget
 replay matched 37 death and 62 contact callbacks and 150 draws. These
 links were supplied for the test, not observed in the stock schedule.
 
+### Pending ranges after retirement
+
+```sh
+dotnet "$sim" --sample-particle-gaps | python3 tools/hksim/native_particles.py "$exe"
+```
+
+`SequenceParticleSystem.Retire` invokes the active-row removal policy
+without moving pending reservations. `FAB490` temporarily extends the
+active prefix through the pending range and invokes slot 39 on successive
+holes. Tail copies reverse the order of the rows filling the holes.
+When pending rows run out first, the prefix shrinks to the first
+unfilled hole. The same admission runs before reset and at `FB74C0`.
+
+The 36 schedules issued 5,037 explicit retirement requests and matched
+49,244 active records and 96,072 strip points. The gap was shorter than,
+equal to or longer than the pending range on 167, 118 and 54 admissions
+respectively, with 2,540 rows admitted from the tail. Another 143 gaps
+persisted across a held update.
+
 ### Sequence linking and object examples
 
 The manager links sequences in storage order (`F4F46B`). `F501F0`

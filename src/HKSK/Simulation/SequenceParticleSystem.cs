@@ -29,6 +29,7 @@ public sealed class SequenceParticleSystem
     public ReadOnlySpan<SequenceParticleStrip> Strips => strips == null ? [] : strips.AsSpan(0, batch.Active);
     private SequenceBound[] history;
     private readonly SequenceParticleBatch batch;
+    private readonly Action<int> removeRow;
     public ReadOnlySpan<SequenceParticle> Active => records.AsSpan(0, batch.Active);
     public ReadOnlySpan<SequenceParticle> Pending => records.AsSpan(batch.First, batch.Count);
     public ushort First => batch.First;
@@ -55,6 +56,7 @@ public sealed class SequenceParticleSystem
         short updateSkip = -1, SequenceBound initialBound = default, SequenceStripSettings? strip = null)
     {
         batch = new(capacity, 0, channels, imageCount);
+        removeRow = Remove;
         records = new SequenceParticle[capacity];
         if (strip is { } settings)
         {
@@ -91,7 +93,7 @@ public sealed class SequenceParticleSystem
         IReadOnlyList<SequenceParticleCollider[]>? colliders = null, Action<SequenceParticleImpact>? impact = null,
         Action<SequenceSpawnVisit>? spawn = null)
     {
-        batch.Commit();
+        batch.Commit(removeRow);
         bool hadRadius = BitConverter.SingleToInt32Bits(Bound.Radius) != 0;
         if (reset || Time > time)
         {
@@ -236,6 +238,16 @@ public sealed class SequenceParticleSystem
         }
     }
 
+    /// <summary>Dispatch data slot 39 on a live particle. Pending reservations
+    /// stay at their old indices until admission. A long strip defers removal.</summary>
+    public bool Retire(int index)
+    {
+        int before = batch.Active;
+        if ((uint)index >= before) throw new ArgumentOutOfRangeException(nameof(index));
+        Remove(index);
+        return before != batch.Active;
+    }
+
     private void Remove(int index)
     {
         // FBD9E0 keeps expired strips alive, then swaps whole ring headers.
@@ -272,7 +284,7 @@ public sealed class SequenceParticleSystem
     // FB74C0 refreshes +14 (initially birth time); the age pass does not.
     private void Move(float time)
     {
-        batch.Commit();
+        batch.Commit(removeRow);
         for (int i = 0; i < batch.Active; i++)
         {
             var p = records[i];
