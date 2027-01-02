@@ -49,6 +49,7 @@ public sealed class SequenceParticleSystem
     public SequenceParticleAtlas? Atlas { get; init; }
     public SceneRandom? Random { get; init; }
     public SequenceInheritedVelocity? Inheritance { get; init; }
+    public SequenceParticleSpawn? DeathSpawn { get; init; }
 
     public SequenceParticleSystem(ushort capacity, SequenceParticleChannels channels, uint imageCount = 0,
         short updateSkip = -1, SequenceBound initialBound = default, SequenceStripSettings? strip = null)
@@ -87,7 +88,8 @@ public sealed class SequenceParticleSystem
     public int Update(float time, ReadOnlySpan<SequenceParticleModifier> modifiers, SequenceParticleBudget budget,
         SequenceParticleView? view = null, bool reset = false, Action? resetControllers = null,
         ReadOnlySpan<ISequenceParticleField> forces = default, Func<int>? draw = null, Vector3? inheritPosition = null,
-        IReadOnlyList<SequenceParticleCollider[]>? colliders = null, Action<SequenceParticleImpact>? impact = null)
+        IReadOnlyList<SequenceParticleCollider[]>? colliders = null, Action<SequenceParticleImpact>? impact = null,
+        Action<SequenceSpawnVisit>? spawn = null)
     {
         batch.Commit();
         bool hadRadius = BitConverter.SingleToInt32Bits(Bound.Radius) != 0;
@@ -107,7 +109,7 @@ public sealed class SequenceParticleSystem
             visited++;
             switch (modifier)
             {
-                case SequenceParticleModifier.AgeDeath: Age(time); break;
+                case SequenceParticleModifier.AgeDeath: Age(time, budget.Factor, draw, spawn); break;
                 case SequenceParticleModifier.StripUpdate:
                     if (strips == null) throw new InvalidOperationException("Missing strip particle data.");
                     for (int i = 0; i < batch.Active; i++)
@@ -116,7 +118,7 @@ public sealed class SequenceParticleSystem
                 case SequenceParticleModifier.ColliderManager:
                     if (colliders == null || manager >= colliders.Count)
                         throw new InvalidOperationException("Missing particle collider chain.");
-                    Collide(time, colliders[manager++], impact);
+                    Collide(time, colliders[manager++], impact, budget.Factor, draw, spawn);
                     break;
                 case SequenceParticleModifier.Lod:
                     if (view is { } camera) UpdateLod(camera);
@@ -124,7 +126,7 @@ public sealed class SequenceParticleSystem
                 case SequenceParticleModifier.Emitter:
                     if (batch.Active == 0) goto Done;
                     break;
-                case SequenceParticleModifier.Spawn: break; // FB9810, no death callback attached
+                case SequenceParticleModifier.Spawn: break; // FB9810; slot 42 runs through the caller's link.
                 case SequenceParticleModifier.InheritVelocity:
                     (Inheritance ?? throw new InvalidOperationException("Missing velocity initializer."))
                         .Update(time, inheritPosition);
@@ -213,16 +215,24 @@ public sealed class SequenceParticleSystem
         return dt > 0 ? dt : 0;
     }
 
-    // FA68E0 without a death-spawn callback. The tail has already been
-    // aged when FAB3C0 copies it into an expired particle's slot.
-    private void Age(float time)
+    // FA6850 takes the signed difference with a linked callback. Only
+    // the ordinary FA68E0 branch clamps negative elapsed time to zero.
+    private void Age(float time, float factor, Func<int>? draw, Action<SequenceSpawnVisit>? spawn)
     {
         for (int i = batch.Active - 1; i >= 0; i--)
         {
             var p = records[i];
-            float age = Delta(time, p) + p.Age;
+            float age = (DeathSpawn.HasValue ? time - p.Born : Delta(time, p)) + p.Age;
             records[i] = p with { Age = age };
-            if (age > p.LifeSpan) Remove(i);
+            if (age > p.LifeSpan)
+            {
+                if (DeathSpawn is { } callback)
+                {
+                    var visit = callback.Visit(records[i], time, p.LifeSpan + time - age, factor, draw);
+                    spawn?.Invoke(visit);
+                }
+                Remove(i);
+            }
         }
     }
 
@@ -238,7 +248,8 @@ public sealed class SequenceParticleSystem
     // FA9E10 starts every ray at the system's previous time, not the
     // particle's birth. FC1FAA may tail-swap before FA9F17 stamps the slot;
     // that replacement then skips the rest of the collision pass.
-    private void Collide(float time, SequenceParticleCollider[] chain, Action<SequenceParticleImpact>? impact)
+    private void Collide(float time, SequenceParticleCollider[] chain, Action<SequenceParticleImpact>? impact,
+        float factor, Func<int>? draw, Action<SequenceSpawnVisit>? spawn)
     {
         for (int i = 0; i < batch.Active; i++)
         {
@@ -247,6 +258,11 @@ public sealed class SequenceParticleSystem
             {
                 impact?.Invoke(h);
                 records[i] = records[i] with { Position = h.Position, Velocity = h.Velocity };
+                if (chain[h.Collider].Spawn is { } callback)
+                {
+                    var visit = callback.Visit(records[i], time, h.Time, factor, draw);
+                    spawn?.Invoke(visit);
+                }
                 if (h.Die) Remove(i);
             }
             records[i] = records[i] with { Born = hit?.Time ?? Time };

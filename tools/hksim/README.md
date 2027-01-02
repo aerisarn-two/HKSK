@@ -1289,7 +1289,8 @@ the planar sliding branch. `FC1F30` publishes the point and may retire
 the particle. `FA9F17` stamps the slot even on a miss or after a tail
 copy; a copied particle skips that collision pass. `simulation.impacts`
 reports the winning slot, point, timestamp and velocity before retirement.
-NIF replay requires linked collider objects and excludes spawn-on-collision.
+NIF replay requires linked collider objects. See the spawn callback probe
+below for the optional collision and death links.
 
 The native control checked 1,008 boundary rays (244 hits), then 36
 schedules with 67,191 active records, 742 spherical and 1,864 planar
@@ -1407,6 +1408,35 @@ visits, 16,541 had a nonunit emission scale and 3,696 a nonunit radius
 scale. The 17,444 births and 73,715 active records matched the native
 replay, compared with 24,929 births and 103,776 active records on the
 same movement schedule without budget or distance reductions.
+
+### Death and collision spawn callbacks
+
+```sh
+dotnet "$sim" --sample-particle-spawns | python3 tools/hksim/native_particles.py "$exe"
+```
+
+In this executable `NiPSysSpawnModifier` slot 42 (`FB9820`) checks the
+particle generation against the unsigned limit and draws only below
+that limit. On `rand/32767 <= Percentage Spawned * budget factor` the
+function tail-calls `rand` a second time and returns. Neither path
+reserves a new particle. The slot 37 update (`FB9810`) is independent.
+`simulation.spawns` records the affected row, current and event clocks
+and number of draws, including zero.
+
+With the death flag and a valid link, `FA6850` adds signed elapsed time
+to age. The ordinary `FA68E0` path clamps it at zero. Expiry dispatches
+with `(lifespan + time) - age` before removal. `FC1F30` publishes the
+impact position before calling a linked spawner with the contact time,
+then tests the independent death flag.
+
+The 36 schedules matched 2,189 death and 2,053 contact callbacks,
+757 generation rejections, 1,243 second draws, 4,728 total callback
+draws and 67,284 active records. As in the collider probe, opposite
+indefinite NaN signs are counted separately (264 here). Four modified
+NIF controls linked their age and collider callbacks to existing spawn
+modifiers with two generations and probability .61. The moving budget
+replay matched 37 death and 62 contact callbacks and 150 draws. These
+links were supplied for the test, not observed in the stock schedule.
 
 ### Sequence linking and object examples
 

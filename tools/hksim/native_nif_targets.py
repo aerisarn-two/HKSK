@@ -1,8 +1,9 @@
 """Replay visibility, particle modifier and float extra-data visits."""
 import struct
+from collections import Counter
 from unicorn import UC_HOOK_CODE, UC_PROT_EXEC, UC_PROT_READ, UC_PROT_WRITE, x86_const as x
 from native_check import TLS
-from native_particles import record_impact, volume_visits
+from native_particles import observe_spawns, record_impact, volume_visits
 
 
 # Vtable, slot 63 (or the inline extra-data store), target member offset.
@@ -245,11 +246,14 @@ def emitter_visits(native, alloc, blends, emitters, cleanup, modifiers, owner, l
     cleanup.callback(u.hook_del, u.hook_add(UC_HOOK_CODE, receive, begin=sink, end=sink))
     volume = None
     chains, calls, hits = {}, [], []
+    spawns = []
+    spawn_counts = Counter()
     if volumes:
         volume, chains, update_draws = volume_visits(native, alloc, cleanup, volumes, targets, owner)
         pc = base+0xfa03b0
         cleanup.callback(u.hook_del, u.hook_add(UC_HOOK_CODE, receive, begin=pc, end=pc))
     if chains:
+        observe_spawns(native, spawns, spawn_counts, cleanup)
         def modifier(uc, address, length, unused):
             calls.append(uc.reg_read(x.UC_X86_REG_RCX))
         pc = base+0xf996df
@@ -323,6 +327,7 @@ def emitter_visits(native, alloc, blends, emitters, cleanup, modifiers, owner, l
                 published.clear()
                 calls.clear()
                 hits.clear()
+                spawns.clear()
                 assert (update.get("simulation") is not None) == (index in chains)
                 if index in chains:
                     force = update_draws(update["simulation"], counts)
@@ -330,6 +335,9 @@ def emitter_visits(native, alloc, blends, emitters, cleanup, modifiers, owner, l
                 yield ctl, 0xfa27f0
                 if index in chains:
                     assert next(force, None) is None
+                    assert spawns == (update["simulation"].get("spawns") or [])
+                    counts.update(spawn_counts)
+                    spawn_counts.clear()
                     chains[index].verify(update["simulation"], calls, hits, counts, (step["frame"], index))
                 words = struct.pack("<4f", update["startTime"], update["lastTime"], update["accumulated"], update["scaledTime"])
                 assert u.mem_read(ctl+36, 16) == words, (step["frame"], update, struct.unpack("<4f", u.mem_read(ctl+36, 16)))

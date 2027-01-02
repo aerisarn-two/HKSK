@@ -60,6 +60,33 @@ COLLIDERS = {
 }
 
 
+def bind_spawn(native, caller, settings, ptr, death=False):
+    put = native.movement.put
+    put(ptr, "Q40xH2xf", native.base+0x1a66c20, settings["generations"], settings["probability"])
+    put(caller+(48 if death else 20), "B", 1)
+    put(caller+(56 if death else 24), "Q", ptr)
+
+
+def observe_spawns(native, events, counts, cleanup=None):
+    def observe(uc, pc, length, unused):
+        if pc == native.base+0xfb9820:
+            ret, = struct.unpack("<Q", uc.mem_read(uc.reg_read(x.UC_X86_REG_RSP), 8))
+            assert ret-native.base in (0xfa68ac, 0xfc1faa)
+            counts["deathCallbacks" if ret-native.base == 0xfa68ac else "impactCallbacks"] += 1
+            clocks = [struct.unpack("<i", struct.pack("<I", uc.reg_read(reg) & 0xffffffff))[0]
+                      for reg in (x.UC_X86_REG_XMM1, x.UC_X86_REG_XMM2)]
+            events.append(dict(particle=uc.reg_read(x.UC_X86_REG_R9W), draws=0, clocks=clocks))
+        else:
+            events[-1]["draws"] += 1
+            counts["spawnDraws"] += 1
+            counts["spawnPassed"] += pc == native.base+0xfb987c
+    for rva in (0xfb9820, 0xfb9850, 0xfb987c):
+        pc = native.base+rva
+        hook = native.u.hook_add(UC_HOOK_CODE, observe, begin=pc, end=pc)
+        if cleanup:
+            cleanup.callback(native.u.hook_del, hook)
+
+
 def bind_colliders(native, manager, rows, alloc, owner=None):
     put = native.movement.put
     result, link = {}, manager+48
@@ -74,6 +101,8 @@ def bind_colliders(native, manager, rows, alloc, owner=None):
             origin = alloc(256)
             put(origin+0x7c, "13i", *row["world"])
         put(ptr+16, "ixB", row["bounce"], row["die"])
+        if row.get("spawn"):
+            bind_spawn(native, ptr, row["spawn"], alloc(96))
         put(ptr+48, "Q8xQ", manager, origin)
         put(ptr+72, f"{len(values)}i", *values)
         if len(values) == 1:
@@ -537,6 +566,7 @@ def map_life(native, pe):
     if not any(a <= base+0x332d000 <= b for a, b, _ in u.mem_regions()):
         u.mem_map(base+0x332d000, 4096, UC_PROT_READ | UC_PROT_WRITE)
     assert pe.qword(base+0x1a628d8+42*8) == base+0xfab490
+    assert pe.qword(base+0x1a66c20+42*8) == base+0xfb9820
     assert base+0x1a65d98 in pe.rtti_vftables("NiPSysMeshEmitter")
     assert pe.qword(base+0x1a65d98+42*8) == base+0xfa03b0
     assert pe.qword(base+0x1a65d98+43*8) == base+0xfb3860
@@ -601,6 +631,8 @@ class SceneLife:
                 put(ptr, "Q", base+MODIFIERS[kind][1])
             put(ptr+32, "QB", obj, source["active"][len(self.nodes)] if "active" in source else 1)
             self.nodes.append(ptr)
+            if kind == "AgeDeath" and source.get("deathSpawn"):
+                bind_spawn(native, ptr, source["deathSpawn"], alloc(96), True)
             if kind == "BoundUpdate":
                 self.bound = ptr
                 skip = source["skip"]
@@ -736,6 +768,8 @@ class Life:
         put(base+0xcde6a0, "B", 0xc3)
         self.calls = []
         self.hits = []
+        self.spawns = []
+        observe_spawns(native, self.spawns, counts)
         u.hook_add(UC_HOOK_CODE, record_impact, self.hits, begin=base+0xfc1f30, end=base+0xfc1f30)
 
         def watch(uc, address, length, unused):
@@ -816,6 +850,8 @@ class Life:
             if kind != "Emitter":
                 put(ptr, "Q", n.base+MODIFIERS[kind][1])
             put(ptr+32, "QB", obj, 1)
+            if kind == "AgeDeath" and row.get("deathSpawn"):
+                bind_spawn(n, ptr, row["deathSpawn"], self.arena+0x1c00, True)
             if kind == "BoundUpdate":
                 self.bound = ptr
                 n.call(0xfa8f20, ptr, row["skip"] & 0xffff)
@@ -878,6 +914,7 @@ class Life:
         put(self.parent+0x109, "B", 0)
         self.calls.clear()
         self.hits.clear()
+        self.spawns.clear()
         if self.clocked:
             put(self.context, "fI", step["time"], 1)
             put(self.controller+16, "H", 68 | (step["enabled"] << 3) | (step["force"] << 7))
@@ -888,6 +925,7 @@ class Life:
         else:
             n.call(0xf99510, obj, xmm1=step["time"], limit=500000)
         assert self.calls == self.nodes[:step["visited"]], (key, self.calls)
+        assert self.spawns == (step.get("spawns") or []), (key, self.spawns[:3], (step.get("spawns") or [])[:3])
         check_impacts(self.colliders, self.hits, step, counts, key)
         check_strips(u, data, step, counts, key)
         check_scene_cursor(n, step, key)

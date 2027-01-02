@@ -145,7 +145,10 @@ internal static class ParticleProbe
         }).ToArray();
     }
 
-    internal enum Schedule { Life, Feedback, Rotation, Atlas, Gravity, Drag, Bomb, Inherit, Recycle, Wind, Colliders, Strips }
+    internal static object SpawnState(SequenceSpawnVisit visit) =>
+        new { visit.Particle, visit.Draws, clocks = Words(visit.Time, visit.EventTime) };
+
+    internal enum Schedule { Life, Feedback, Rotation, Atlas, Gravity, Drag, Bomb, Inherit, Recycle, Wind, Colliders, Strips, Spawns }
 
     internal static IEnumerable<object> Life(Schedule schedule)
     {
@@ -191,8 +194,11 @@ internal static class ParticleProbe
             bool linked = inheritance != null && i % 11 != 0;
             SequenceStripSettings? strip = schedule == Schedule.Strips
                 ? new((ushort)(2 + i % 8), i % 3 == 0 ? 0 : .033333f) : null;
+            static SequenceParticleSpawn Callback(int sample) => new((ushort)(sample % 5 == 0 ? 0 : 1),
+                new float[] { 0, .39f, 1 }[sample % 3]);
             var particles = new SequenceParticleSystem(capacity, channels, imageCount, skip, strip: strip)
-                { Lod = lod, Rotation = rotation, Atlas = atlas, Random = random, Inheritance = inheritance };
+                { Lod = lod, Rotation = rotation, Atlas = atlas, Random = random, Inheritance = inheritance,
+                    DeathSpawn = schedule == Schedule.Spawns && i % 4 != 2 ? Callback(i) : null };
             float frequency = new float[] { 1, .73f, 0, -.5f }[(i / 3) % 4];
             float phase = (i % 5) * .083f;
             bool loop = i % 2 == 0;
@@ -286,7 +292,7 @@ internal static class ParticleProbe
             var fields = forces.ToArray();
             List<object>? colliders = null;
             SequenceParticleCollider[][]? managers = null;
-            if (schedule == Schedule.Colliders)
+            if (schedule is Schedule.Colliders or Schedule.Spawns)
             {
                 int at = Array.IndexOf(modifiers, Position);
                 modifiers = [.. modifiers[..at], ColliderManager, .. modifiers[at..]];
@@ -302,6 +308,7 @@ internal static class ParticleProbe
                     NifParticleCollider c = (i / 4 + j) % 2 == 0
                         ? new(j, 0, bounce, die, .3f + .2f * j)
                         : new(j, 0, bounce, die, 0, new(1.7f, 4), Vector3.UnitX, Vector3.UnitY);
+                    if (schedule == Schedule.Spawns && j != 2) c = c with { Spawn = Callback(i + j + 1) };
                     chain.Add(c.Resolve(system, world));
                     colliders.Add(c.Source(Raw(world)));
                 }
@@ -357,13 +364,15 @@ internal static class ParticleProbe
                 }
                 Vector3? source = linked ? new Vector3(frame * .37f, i - frame * frame * .006f, frame % 3) : null;
                 List<object>? impacts = managers == null ? null : [];
+                List<object>? spawns = schedule == Schedule.Spawns ? [] : null;
                 int visited = published ? particles.Update(clocked ? controller.ScaledTime : time, modifiers, budget,
                     view, reset, forces: fields, draw: Draw, inheritPosition: source, colliders: managers,
-                    impact: impacts == null ? null : h => impacts.Add(NifParticleCollider.Impact(h))) : 0;
+                    impact: impacts == null ? null : h => impacts.Add(NifParticleCollider.Impact(h)),
+                    spawn: spawns == null ? null : s => spawns.Add(SpawnState(s))) : 0;
                 visits.Add(new { time = clock, ages, draws, first, count, particles = pending,
                     emitter.Remainder, limit, factor, birthDraws, update = new { time, reset, view, visited, particles.First,
                         enabled, force, published, pending = particles.Pending.Length, systemTime = particles.Time,
-                        sceneDraws = random?.Draws, wind, impacts, strips = StripState(particles),
+                        sceneDraws = random?.Draws, wind, impacts, spawns, strips = StripState(particles),
                         inheritance = InheritState(inheritance), source = source is { } pos ? Words(pos.X, pos.Y, pos.Z) : null,
                         clock = Words(controller.StartTime, controller.LastTime, controller.Accumulated, controller.ScaledTime),
                         changed = published && particles.BoundPresenceChanged,
@@ -372,7 +381,7 @@ internal static class ParticleProbe
                         scales = Words(particles.Scale, particles.PreviousScale, particles.RadiusScale),
                         active = particles.Active.ToArray().Select(Record) } });
             }
-            yield return new { i, shape, skip, modifiers, clocked, frequency, phase, loop, strip,
+            yield return new { i, shape, skip, modifiers, clocked, frequency, phase, loop, strip, particles.DeathSpawn,
                 rotation = RotationSettings(rotation, channels),
                 atlas = AtlasSettings(atlas), sceneSeed = random?.Seed,
                 inheritance = InheritSettings(inheritance), linked,

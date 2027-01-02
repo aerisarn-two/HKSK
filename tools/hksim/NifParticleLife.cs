@@ -155,8 +155,6 @@ internal sealed class NifParticleLife(NifHierarchy hierarchy, NifBounds bounds, 
                 }
             }
             else if (!byKind.TryAdd(kind.Value, item)) return Exclude($"Repeated {m.Type}");
-            if (kind == Kind.AgeDeath && model.GetUInt(item, "Spawn on Death") != 0)
-                return Exclude("Spawn on Death");
             order.Add(kind.Value);
         }
         if (!byKind.TryGetValue(Kind.Lod, out var lod)) return Exclude("Missing LOD modifier");
@@ -177,7 +175,6 @@ internal sealed class NifParticleLife(NifHierarchy hierarchy, NifBounds bounds, 
             for (var c = model.GetRef(manager, "Collider"); c != null; c = model.GetRef(c, "Next Collider"))
             {
                 if (!seen.Add(model.IndexOf(c))) return Exclude("Cyclic particle collider chain");
-                if (model.GetUInt(c, "Spawn on Collide") != 0) return Exclude("Spawn on Collide");
                 if (model.GetRef(c, "Parent") != manager) return Exclude("Unlinked collider manager");
                 if (model.GetRef(c, "Collider Object") is not { } node || !hierarchy.AvObjects.Contains(model.IndexOf(node)))
                     return Exclude("Missing collider object");
@@ -240,14 +237,16 @@ internal sealed class NifParticleLife(NifHierarchy hierarchy, NifBounds bounds, 
         var system = new SequenceParticleSystem(batch.Capacity, channels, batch.ImageCount, skip, bounds.Model(target.Object), strip)
         {
             Lod = settings, ColorCurve = curve, SizeCurve = scales == null ? null : new(scales), Rotation = rotation,
-            Atlas = atlas, Random = random, Inheritance = inheritance
+            Atlas = atlas, Random = random, Inheritance = inheritance,
+            DeathSpawn = byKind.TryGetValue(Kind.AgeDeath, out var age)
+                ? NifParticleCollider.Spawner(model, age, "Spawn on Death") : null
         };
         slots.Add(target.Object, new(system, [.. order], [.. gates], rotationBlock, [.. fields], inheritObject, colliders));
         HasWind |= order.Contains(Kind.Wind);
         return new { skip, order, lod = Words(settings.Begin, settings.End, settings.Emission, settings.Radius),
             active = gates.Select(g => g.Active), forces = fields.Select(f => f.Source),
             inheritance = InheritSettings(inheritance), inheritObject, inheritFlags,
-            colliders = colliders?.Select(c => c.Source()), strip,
+            colliders = colliders?.Select(c => c.Source()), strip, system.DeathSpawn,
             rotation = RotationSettings(rotation, channels), atlas = AtlasSettings(atlas),
             colors = curve is { } color ? NifParticleAppearance.Raw(color) : null, scales = scales == null ? null : Words(scales) };
     }
@@ -262,6 +261,7 @@ internal sealed class NifParticleLife(NifHierarchy hierarchy, NifBounds bounds, 
         int visited = 0, first = draws.Cursor;
         List<int> skipped = [];
         List<object>? impacts = slot.Colliders == null ? null : [];
+        List<object>? spawns = system.DeathSpawn.HasValue || slot.Colliders?.Any(c => c.Spawn.HasValue) == true ? [] : null;
         if (published)
         {
             List<ISequenceParticleField> forces = [];
@@ -278,13 +278,14 @@ internal sealed class NifParticleLife(NifHierarchy hierarchy, NifBounds bounds, 
                 inheritPosition: slot.InheritObject is int origin ? world.Current(origin).Rigid.Translation : null,
                 colliders: slot.Colliders is { } chain ?
                     [Array.ConvertAll(chain, c => c.Resolve(world.Current(id), world.Current(c.Origin)))] : null,
-                impact: impacts == null ? null : h => impacts.Add(NifParticleCollider.Impact(h)));
+                impact: impacts == null ? null : h => impacts.Add(NifParticleCollider.Impact(h)),
+                spawn: spawns == null ? null : s => spawns.Add(SpawnState(s)));
             bounds.SetParticleModel(id, system.Bound);
             if (system.BoundPresenceChanged) hierarchy.MarkParticleBoundTransition(id);
         }
         return new { visited, view, scales = Words(system.Scale, system.PreviousScale, system.RadiusScale),
             system.First, pending = system.Pending.Length, bound = NifBounds.Raw(system.Bound),
-            draws = draws.Since(first), skipped, impacts, strips = StripState(system),
+            draws = draws.Since(first), skipped, impacts, spawns, strips = StripState(system),
             sceneDraws = system.Atlas == null && system.Inheritance == null ? null : random?.Draws,
             inheritance = InheritState(system.Inheritance),
             dataBound = NifBounds.Raw(system.DataBound), system.UpdateSkip, system.Cursor,

@@ -9,6 +9,7 @@ public readonly record struct SequenceParticleImpact(int Particle, int Collider,
 /// collision horizon is shared by the entries, in linked-list order.</summary>
 public abstract record SequenceParticleCollider(float Bounce, bool Die)
 {
+    public SequenceParticleSpawn? Spawn { get; init; }
     protected const float Tolerance = .001f;
     protected static float Dot(Vector3 a, Vector3 b) => a.X*b.X + a.Y*b.Y + a.Z*b.Z;
     internal abstract bool Hit(SequenceParticle p, float start, ref float end, out Vector3 point, out bool terminal);

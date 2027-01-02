@@ -21,7 +21,31 @@ public enum SequenceParticleChannels { None = 0, Color = 1, Radius = 2, Size = 4
 public enum SequenceVolume { Box, Cylinder, Sphere }
 public readonly record struct SequenceParticle(int Index, Vector3 Position, Vector3 Velocity, float Age,
     float LifeSpan, float Born, Vector4? Color, float? Radius, float? Size, byte? Image,
-    SequenceParticleSpin? Spin = null, Vector3? Axis = null, SequenceAtlasCursor? Atlas = null);
+    SequenceParticleSpin? Spin = null, Vector3? Axis = null, SequenceAtlasCursor? Atlas = null, ushort Generation = 0);
+
+public readonly record struct SequenceSpawnVisit(int Particle, float Time, float EventTime, int Draws);
+
+/// <summary>NiPSysSpawnModifier slot 42 on SE 1.7.104. FB987C tail-calls
+/// rand; even on success the callback does not allocate another row.</summary>
+public readonly record struct SequenceParticleSpawn(ushort Generations, float Probability)
+{
+    public SequenceSpawnVisit Visit(SequenceParticle particle, float time, float eventTime, float factor, Func<int>? draw)
+    {
+        int count = 0;
+        if (particle.Generation < Generations)
+        {
+            ArgumentNullException.ThrowIfNull(draw);
+            count++;
+            float value = SequenceParticleEmitter.CheckedDraw(draw) * SequenceParticleEmitter.Unit;
+            if (!(value > factor * Probability))
+            {
+                SequenceParticleEmitter.CheckedDraw(draw);
+                count++;
+            }
+        }
+        return new(particle.Index, time, eventTime, count);
+    }
+}
 
 /// <summary>FA3E20 reserves a contiguous new-particle range after the active
 /// records. Systems may have multiple emitters sharing this storage.</summary>
