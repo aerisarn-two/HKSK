@@ -262,7 +262,7 @@ internal sealed record NifScene(string Project, int? Manager, NifScene.Entry[] C
         }
     }
 
-    internal enum ProbeStage { Controllers, Managers, Locals, Worlds, Bounds, Scalars, Emitters, Volumes, Updates, Particles, Moving }
+    internal enum ProbeStage { Controllers, Managers, Locals, Worlds, Bounds, Scalars, Emitters, Volumes, Updates, Particles, Moving, Budgets }
 
     // Stream one independent scene at a time; large managers can have hundreds
     // of controllers and a single failing asset must not erase the other rows.
@@ -285,7 +285,11 @@ internal sealed record NifScene(string Project, int? Manager, NifScene.Entry[] C
             ParticleLife: stage >= ProbeStage.Particles,
             Wind: stage >= ProbeStage.Particles ? Enumerable.Range(0, 30)
                 .Select(i => new SequenceWind(i % 6 * .16f, (i - 14) * .29f)).ToArray() : null,
-            ParentWorlds: stage == ProbeStage.Moving ? Enumerable.Range(0, 30).Select(i =>
+            ParticleContexts: stage == ProbeStage.Budgets ? Enumerable.Range(0, 30).Select(i =>
+                new SequenceReplay.ParticleContext(new((i % 7) * .046f, i % 9 == 4),
+                    i % 6 == 2 ? null : i % 6 == 3 ? 0u : i % 6 == 1 ? 8u : 750u,
+                    i % 6 == 5 ? 900u : 0u)).ToArray() : null,
+            ParentWorlds: stage >= ProbeStage.Moving ? Enumerable.Range(0, 30).Select(i =>
             {
                 var (s, c) = MathF.SinCos(i * .037f);
                 return new float[] { c, -s, 0, s, c, 0, 0, 0, 1, i * .45f, i * i * -.021f, i % 4, .9f + .01f * i };

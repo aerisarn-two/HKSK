@@ -17,14 +17,30 @@ internal sealed class NifParticleLife(NifHierarchy hierarchy, NifBounds bounds, 
     internal SequenceParticleBudget Budget { get; } = new();
     internal List<object> Excluded { get; } = [];
     internal List<object> WindTrace { get; } = [];
+    internal List<object> BudgetTrace { get; } = [];
+    private SequenceReplay.ParticleContext? context;
+    private uint before;
     private System.Numerics.Vector3 currentWind;
 
-    internal void BeginFrame(int frame)
+    internal void BeginFrame(int frame, SequenceReplay.ParticleContext? inputContext)
     {
+        context = inputContext;
+        if (context != null && slots.Count != 0)
+        {
+            Budget.Add(context.External);
+            before = Budget.Total;
+            if (context.Limit is uint limit) Budget.Reset(limit);
+        }
         if (wind == null || !HasWind) return;
         var input = wind[frame];
         currentWind = input.Resolve();
         WindTrace.Add(WindSettings(input, currentWind));
+    }
+
+    internal void EndFrame()
+    {
+        if (context != null && slots.Count != 0)
+            BudgetTrace.Add(new { context.Limit, context.External, before, Budget.Factor, after = Budget.Total });
     }
 
     private bool HasWind { get; set; }
@@ -240,6 +256,9 @@ internal sealed class NifParticleLife(NifHierarchy hierarchy, NifBounds bounds, 
     {
         if (!slots.TryGetValue(id, out var slot)) return null;
         var system = slot.System;
+        SequenceParticleView? view = !hierarchy.HasShader(id) ? null :
+            context?.Overrides?.TryGetValue(id, out var custom) == true ? custom :
+            context?.View ?? new SequenceParticleView(0, true);
         int visited = 0, first = draws.Cursor;
         List<int> skipped = [];
         List<object>? impacts = slot.Colliders == null ? null : [];
@@ -255,7 +274,7 @@ internal sealed class NifParticleLife(NifHierarchy hierarchy, NifBounds bounds, 
             foreach (var f in slot.Fields)
                 if (!skipped.Contains(f.Index)) forces.Add(f.Resolve(scalars));
             var order = skipped.Count == 0 ? slot.Modifiers : slot.Modifiers.Where((_, i) => !skipped.Contains(i)).ToArray();
-            visited = system.Update(time, order, Budget, new(0, true), forces: [.. forces], draw: draws.Draw,
+            visited = system.Update(time, order, Budget, view, forces: [.. forces], draw: draws.Draw,
                 inheritPosition: slot.InheritObject is int origin ? world.Current(origin).Rigid.Translation : null,
                 colliders: slot.Colliders is { } chain ?
                     [Array.ConvertAll(chain, c => c.Resolve(world.Current(id), world.Current(c.Origin)))] : null,
@@ -263,7 +282,8 @@ internal sealed class NifParticleLife(NifHierarchy hierarchy, NifBounds bounds, 
             bounds.SetParticleModel(id, system.Bound);
             if (system.BoundPresenceChanged) hierarchy.MarkParticleBoundTransition(id);
         }
-        return new { visited, system.First, pending = system.Pending.Length, bound = NifBounds.Raw(system.Bound),
+        return new { visited, view, scales = Words(system.Scale, system.PreviousScale, system.RadiusScale),
+            system.First, pending = system.Pending.Length, bound = NifBounds.Raw(system.Bound),
             draws = draws.Since(first), skipped, impacts, strips = StripState(system),
             sceneDraws = system.Atlas == null && system.Inheritance == null ? null : random?.Draws,
             inheritance = InheritState(system.Inheritance),

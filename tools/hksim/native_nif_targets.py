@@ -284,8 +284,7 @@ def emitter_visits(native, alloc, blends, emitters, cleanup, modifiers, owner, l
             index = expected["controller"]
             c, (obj, dest) = nodes[index], targets[index]
             if index in chains:
-                chains[index].bind()
-                assert u.mem_read(obj+0x180, 12) == struct.pack("<3f", 1, 1, 1)
+                chains[index].bind(tick["visits"][ordinal]["simulation"])
             else:
                 put(obj+0x180, "ff", system["scale"], system["previousScale"])
             if clocks:

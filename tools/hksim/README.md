@@ -1369,6 +1369,45 @@ mesh), 103,776 active records, 163,957 modifier calls and 53,748 strip
 point observations. The two unresolved project/character dependencies
 are still excluded from the 907-scene comparison.
 
+### Shared particle budget and view inputs
+
+```sh
+dotnet "$sim" --sample-nif-budgets "$meshes" "$models" |
+  python3 tools/hksim/native_nif_float.py "$exe" --controllers
+```
+
+In a `particleLife` replay, `particleContexts` optionally supplies one
+entry per frame, for example:
+
+```json
+{"view":{"distance":0.12,"ignoreDistance":false},"limit":750,"external":900,
+ "overrides":{"163":{"distance":0,"ignoreDistance":true}}}
+```
+
+`external` adds reports from outside the replay to the previous
+accumulator before traversal. `limit` requests a `65B34F → F055E0`
+exchange; omitting it retains both the factor and the accumulated count.
+The installed initial limit word at `+20B5FE0` is 750. The squared
+factor affects slot 42 across the scene. Each `F99510` publication,
+including an early modifier stop, adds its remaining active count via
+`F05630`. Held controllers add nothing. `budgetTrace` shows counts
+before exchange and after traversal, plus the factor used during it.
+
+`view` supplies the linked object's `+144` distance and bit 15 for
+`157E280`; `overrides` keys are particle system block indices. A missing
+shader property retains all three scales. `updateTrace` exposes their
+raw words after each visit. The next emitter visit uses current and
+previous emission scales for the request and radius scale for births.
+The schedule supplies view values and exchange timing independently of
+the graph. It does not derive distances from a camera.
+
+The moving budget probe matched 14,310 scene frames with particles,
+11,925 exchanges and 3,855 frames at reduced budget. Of 27,660 system
+visits, 16,541 had a nonunit emission scale and 3,696 a nonunit radius
+scale. The 17,444 births and 73,715 active records matched the native
+replay, compared with 24,929 births and 103,776 active records on the
+same movement schedule without budget or distance reductions.
+
 ### Sequence linking and object examples
 
 The manager links sequences in storage order (`F4F46B`). `F501F0`

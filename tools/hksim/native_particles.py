@@ -253,10 +253,26 @@ def bind_mesh(native, alloc, emitter, mesh, owner):
         put(geom+0x158, "HH", item["triangles"], item["vertices"])
 
 
+def begin_budget(native, step, counts):
+    base, u = native.base, native.u
+    if step["external"]:
+        native.call(0xf05630, step["external"])
+    assert u.mem_read(base+0x331d858, 4) == struct.pack("<I", step["before"])
+    if step["limit"] is not None:
+        native.call(0xf055e0, step["limit"])
+        assert u.mem_read(base+0x331d858, 4) == bytes(4)
+        counts["budgetResets"] += 1
+    assert u.mem_read(base+0x20cf0b0, 4) == struct.pack("<f", step["factor"])
+    counts["reducedFrames"] += step["factor"] < 1
+    counts["budgetFrames"] += 1
+
+
 def volume_visits(native, alloc, cleanup, volumes, targets, owner):
     """Keep live modifier fields and NiAVObjects, including supported particle chains."""
     base, u, put = native.base, native.u, native.movement.put
     assert u.mem_read(base+0x20cf0b0, 4) == struct.pack("<f", 1)
+    put(base+0x331d858, "I", 0)
+    cleanup.callback(put, base+0x20cf0b0, "f", 1)
     slots = {}
     chains = {}
     for row in volumes:
@@ -634,7 +650,7 @@ class SceneLife:
         assert not any(u.mem_read(link, 8))
         assert next(fields, None) is None
 
-    def bind(self):
+    def bind(self, step):
         # EE0930 uses the per-family thunk table. Override only slot 57
         # on this object, leaving other systems at the clock boundary.
         n = self.native
@@ -643,12 +659,23 @@ class SceneLife:
             n.u.mem_write(self.table, bytes(n.u.mem_read(table, 512)))
             n.movement.put(self.table+57*8, "Q", n.base+0xf99510)
             n.movement.put(self.obj, "Q", self.table)
-            prop, = struct.unpack("<Q", n.u.mem_read(self.obj+0x128, 8))
-            if prop:
-                n.movement.put(prop+96, "Q", self.view)
+        prop, = struct.unpack("<Q", n.u.mem_read(self.obj+0x128, 8))
+        if "view" in step:
+            view = step["view"]
+            assert bool(prop) == (view is not None)
+            if view:
+                n.movement.put(self.view+0xf4, "I", int(view["ignoreDistance"]) << 15)
+                n.movement.put(self.view+0x144, "f", view["distance"])
+        if prop:
+            n.movement.put(prop+96, "Q", self.view)
 
     def verify(self, step, calls, hits, counts, key):
         u, data = self.native.u, self.data
+        scales = bytes(u.mem_read(self.obj+0x180, 12))
+        expected = struct.pack("<3i", *step["scales"]) if "scales" in step else struct.pack("<3f", 1, 1, 1)
+        assert scales == expected, (key, scales, expected)
+        counts["lodEmission"] += scales[:4] != struct.pack("<f", 1)
+        counts["lodRadius"] += scales[8:] != struct.pack("<f", 1)
         check_scene_cursor(self.native, step, key)
         check_inheritance(u, self.inheritance, step, counts, key)
         check_impacts(self.colliders, hits, step, counts, key)

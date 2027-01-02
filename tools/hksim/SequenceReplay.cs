@@ -16,6 +16,8 @@ internal static class SequenceReplay
             new(name, Start, End, Frequency, Loop, Keys ?? [])
             { FloatBlocks = blocks ?? [], BoolBlocks = bools ?? [], PointBlocks = points ?? [], TransformBlocks = transforms ?? [] };
     }
+    public sealed record ParticleContext(SequenceParticleView View, uint? Limit = null, uint External = 0,
+        Dictionary<int, SequenceParticleView>? Overrides = null);
     public sealed record Plan(int Frames, Dictionary<string, Controller>? Controllers = null, int Hz = 30,
         Dictionary<string, double>? Variables = null, Dictionary<int, Dictionary<string, double>>? VariableFrames = null,
         Dictionary<int, string[]>? Events = null, uint RandomState = 0, TransitionEvents? DefaultEvents = null,
@@ -24,7 +26,8 @@ internal static class SequenceReplay
         Dictionary<int, SequenceUvBank>? UvBanks = null, bool SceneVisits = false, float[]? SceneTimes = null,
         bool WriteTransforms = false, uint[]? WorldCounters = null, bool WriteBounds = false, bool WriteScalars = false,
         SequenceParticleFrame[]? ParticleFrames = null, int[]? VolumeDraws = null, bool ParticleUpdates = false,
-        bool ParticleLife = false, uint? SceneSeed = null, float[][]? ParentWorlds = null, SequenceWind[]? Wind = null);
+        bool ParticleLife = false, uint? SceneSeed = null, float[][]? ParentWorlds = null, SequenceWind[]? Wind = null,
+        ParticleContext[]? ParticleContexts = null);
     private enum Operation { Open, Missing, Sample, Stop }
     private sealed record FloatSample(int Block, int Controller, string Target, int Index, float? Value);
     private sealed record Call(Operation Operation, string Sequence, float? Time = null, float? Weight = null,
@@ -74,6 +77,10 @@ internal static class SequenceReplay
             throw new InvalidDataException("Particle updates require particleFrames and writeTransforms.");
         if (plan.ParticleLife && (!plan.ParticleUpdates || !plan.WriteBounds || plan.VolumeDraws == null))
             throw new InvalidDataException("Particle simulation requires particleUpdates, writeBounds and volumeDraws.");
+        if (plan.ParticleContexts is { } contexts && (!plan.ParticleLife || contexts.Length != plan.Frames ||
+            contexts.Any(c => c == null || !float.IsFinite(c.View.Distance) ||
+                c.Overrides?.Values.Any(v => !float.IsFinite(v.Distance)) == true)))
+            throw new InvalidDataException("Supply particleLife and one finite particle view per frame.");
         if (plan.Wind is { } wind && (!plan.ParticleLife || wind.Length != plan.Frames ||
             wind.Any(w => !float.IsFinite(w.Speed) || !float.IsFinite(w.Angle))))
             throw new InvalidDataException("Supply particleLife and finite wind speed and angle per frame.");
@@ -285,12 +292,13 @@ internal static class SequenceReplay
                         updates?.Apply(id, plan.SceneTimes![i], scalars!);
                     }
                     uint counter = plan.WorldCounters?[i] ?? 0;
-                    life?.BeginFrame(i);
+                    life?.BeginFrame(i, plan.ParticleContexts?[i]);
                     if (world != null) world.ParentWorld = parentWorlds?[i];
                     var output = hierarchy.Update(SequenceUpdateFlags.Controllers, Dispatch,
                         (node, hidden) => { if (hidden) culled.Add(node.Id); },
                         world == null ? null : (node, parent, flags) => world.Update(node, parent, flags, counter),
                         bounds == null ? null : bounds.Update);
+                    life?.EndFrame();
                     if (world != null) worldTrace.Add(world.Finish(i, counter));
                     if (bounds != null) boundTrace.Add(bounds.Finish(i, parentWorlds == null ? null : sceneSource!.Hierarchy!.Root));
                     if (plan.SceneTimes != null && (callsInOrder.Count == 0 || callsInOrder[0] != sceneSource!.Manager))
@@ -343,7 +351,7 @@ internal static class SequenceReplay
                 scalarTargets = sceneSource.ScalarTargets, scalarTrace,
                 emitters = sceneSource.Emitters, emitterTrace, volumeSource = volumes?.Source,
                 updateSource = updates?.Source, updateTrace, particleExclusions = life?.Excluded,
-                plan.SceneSeed, windTrace = life?.WindTrace,
+                plan.SceneSeed, windTrace = life?.WindTrace, budgetTrace = life?.BudgetTrace,
                 hierarchy = sceneSource.Hierarchy?.SourceData, sceneTrace, managerTrace,
                 transformSource = transforms?.Source, transformTrace,
                 worldSource = world?.Source, worldTrace,

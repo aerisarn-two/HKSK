@@ -71,6 +71,7 @@ internal sealed class NifHierarchy
 
     internal object SourceData => new { root = root.Id, objects = sources.Values };
     internal IReadOnlyList<int> AvObjects => avObjects;
+    internal bool HasShader(int id) => sources[id].Shader != null;
     internal SequenceHierarchy Create() => new(root);
 
     internal HashSet<int> Attached() => sources.Values.SelectMany(o => o.Controllers).ToHashSet();

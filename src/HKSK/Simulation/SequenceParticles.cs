@@ -7,7 +7,7 @@ public sealed class SequenceParticleBudget
 {
     public uint Total { get; private set; }
     public float Factor { get; private set; } = 1;
-    public void Add(ushort active) => Total = unchecked(Total + active);
+    public void Add(uint active) => Total = unchecked(Total + active);
     public float Reset(uint limit)
     {
         float factor = Total > limit ? (float)limit / Total : 1;
