@@ -377,12 +377,10 @@ public sealed partial class BlenderPlayer
 
     private readonly Branch root;
     private readonly MachineArm[] arms;
-    private bool MachinePair => arms.Length == 2 && root.Children is [MachineArm, MachineArm];
     internal bool Directional { get; }
     private MachineArm[] liveArms = [];
     private Dictionary<Node, (GeneratorPose Pose, BoneTransform Delta)>? sharedOutputs;
-    internal bool PublishesMachineClock { get; }
-    private bool Parallel => MachinePair && root.Selector == null;
+    private bool Parallel => root.Selector == null && arms.Length == 2 && root.Children is [MachineArm, MachineArm];
     internal bool IndependentMachinePair => Parallel && !root.Switch && !root.Synchronized && root.Master < 0 &&
         arms is [{ Wrapper: null }, { Wrapper: null }];
     internal NestedMachine[] Machines { get; private set; } = [];
@@ -894,7 +892,6 @@ public sealed partial class BlenderPlayer
         List<int> indices = [];
         HashSet<(Branch, bool, bool)> validated = [];
         HashSet<Leaf> controls = [];
-        bool timedArm = false;
         void Validate(Branch b, bool needsSync = false, bool independent = true)
         {
             if (!validated.Add((b, needsSync, independent))) return;
@@ -921,8 +918,7 @@ public sealed partial class BlenderPlayer
             var children = b.Cyclic == null ? b.Children : b.Children[..1];
             foreach (var child in children)
             {
-                if (child is MachineArm) timedArm |= needsSync || b.Selector != null;
-                else if (child is Branch group) Validate(group, needsSync, independent);
+                if (child is Branch group) Validate(group, needsSync, independent);
                 else if (child is Leaf c)
                 {
                     c.Independent &= independent;
@@ -932,7 +928,6 @@ public sealed partial class BlenderPlayer
         }
         Validate(root);
         leaves = controls.OrderBy(l => l.Index).ToArray();
-        PublishesMachineClock = MachinePair || Directional || timedArm || arms.Length > 0 && root.Selector != null;
         HasCyclicTransition = hasCyclic;
         VariableIndices = indices.Distinct().ToArray();
         // Only a live edge may activate a machine, draw its start state or
@@ -1332,7 +1327,7 @@ public sealed partial class BlenderPlayer
                 throw new NotSupportedException($"Changing the default owner of a shared bone switch arm: {live.Name}.");
             if (!live.Borrowed) live.RetireSources = live.Live!.Player.RetainArm();
             if (!live.Borrowed && live.Previous == null) BindActiveClip(live, next);
-            if (PublishesMachineClock && live.ClockAlias == null) live.Sync = live.Live!.PublishedClock;
+            if (live.ClockAlias == null) live.Sync = live.Live!.PublishedClock;
         }
         else if (node is Branch b)
         {

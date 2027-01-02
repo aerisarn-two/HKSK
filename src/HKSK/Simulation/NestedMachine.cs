@@ -189,6 +189,22 @@ internal sealed class NestedMachine
         Player.Seeked = parent.Seeked;
         if (pending != null) Apply(parent, root);
         Player.RebuildChildren(root);
+        FinishRebuild();
+    }
+
+    // Resolve only the saved destination. A sibling may still need the old
+    // control even if this machine is the first to leave it on this event.
+    internal StateClip? DirectCut()
+    {
+        if (pending == null || Runtime.StartedFade != null || sharedClock.HasValue || SharesDirectChild ||
+            pendingBelow != null || Runtime.PlaybackState.m_stateId != pending.m_toStateId ||
+            MachineRuntime.Playback(Runtime.PlaybackState) is not hkbClipGenerator) return null;
+        var target = clip(Runtime.PlaybackState);
+        return target.Inputs == null ? target : null;
+    }
+
+    internal void FinishRebuild()
+    {
         Runtime.Nested = NestedRuntime;
         pending = null;
         pendingBelow = null;

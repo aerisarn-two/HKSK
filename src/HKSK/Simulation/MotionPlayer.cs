@@ -1652,6 +1652,64 @@ public sealed class MotionPlayer
     private static GraphClock SourceClock(Layer source, IReadOnlyCollection<string>? markers) =>
         source.Fade == null ? source.Published(markers) : source.Sync?.Parent ?? GraphClock.Inactive;
 
+    // AF14B1 reconciles controls across the whole dispatch. Sequential cuts
+    // would release the first arm's clip before seeing a surviving borrower,
+    // or activate the same destination twice on a simultaneous transition.
+    private bool RebuildCuts(NestedMachine[] arms)
+    {
+        if (arms.Length < 2 || !arms.Any(a => a.ChangingState)) return false;
+        var targets = new StateClip[arms.Length];
+        Dictionary<MotionClip, (Layer Layer, BoneTransform Delta)> previous = [];
+        for (int i = 0; i < arms.Length; i++)
+        {
+            var arm = arms[i];
+            var player = arm.Player;
+            if (player.DirectClip is not { } clip) return false;
+            var old = player.layers[0];
+            if (old.ClipOwner == null) previous.Add(clip, (old, player.LastDelta));
+            if (!arm.ChangingState) targets[i] = new(clip, null, old.Rates);
+            else if (arm.DirectCut() is { } cut) targets[i] = cut;
+            else return false;
+        }
+        if (arms.Any(a => !previous.ContainsKey(a.Player.Destination!))) return false;
+
+        Dictionary<MotionClip, MotionPlayer> owners = [];
+        for (int i = 0; i < arms.Length; i++)
+        {
+            var arm = arms[i];
+            var player = arm.Player;
+            var (clip, _, rates) = targets[i];
+            if (clip.Rig != player.Rig) throw new ArgumentException("Bind clips to the same rig.");
+            if (owners.TryGetValue(clip, out var owner))
+            {
+                player.layers[0] = new(clip, 0) { Rates = rates };
+                player.FollowControl(owner);
+            }
+            else
+            {
+                owners.Add(clip, player);
+                if (previous.TryGetValue(clip, out var kept))
+                {
+                    (player.layers[0], player.LastDelta) = kept;
+                    // This is a new enumeration, even without an intervening
+                    // update. AE8DED republishes from the actual control.
+                    player.RefreshSync([]);
+                }
+                else
+                {
+                    player.layers[0] = player.Create(clip, null, rates: rates);
+                    player.LastDelta = BoneTransform.Identity;
+                    player.ActivationChanged?.Invoke(clip, true);
+                }
+            }
+            player.Seeked = Seeked;
+            arm.FinishRebuild();
+        }
+        foreach (var clip in previous.Keys)
+            if (!owners.ContainsKey(clip)) ActivationChanged?.Invoke(clip, false);
+        return true;
+    }
+
     internal void RebuildChildren(MotionPlayer root)
     {
         // AF10B0 visits the destination first. Only machines surviving the
@@ -1677,11 +1735,14 @@ public sealed class MotionPlayer
             }
         }
         for (int i = layers.Count - 1; i >= 0; i--)
+        {
+            if (RebuildCuts(layers[i].Machines)) continue;
             foreach (var child in layers[i].Machines)
                 if (child.PendingRebuild) child.Rebuild(this, root);
+        }
         foreach (var layer in layers)
         {
-            if (layer.Tree?.PublishesMachineClock == true) layer.Tree.RefreshSync();
+            if (layer.Tree is { Machines.Length: > 0 } tree) tree.RefreshSync();
             layer.Tree?.Recompose();
         }
         RefreshSync([]);

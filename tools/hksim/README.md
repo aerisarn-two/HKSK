@@ -2443,6 +2443,25 @@ and 58,112 output writes. The shared clip enters and leaves exactly once
 per schedule. These cases change membership during parent effects with
 independent and synchronized arms; neither child changes its own state.
 
+```sh
+python3 tools/hksim/native_nested.py "$exe" --control-cuts | dotnet "$sim" --verify-graphs
+```
+
+`controlCuts` adds private destinations, simultaneous cuts on the same
+event and two successive events before a step. Reconcile all direct
+destinations per event: moving an existing control retains its clock,
+whereas losing the final edge and restoring it on the next event starts
+a new control. A rebuild after a seek republishes from the actual clip
+time. In schedule 96, the seek at step 17 leaves `1.272523045539856`
+in the sync record; rebuilding from local time `1.0793923139572144`
+changes it by one float ULP before the next delta mapping.
+
+The 384 schedules compare 11,520 steps, 16,868 clocks, 17,620 clip
+updates, 16,856 pre-update and 16,104 post-dispatch movement visits,
+69,031 deliveries, 784 seeks and 58,112 writes. The shared clip has
+1,768 activations and 1,768 retirements. The child cuts are between
+unwrapped controls without variable bindings.
+
 A direct machine, optionally under a timer, can move into either slot
 of an independent pair and back. The destination owns the active record
 and movement entry. `AF175D` prefers the timer wrapper as delta parent,

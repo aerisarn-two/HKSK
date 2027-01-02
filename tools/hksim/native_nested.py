@@ -2442,7 +2442,7 @@ def changing_arms(native):
                           seconds=duration, mode=mode, flags=[0]*4, sync=shapes, nested=spec, tree=tree)
 
 
-def shared_controls(native):
+def shared_controls(native, cuts=False):
     """Two live parents may appear in either order around one clip record."""
     for slot, flags, master, first, dt, markers, duration, mode in itertools.product(
             (0, 1), (16, 17), (-1, 0, 1), (0, 1), (.0625, 1/30), (0, 2), (0, .1875), (1, 2, 3)):
@@ -2456,10 +2456,19 @@ def shared_controls(native):
         shapes = [(d, r, [(0, .125), (1, d*.675)][:markers]) for d, r in (
             (1, 1), (1.2, .75), (1.375, 1.3), (2, 1), (.875, 1.1), (1.5, .9))]
         events = {1: [1], 20: [4]}
+        if cuts:
+            config["controlCuts"] = True
+            config["event"] = 2 if first else 16
+            events.update({5: [2], 6: [16], 7: [2], 10: [16], 12: [2, 16], 13: [16, 2],
+                           15: [16], 17: [2], 19: [16], 21: [2]})
         keys = [0, 0, .125, .375, .5, 0, .25, .5, .125, 0, .25, .5, 0, .375, .25]
         frames = [(events.get(i, []), dt, [.5-keys[i//2] if first else keys[i//2]]) for i in range(30)]
         yield graph_steps(native, [(0, 5), (.175, 10)], frames, [0, .125, .2, .25, .3, 0],
                           seconds=duration, mode=mode, flags=[0]*4, sync=shapes, nested=spec, tree=tree)
+
+
+def control_cuts(native):
+    yield from shared_controls(native, cuts=True)
 
 
 def arm_entries(native):
@@ -3259,7 +3268,7 @@ if __name__ == "__main__":
     from native_machine import allocator
 
     suites = {"--changing-arms": changing_arms, "--arm-entries": arm_entries, "--nested-slots": nested_slots,
-              "--shared-controls": shared_controls}
+              "--shared-controls": shared_controls, "--control-cuts": control_cuts}
     if not __debug__ or len(sys.argv) != 3 or sys.argv[2] not in suites:
         raise SystemExit("python3 native_nested.py SkyrimSE.exe.unpacked.exe " + "|".join(suites))
     engine = Native(Path(sys.argv[1]))
