@@ -2156,6 +2156,22 @@ simultaneous effects have additional restrictions.
 Enumerating a generator transition's children does not implement its
 timing, pose generation or reset lifecycle.
 
+### Blender generation order
+
+`ACF480` walks the active list, skipping non-generators at `ACF6A5`.
+`ACF90B` packs the child outputs and `ACF9EF` calls generator slot `+B8`.
+`BlenderPlayer.Generate` uses this same children-first order and an output
+table keyed by the active node. `PoseTrace` reports contributions separately:
+two descriptors can consume a single clip sample with different weights.
+
+`ACF72A` excludes multiply referenced children from the single-input
+in-place path. `B03DA4` compares the two addresses before copying the child
+at `B03DE6`. Managed writable wrappers take private copies. The native
+`--wrapper-paths` check captures the actual calls and output pointers in
+7,200 frames. It checks generation order and uniqueness, 5,680 wrapper
+inputs and 4,592 writable outputs over multiply referenced children.
+This tests buffer independence, not allocator reuse.
+
 ### Movement collection
 
 `C436B0` looks up the current generator at `C4376F` and inserts it at

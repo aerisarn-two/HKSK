@@ -641,6 +641,10 @@ class ParallelJob(MachineWords):
                 put(table+336, "iiiibBBBB", 0x41, 0, 0, 7, -1, 0, 11, 4, 0)
         unique = self.bridge or self.selector_owner or self.switch_clip or self.control_parents or "alias" in config or self.unwrap
         self.pose = (BridgePoseJob if unique else IndexedPoseJob)(native, graph, tracks)
+        if self.wrapper_paths:
+            self.generated = []
+            at = native.base + 0xacf9ef
+            self.generate_hook = native.u.hook_add(UC_HOOK_CODE, self.generate_record, begin=at, end=at)
         if self.split:
             blend = 0x13b800
         if self.transfer:
@@ -667,8 +671,20 @@ class ParallelJob(MachineWords):
         node = u.reg_read(x.UC_X86_REG_RCX)
         self.turns.append(struct.unpack("<f", u.mem_read(node+112, 4))[0])
 
+    def generate_record(self, u, address, size, data):
+        # ACF90B packs generator inputs in edge order. Read the pointers
+        # before later jobs return the child's storage to the free list.
+        node = u.reg_read(x.UC_X86_REG_RCX)
+        output = u.reg_read(x.UC_X86_REG_R9)
+        source = None
+        if node in (0x134d00, 0x134e00):
+            source, = struct.unpack("<Q", u.mem_read(u.reg_read(x.UC_X86_REG_R8), 8))
+        self.generated.append((node, source, output))
+
     def snapshot(self):
         self.turns.clear()
+        if self.wrapper_paths:
+            self.generated.clear()
         before = len(self.writes)
         self.pose.generate()
         if self.control_parents or self.turns or self.direct_sibling or self.clip_sibling or self.common_pair or self.ladder_exit or self.selector_owner or self.switch_clip:
@@ -814,6 +830,11 @@ class ParallelJob(MachineWords):
             array, = struct.unpack("<Q", read(self.graph+0x98, 8))
             start, count = struct.unpack("<QI", read(array, 12))
             nodes = [struct.unpack("<Q", read(start+144*i+0x58, 8))[0] for i in range(count)]
+            assert [n for n, _, _ in self.generated] == [
+                n for i, n in enumerate(nodes) if read(start+144*i+0x85, 1)[0]]
+            outputs = {n: output for n, _, output in self.generated}
+            assert len(outputs) == len(self.generated)
+            assert all(source == outputs[CHILD] for _, source, _ in self.generated if source is not None)
             local = [i for i, n in enumerate(nodes) if n in (self.blend, CHILD, 0x134d00, 0x134e00)]
             assert nodes.count(CHILD) == int(self.blend in nodes)
             assert not local or nodes[local[-1]] == self.blend
@@ -821,6 +842,9 @@ class ParallelJob(MachineWords):
             for i in local[:-1]:
                 refs, delta, event, sync = struct.unpack("<i8xii6xB", read(start+144*i+0x6c, 27))
                 parents.append([refs, local.index(delta), local.index(event), sync])
+            if parents and parents[0][0] > 1:
+                # ACF72A rules out in-place output for a multiply referenced child.
+                assert all(outputs[nodes[i]] != outputs[CHILD] for i in local[1:-1])
             result.append(parents)
         if self.unwrap:
             read = self.native.u.mem_read
@@ -866,6 +890,8 @@ class ParallelJob(MachineWords):
 
     def close(self):
         self.pose.close()
+        if self.wrapper_paths:
+            self.native.u.hook_del(self.generate_hook)
         if self.timer:
             self.timer.close()
         if self.effect_hook:

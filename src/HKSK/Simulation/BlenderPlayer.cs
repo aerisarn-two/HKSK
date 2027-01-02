@@ -438,7 +438,6 @@ public sealed partial class BlenderPlayer
     private readonly Branch root;
     private readonly MachineArm[] arms;
     private MachineArm[] liveArms = [];
-    private Dictionary<Node, (GeneratorPose Pose, BoneTransform Delta)>? sharedOutputs;
     internal bool IndependentMachinePair => !root.Switch && !root.Synchronized && root.Master < 0 &&
         root.Selector == null && arms.Length == 2 && root.Children is [MachineArm, MachineArm];
     internal NestedMachine[] Machines { get; private set; } = [];
@@ -1082,7 +1081,6 @@ public sealed partial class BlenderPlayer
                         (ReferenceEquals(b.SharedKey, saved) ||
                          ReferenceEquals(b.Selector, saved)))
                         is not Branch group) return null;
-                    group.SharedPath = true;
                     return new(this, group, machine.Saved.m_maxSimultaneousTransitions);
                 }
                 // A switch's default may already own the override directly
@@ -1209,34 +1207,74 @@ public sealed partial class BlenderPlayer
         }
     }
 
-    private (GeneratorPose Pose, BoneTransform Delta) Generate(Node node, float weight, float[] weights,
-        List<ClockSample> clocks, bool generateModifiers = false)
+    // Pose clocks describe contributions, not generation jobs. Two incoming
+    // clip descriptors can report different weights for the same sample.
+    private sealed class PoseTrace(Leaf? direct, float[] weights, List<ClockSample> clocks)
+        : GraphVisitor<Node, float, Node>
     {
-        // C41730 runs the shared wrapper only once per generation, even
-        // across nested groups. Each parent still applies its own mask.
-        if (node == root) sharedOutputs?.Clear();
-        if (sharedOutputs?.TryGetValue(node, out var output) == true)
-            return output;
-        var (pose, delta) = ChildPose(node, weight, weights, clocks, generateModifiers);
-        if (generateModifiers && node.Mirror != null) node.Controls = node.Mirror.Controls;
-        if (generateModifiers && node.Modifiers is { HasGeneration: true } modifiers)
+        public readonly Dictionary<Node, ClockSample[]> Nested = [];
+
+        private void Record(Node node, float weight)
         {
-            // ACF9EF: run each surviving wrapper on its private output
-            // before the parent applies its bone mask or movement weight.
-            if (pose.Valid != null)
-                GeneratorPose.FillMissing(rig, pose.Local, pose.Valid);
-            if (node.Mirror == null) node.Controls = modifiers.Generate(pose.Local, pose.World, node.Controls);
-            if (modifiers.ChangesPose)
+            if (node is Leaf leaf)
             {
-                modifiers.Modify(pose.Local);
-                pose = pose with { Valid = null };
+                weights[leaf.Index] += weight;
+                if (leaf != direct) clocks.Add(new(leaf.Name, leaf.Clock.Local, weight, leaf.Speed));
             }
-            if (modifiers.GeneratedWorld is { } world) pose = pose with { World = world };
+            else if (node is MachineArm && Nested.TryGetValue(node, out var samples))
+                foreach (var sample in samples) clocks.Add(sample with { Weight = weight * sample.Weight });
         }
-        if (node.SharedPath && node is { Wrapper: not null } or Branch { SharedKey: not null }
-            or Branch { Selector: not null })
-            (sharedOutputs ??= [])[node] = (pose, delta);
-        return (pose, delta);
+
+        protected override IEnumerable<ChildEdge> Enter(Node node, ref float weight)
+        {
+            if (node is Branch branch) return branch.Edges;
+            Record(node, weight);
+            return [];
+        }
+
+        protected override Node Resolve(Node node, float weight, ChildEdge edge, out float incoming)
+        {
+            var branch = (Branch)node;
+            incoming = weight * branch.Weights[edge.Slot];
+            return branch.Children[edge.Slot];
+        }
+
+        protected override void Repeat(float weight, Node? result) => Record(result!, weight);
+        protected override Node Finish(Node node, float weight) => node;
+    }
+
+    private (GeneratorPose Pose, BoneTransform Delta) Generate(float[] weights, List<ClockSample> clocks,
+        bool generateModifiers = false, ReadOnlySpan<BoneTransform> characterPose = default)
+    {
+        // ACF637 advances one active-record cursor. ACF90B fetches each
+        // generator input from the output table, even on a repeated edge.
+        Dictionary<Node, (GeneratorPose Pose, BoneTransform Delta)> outputs = new(active.Count);
+        var trace = new PoseTrace(directDestination, weights, clocks);
+        foreach (var node in active)
+        {
+            if (generateModifiers && node is MachineArm arm)
+            {
+                if (!arm.Borrowed) arm.Controls = arm.Live!.Player.GenerateModifiers(characterPose);
+                else if (!root.Switch) arm.Controls = arm.Live!.Player.GeneratedTracks;
+            }
+            var (pose, delta) = ChildPose(node, outputs, trace, generateModifiers);
+            if (generateModifiers && node.Mirror != null) node.Controls = node.Mirror.Controls;
+            if (generateModifiers && node.Modifiers is { HasGeneration: true } modifiers)
+            {
+                // ACF9EF runs this wrapper before its parent consumes the pose.
+                if (pose.Valid != null) GeneratorPose.FillMissing(rig, pose.Local, pose.Valid);
+                if (node.Mirror == null) node.Controls = modifiers.Generate(pose.Local, pose.World, node.Controls);
+                if (modifiers.ChangesPose)
+                {
+                    modifiers.Modify(pose.Local);
+                    pose = pose with { Valid = null };
+                }
+                if (modifiers.GeneratedWorld is { } world) pose = pose with { World = world };
+            }
+            outputs.Add(node, (pose, delta));
+        }
+        trace.Visit(root, 1);
+        return outputs[root];
     }
 
     // The local pose and track 1 are independent of the character frame.
@@ -1268,14 +1306,12 @@ public sealed partial class BlenderPlayer
         return (sum.Finish(character, 0), extracted);
     }
 
-    private (GeneratorPose Pose, BoneTransform Delta) ChildPose(Node node, float weight, float[] weights,
-        List<ClockSample> clocks, bool generateModifiers)
+    private (GeneratorPose Pose, BoneTransform Delta) ChildPose(Node node,
+        Dictionary<Node, (GeneratorPose Pose, BoneTransform Delta)> outputs, PoseTrace trace, bool generateModifiers)
     {
         if (node is Leaf c)
         {
             if (generateModifiers) node.Controls = default;
-            weights[c.Index] += weight;
-            if (c != directDestination) clocks.Add(new(c.Name, c.Clock.Local, weight, c.Speed));
             var local = new BoneTransform[rig.Count];
             c.Clock.Sample(local, 1);
             return (c.Clip.Output(GeneratorBlend.Compose(BoneTransform.Identity, c.Clock.Extracted),
@@ -1287,7 +1323,7 @@ public sealed partial class BlenderPlayer
             if (player.SharedGroup is { } group)
             {
                 if (generateModifiers) machine.Controls = group.Controls;
-                return sharedOutputs![group];
+                return outputs[group];
             }
             // A dormant descriptor can refer to a sibling's active clip.
             // Check for simultaneous ownership only after reconciliation.
@@ -1295,8 +1331,7 @@ public sealed partial class BlenderPlayer
             if (player.Rig != rig || player.ActiveLeaves.Intersect(other).Any())
                 throw new NotSupportedException($"Expected disjoint blender arms on the same rig: {root.Name}.");
             var frame = player.Snapshot();
-            if (!machine.Borrowed)
-                clocks.AddRange(frame.Clocks.Select(sample => sample with { Weight = weight * sample.Weight }));
+            if (!machine.Borrowed) trace.Nested.Add(machine, frame.Clocks);
             return (new(frame.WorldFromIdentity!.Value, frame.Extracted!.Value, frame.Local, Valid: frame.Valid), player.LastDelta);
         }
         var b = (Branch)node;
@@ -1325,28 +1360,25 @@ public sealed partial class BlenderPlayer
         }
         if (b.Switch)
         {
-            var basis = Generate(b.Children[0], weight, weights, clocks, generateModifiers);
+            var basis = outputs[b.Children[0]];
             var layers = new (GeneratorPose, float[]?)[b.Children.Length-1];
             for (int i = 1; i < b.Children.Length; i++)
-            {
-                var child = b.Children[i];
-                layers[i-1] = (Generate(child, weight, weights, clocks, generateModifiers).Pose, b.Masks[i]);
-            }
+                layers[i-1] = (outputs[b.Children[i]].Pose, b.Masks[i]);
             if (generateModifiers) b.Controls = b.Children[0].Controls;
             return (BoneSwitch.Generate(basis.Pose, layers), basis.Delta);
         }
         // 59551 forwards the selected output without another blend/normalization.
         if (b.Cyclic is { Crossing: true } cyclic)
         {
-            var to = Generate(b.Children[0], weight * b.Weights[0], weights, clocks, generateModifiers);
-            var from = Generate(b.Children[1], weight * b.Weights[1], weights, clocks, generateModifiers);
+            var to = outputs[b.Children[0]];
+            var from = outputs[b.Children[1]];
             return (GeneratorBlend.Transition(from.Pose, to.Pose, cyclic.Effect, cyclic.Age, cyclic.Remaining),
                 MotionClip.Blend(from.Delta, to.Delta, b.Weights[0]));
         }
         if (b.Selector != null || b.Cyclic != null || b.Offset != null || b.Wrapper != null)
         {
             var selected = b.Children[b.Slots[0]];
-            var output = Generate(selected, weight, weights, clocks, generateModifiers);
+            var output = outputs[selected];
             if (generateModifiers) b.Controls = selected.Controls;
             // B03DA4 -> AECA70 copies into the wrapper's output before
             // AEEF80 writes it. Never edit a sibling's input or a machine's
@@ -1363,7 +1395,7 @@ public sealed partial class BlenderPlayer
         {
             int i = b.Slots[j];
             var child = b.Children[i];
-            var output = Generate(child, weight * b.Weights[i], weights, clocks, generateModifiers);
+            var output = outputs[child];
             var mask = b.Masks.Length == 0 ? null : b.Masks[i];
             inputs[j] = new(output.Pose, b.Weights[i], b.Inputs.WorldWeights[i], mask);
             deltas[j] = output.Delta;
@@ -1669,12 +1701,8 @@ public sealed partial class BlenderPlayer
             !(generateModifiers && active.Exists(n => n.Modifiers?.HasGeneration == true ||
                 n is Branch { Participant: not null, PrivatePose: null })))
             return default;
-        if (generateModifiers)
-            foreach (var arm in active.OfType<MachineArm>())
-                if (!arm.Borrowed) arm.Controls = arm.Live!.Player.GenerateModifiers(characterPose);
-                else if (!root.Switch) arm.Controls = arm.Live!.Player.GeneratedTracks;
         List<ClockSample> clocks = [];
-        var (pose, _) = Generate(root, 1, new float[leaves.Length], clocks, generateModifiers);
+        var (pose, _) = Generate(new float[leaves.Length], clocks, generateModifiers, characterPose);
         var frame = MotionPlayer.Frame(rig, time, pose.Local, trajectory, clocks.ToArray(), Current.Pose.Crossings, pose.Valid);
         Current = Current with { Pose = frame with { WorldFromIdentity = pose.World, Extracted = pose.Extracted } };
         return generateModifiers ? root.Controls : default;
@@ -1685,7 +1713,7 @@ public sealed partial class BlenderPlayer
     {
         float[] weights = new float[leaves.Length];
         List<ClockSample> samples = [];
-        var (pose, delta) = Generate(root, 1, weights, samples);
+        var (pose, delta) = Generate(weights, samples);
         if (HasCyclicTransition && Machines.Length == 0 && samples.Count != active.Count(n => n is Leaf))
             samples = active.OfType<Leaf>().Select(c =>
                 new ClockSample(c.Name, c.Clock.Local, weights[c.Index], c.Speed)).ToList();
