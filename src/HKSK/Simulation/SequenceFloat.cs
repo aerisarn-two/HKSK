@@ -14,6 +14,7 @@ public sealed class SequenceFloat
 {
     private readonly SequenceFloatKey[] keys;
     private readonly SequenceFloatMode mode;
+    internal ReadOnlySpan<SequenceFloatKey> Keys => keys;
     public int Index { get; private set; }
     public float LastTime { get; private set; } = float.MinValue;
     public float Value { get; private set; }

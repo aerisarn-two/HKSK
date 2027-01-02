@@ -194,6 +194,7 @@ def replay(native, load, traversal, report, cleanup):
     """Supply the open/sample/stop stream; visit real blend slots after each frame."""
     targets = report.get("boolTargets", [])
     scalars = report.get("scalarTargets", [])
+    emitters = report.get("emitters", [])
     shaders = report.get("shaderTargets", [])
     u, base, put = native.u, native.base, native.movement.put
     arena = 0x1900000
@@ -259,13 +260,16 @@ def replay(native, load, traversal, report, cleanup):
     counts = Counter()
     context, bind = traversal
     objects = {}
-    target_nodes, visit, scalar_visit = target_visits(native, alloc, blends, targets, cleanup, context, objects, scalars)
+    target_nodes, visit, scalar_visit, emit = target_visits(native, alloc, blends, targets, cleanup, context,
+                                                           objects, scalars, emitters, sources)
     shader_nodes, shade = shader_visits(native, alloc, blends, shaders, cleanup) if shaders else ({}, None)
     hierarchy = report.get("hierarchy")
     timed = report.get("managerTrace")
     live = target_nodes | shader_nodes
     if scalar_visit:
         assert hierarchy and len(report["scalarTrace"]) == len(report["trace"])
+    if emit:
+        assert timed and len(report["emitterTrace"]) == len(report["trace"])
     local = None
     if transforms:
         assert hierarchy and len(report["transformTrace"]) == len(report["trace"])
@@ -310,6 +314,9 @@ def replay(native, load, traversal, report, cleanup):
         if scalar_visit:
             assert report["scalarTrace"][frame]["frame"] == frame
             checks.append(scalar_visit(report["scalarTrace"][frame], counts))
+        if emit:
+            assert report["emitterTrace"][frame]["frame"] == frame
+            checks.append(emit(report["emitterTrace"][frame], counts))
         if shade:
             assert report["shaderTrace"][frame]["frame"] == frame
             checks.append(shade(report["shaderTrace"][frame], counts, order))
@@ -387,9 +394,27 @@ def replay(native, load, traversal, report, cleanup):
         for item in expected["values"]:
             boolean = item["block"] in boolean_targets
             point = item["block"] in point_targets
+            if "dominant" in item:
+                # F9AAF0 consumes the winning interpolator directly. Do
+                # not advance its key cursor just to report a blend.
+                blend = blends[item["block"]]
+                native.call(0xf5c720, blend)
+                native.call(0xf5c9a0, blend)
+                index = u.reg_read(x.UC_X86_REG_AL)
+                if index == 255:
+                    assert item["dominant"] is None and item["time"] is None
+                else:
+                    array, = struct.unpack("<Q", u.mem_read(blend+32, 8))
+                    slot = array+index*32
+                    single = item["inputs"] == 1
+                    assert u.mem_read(blend+40 if single else slot, 8) == struct.pack("<Q", sources[item["dominant"]])
+                    assert u.mem_read(blend+52 if single else slot+24, 4) == struct.pack("<f", item["time"])
+                counts["dominant"] += 1
+                counts["multiDominant"] += item["inputs"] > 1
+                continue
             native.call(0xf73dc0 if point else 0xf72c00 if boolean else 0xf68a10, blends[item["block"]], r9=output, xmm1=frame)
             valid = bool(u.reg_read(x.UC_X86_REG_AL))
-            assert valid == (item["value"] is not None)
+            assert valid == (item["value"] is not None), (frame, item, valid)
             if valid:
                 result = struct.pack("<3f", *item["value"]) if point else struct.pack("<B" if boolean else "<f", item["value"])
                 assert u.mem_read(output, len(result)) == result, (frame, item)

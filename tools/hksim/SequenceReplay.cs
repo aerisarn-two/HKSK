@@ -22,7 +22,8 @@ internal static class SequenceReplay
         RangeInputs? RangeCloneScratch = null, bool SampleFloats = false, bool BlendFloats = false, bool BlendBools = false,
         bool WriteBools = false, bool BlendPoints = false, bool WriteShaders = false,
         Dictionary<int, SequenceUvBank>? UvBanks = null, bool SceneVisits = false, float[]? SceneTimes = null,
-        bool WriteTransforms = false, uint[]? WorldCounters = null, bool WriteBounds = false, bool WriteScalars = false);
+        bool WriteTransforms = false, uint[]? WorldCounters = null, bool WriteBounds = false, bool WriteScalars = false,
+        SequenceParticleFrame[]? ParticleFrames = null);
     private enum Operation { Open, Missing, Sample, Stop }
     private sealed record FloatSample(int Block, int Controller, string Target, int Index, float? Value);
     private sealed record Call(Operation Operation, string Sequence, float? Time = null, float? Weight = null,
@@ -52,7 +53,7 @@ internal static class SequenceReplay
         if (editor.Graph.m_rootGenerator is not hkbStateMachine root)
             throw new NotSupportedException("Expected a state machine root.");
         List<Call> calls = [];
-        bool blendBools = plan.BlendBools || plan.WriteBools;
+        bool blendBools = plan.BlendBools || plan.WriteBools || plan.ParticleFrames != null;
         bool blendFloats = plan.BlendFloats || plan.WriteShaders || plan.WriteScalars;
         bool blendPoints = plan.BlendPoints || plan.WriteShaders;
         if ((plan.SampleFloats || blendFloats || blendBools || blendPoints) && sceneSource == null)
@@ -65,6 +66,10 @@ internal static class SequenceReplay
             throw new InvalidDataException("Scene bounds require worldCounters.");
         if (plan.WriteScalars && !plan.SceneVisits)
             throw new InvalidDataException("Scalar target writes require sceneVisits.");
+        if (plan.ParticleFrames is { } systems && (!plan.WriteScalars || plan.SceneTimes == null ||
+            systems.Length != plan.Frames || systems.Any(s => !float.IsFinite(s.Time) ||
+                !float.IsFinite(s.Scale) || !float.IsFinite(s.PreviousScale) || s.Scale <= 0 || s.PreviousScale < 0)))
+            throw new InvalidDataException("Supply writeScalars, sceneTimes and one valid particle frame per visit.");
         if (plan.SceneVisits && (sceneSource?.Hierarchy == null ||
             !(plan.WriteBools || plan.WriteShaders || plan.WriteTransforms || plan.WriteScalars)))
             throw new InvalidDataException("Scene visits require a NIF with a manager and enabled target writes.");
@@ -181,6 +186,8 @@ internal static class SequenceReplay
         var shaders = plan.WriteShaders ? new NifShaderWrites(sceneSource!.ShaderTargets) : null;
         var scalars = plan.WriteScalars ? new NifScalarWrites(sceneSource!.ScalarTargets) : null;
         List<object> scalarTrace = [];
+        var emitters = plan.ParticleFrames == null ? null : new NifEmitterVisits(sceneSource!.Emitters, sources, boolSources);
+        List<object> emitterTrace = [];
         var bank = SequenceUvBank.Second;
         List<object> targetTrace = [];
         List<object> shaderTrace = [];
@@ -218,6 +225,9 @@ internal static class SequenceReplay
                 foreach (var (block, blend) in blends)
                 {
                     if (blend.Count == 0) continue;
+                    // Emitter visits inspect the winning slot directly. A
+                    // diagnostic weighted sample would change its cursor.
+                    if (emitters?.Select(block, blend, values) == true) continue;
                     var value = blend.Sample();
                     numbers.Add(block, value);
                     values.Add(new { block, inputs = blend.Count, value });
@@ -226,6 +236,7 @@ internal static class SequenceReplay
                 foreach (var (block, blend) in boolBlends)
                 {
                     if (blend.Count == 0) continue;
+                    if (emitters?.Select(block, blend, values) == true) continue;
                     var value = blend.Sample();
                     results.Add(block, value);
                     values.Add(new { block, inputs = blend.Count, value });
@@ -251,6 +262,7 @@ internal static class SequenceReplay
                         targets?.Apply(owner, id, results, ref flags);
                         shaders?.Apply(id, bank, numbers, points);
                         scalars?.Apply(id, numbers);
+                        emitters?.Apply(id, plan.SceneTimes![i], plan.ParticleFrames![i], scalars!, blends, boolBlends);
                     }
                     uint counter = plan.WorldCounters?[i] ?? 0;
                     var output = hierarchy.Update(SequenceUpdateFlags.Controllers, Dispatch,
@@ -274,6 +286,7 @@ internal static class SequenceReplay
                 if (targets != null) targetTrace.Add(targets.Finish(i));
                 if (shaders != null) shaderTrace.Add(shaders.Finish(i, bank));
                 if (scalars != null) scalarTrace.Add(scalars.Finish(i));
+                if (emitters != null) emitterTrace.Add(emitters.Finish(i, plan.ParticleFrames![i]));
                 if (transforms != null) transformTrace.Add(transforms.Finish(i));
             }
             if (summary != null)
@@ -305,6 +318,7 @@ internal static class SequenceReplay
                 boolTargets = sceneSource!.BoolTargets, targetTrace,
                 shaderTargets = sceneSource.ShaderTargets, shaderTrace,
                 scalarTargets = sceneSource.ScalarTargets, scalarTrace,
+                emitters = sceneSource.Emitters, emitterTrace,
                 hierarchy = sceneSource.Hierarchy?.SourceData, sceneTrace, managerTrace,
                 transformSource = transforms?.Source, transformTrace,
                 worldSource = world?.Source, worldTrace,

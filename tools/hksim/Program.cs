@@ -40,6 +40,7 @@ if (args.Length != 3 && args is not ["--measure-skin" or "--check-bank" or "--pr
     Console.Error.WriteLine("hksim --sample-nif-worlds <extracted meshes> <model directory> > worlds.jsonl");
     Console.Error.WriteLine("hksim --sample-nif-bounds <extracted meshes> <model directory> > bounds.jsonl");
     Console.Error.WriteLine("hksim --sample-nif-scalars <extracted meshes> <model directory> > scalars.jsonl");
+    Console.Error.WriteLine("hksim --sample-nif-emitters <extracted meshes> <model directory> > emitters.jsonl");
     Console.Error.WriteLine("hksim --sample-world-history > history.jsonl");
     Console.Error.WriteLine("hksim --sample-nif-floats <model directory> > floats.jsonl");
     Console.Error.WriteLine("hksim --sample-nif-bools <model directory> > bools.jsonl");
@@ -72,7 +73,7 @@ try
         return 0;
     }
     if (args is ["--sample-nif-controllers" or "--sample-nif-managers" or "--sample-nif-locals"
-        or "--sample-nif-worlds" or "--sample-nif-bounds" or "--sample-nif-scalars",
+        or "--sample-nif-worlds" or "--sample-nif-bounds" or "--sample-nif-scalars" or "--sample-nif-emitters",
         var controllerMeshes, var controllerDirectory])
     {
         var stage = Enum.Parse<NifScene.ProbeStage>(args[0]["--sample-nif-".Length..], ignoreCase: true);

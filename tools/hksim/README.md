@@ -878,6 +878,48 @@ symbols, particle-system RTTI and a single thread ID for the lookup lock.
 This tests state publication, not particle integration or the consumer
 of `hkVis:` data.
 
+`NiPSysEmitterCtlr` consumes the **dominant source** of each of its two
+blends, not their interpolated averages. `F5C9A0` returns the single
+slot or the first strict positive maximum normalized weight. With
+emitter visits enabled, these `blendTrace` entries report `dominant`
+and `time` instead of `value`. Sampling just to show a value would change
+the source cursor before the actual controller reads it.
+
+```sh
+dotnet "$sim" --sample-nif-emitters "$meshes" "$models" > emitters.jsonl
+python3 tools/hksim/native_nif_float.py "$exe" --controllers < emitters.jsonl
+```
+
+For `--play-nif`, supply `writeScalars`, `sceneVisits`, `sceneTimes`
+and a `particleFrames` array with one `{ "time": 0, "scale": 1,
+"previousScale": 1, "rateScratch": 0 }` per pass. These are supplied
+particle-system words (`+18C`, `+180`, `+184`) and optional rate scratch,
+independent of the graph and scene clocks. The CLI applies the same
+system inputs to all emitters; `SequenceEmitter.Update` accepts them
+per visit. The probe changes scale, repeats and reverses scene time,
+and supplies either zero or 13.25 as the scratch float.
+
+`F9AAF0` advances a controller clock (`EF86D0`), checks lifetime on
+long loop gaps, and remembers the selected birth-rate interpolator.
+Switching sources initializes the cursor without emitting. A backward
+context timestamp resets the previous time to `-FLT_MAX`. Midpoint
+extrapolation can then fail. `F9B0E7` ignores the failure and consumes
+the output slot anyway. `usedScratch` marks these visits; if no word
+is supplied or already written, the simulator rejects that sample.
+`F9BCF0` carries the fractional count and caps each request after
+16-bit narrowing. `emitterTrace` reports the fraction, callback time and
+particle ages as signed float32 words. The native fixture preallocates
+age storage and records slot 42 calls including zero counts. It does
+not infer live stack contents, particle update times or actual births.
+
+The 907-scene comparison included 922 attached emitters in 477 scenes,
+27,660 controller visits and 53,280 dominant selections (7,316 with
+multiple sources). All 11,482 calls matched, including 3,864 empty
+calls, 570 at the 15-particle limit and 27,553 requested ages. The
+1,226 scratch-dependent visits are conditional on the supplied words.
+The installed looping emitters have saved nonzero phases; the random
+phase draw for a zero phase (`F9A80C`) is not supplied here.
+
 The manager links sequences in storage order (`F4F46B`). `F501F0`
 rejects an already owned pointer. `F52F63` replaces the name lookup
 when another object has the same fixed name. `native_sequence.lookups`

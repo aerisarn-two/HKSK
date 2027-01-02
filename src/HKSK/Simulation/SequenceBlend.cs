@@ -12,10 +12,12 @@ public readonly record struct SequenceTransformBlock(SequenceTransformBlend Targ
 public sealed class SequenceFloatBlend : SequenceScalarBlend
 {
     public float? Sample() => WeightedValue();
+    public (SequenceFloat Source, float Time)? Dominant() => Dominant<SequenceFloat>();
 }
 
 public sealed class SequenceBoolBlend : SequenceScalarBlend
 {
+    public (SequenceBool Source, float Time)? Dominant() => Dominant<SequenceBool>();
     // F72D93: divide by the surviving weight before thresholding. Ties are true.
     public bool? Sample() => WeightedValue() is { } value ? value >= .5f : null;
 }
@@ -99,6 +101,28 @@ public abstract class SequenceBlend<T> : ISequenceSlots where T : struct
 
     private protected T? SingleValue() =>
         singleTime == float.MinValue ? null : slots[single]!.Source(singleTime);
+
+    // F5C9A0 returns the cached single source regardless of its weight.
+    // For multiple sources a strict comparison keeps the first maximum.
+    private protected (TCurve Source, float Time)? Dominant<TCurve>() where TCurve : class
+    {
+        int index = single;
+        if (Count > 1)
+        {
+            var weights = NormalizedWeights();
+            float highest = 0;
+            for (int i = 0; i < slots.Count; i++)
+            {
+                if (slots[i] is not { } slot) continue;
+                float weight = weights.For(slot);
+                if (weight > highest) (index, highest) = (i, weight);
+            }
+        }
+        if (index < 0) return null;
+        var selected = slots[index]!;
+        // SequenceController installs bound instance methods on the curves.
+        return ((TCurve)selected.Source.Target!, index == single ? singleTime : selected.Time);
+    }
 
     private protected readonly record struct Weights(sbyte High, float Inverse, bool Winner)
     {

@@ -14,6 +14,7 @@ public sealed class SequenceBool
     public int Index { get; private set; }
     public int PreviousIndex { get; private set; }
     public bool PreviousRaw { get; private set; }
+    internal ReadOnlySpan<SequenceBoolKey> Keys => keys;
 
     public SequenceBool(bool? pose, SequenceBoolMode mode, IReadOnlyList<SequenceBoolKey> keys)
     {
@@ -57,14 +58,22 @@ public sealed class SequenceBool
 
     private bool Step(float time)
     {
+        int index = Index;
+        bool result = Step(time, ref index);
+        Index = index;
+        return result;
+    }
+
+    internal bool Step(float time, ref int index)
+    {
         // F8FE00 stores the left interval even when F920C0 returns its
         // right endpoint. Equal timestamps use fraction one.
         if (keys.Length == 1 || time == float.MinValue) return keys[0].Value;
-        if (time < keys[Index].Time) Index = 0;
-        while (Index + 1 < keys.Length && time > keys[Index + 1].Time) Index++;
-        var a = keys[Index];
-        if (Index + 1 == keys.Length) return a.Value;
-        var b = keys[Index + 1];
+        if (time < keys[index].Time) index = 0;
+        while (index + 1 < keys.Length && time > keys[index + 1].Time) index++;
+        var a = keys[index];
+        if (index + 1 == keys.Length) return a.Value;
+        var b = keys[index + 1];
         return b.Time == a.Time || (time - a.Time) / (b.Time - a.Time) >= 1 ? b.Value : a.Value;
     }
 }

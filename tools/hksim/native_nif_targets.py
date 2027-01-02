@@ -1,6 +1,7 @@
 """Replay visibility, particle modifier and float extra-data visits."""
 import struct
 from unicorn import UC_HOOK_CODE, UC_PROT_EXEC, UC_PROT_READ, UC_PROT_WRITE, x86_const as x
+from native_check import TLS
 
 
 # Vtable, slot 63 (or the inline extra-data store), target member offset.
@@ -31,16 +32,21 @@ def map_targets(native, pe):
         if setter:
             assert pe.qword(base+table+63*8) == base+setter
     assert pe.cstr(base+pe.qword(base+0x17c8440)+2) == "GetCurrentThreadId"
+    assert base+0x1a5f028 in pe.rtti_vftables("NiPSysEmitterCtlr")
+    for slot, method in ((30, 0xfa0c60), (39, 0xf9aaf0), (43, 0xef86d0)):
+        assert pe.qword(base+0x1a5f028+slot*8) == base+method
+    for kind in ("Box", "Cylinder", "Sphere", "Mesh"):
+        assert pe.qword(pe.rtti_vftables(f"NiPSys{kind}Emitter")[0]+42*8) == base+0xfa03b0
     for page in (0xee0000, 0xf8a000, 0xfc1000, 0xfb5000, 0xf9d000, 0xfa0000,
                  0xf69000, 0xf97000, 0xeea000, 0x1a63000, 0x1a64000, 0xfad000,
-                 0xfae000, 0xfaf000, 0xfb1000, 0xfb2000, 0xfc0000,
+                 0xfae000, 0xfaf000, 0xfb1000, 0xfb2000, 0xfc0000, 0xf9a000, 0x1a5f000,
                  0x1a5c000, 0x1a65000, 0x1a66000, 0x1a62000, 0x1a61000):
         u.mem_map(base+page, 4096, UC_PROT_READ | UC_PROT_EXEC)
         off = pe.va2off(base+page)
         u.mem_write(base+page, pe.d[off:off+4096])
 
 
-def target_visits(native, alloc, blends, targets, cleanup, context, objects, scalars):
+def target_visits(native, alloc, blends, targets, cleanup, context, objects, scalars, emitters, sources):
     base, u, put = native.base, native.u, native.movement.put
     modifiers, controllers, symbols = {}, {}, {}
     cast = alloc(16)
@@ -178,4 +184,88 @@ def target_visits(native, alloc, blends, targets, cleanup, context, objects, sca
                 counts["hidden"] += flags & 1
         counts["becameVisibleFrames"] += int(bool(u.mem_read(context+5, 1)[0] & 0x10))
     nodes = {index: info[0] for index, info in (controllers | scalar_nodes).items()}
-    return nodes, visit if targets else None, scalar_visit if scalars else None
+    if emitters:
+        emit = emitter_visits(native, alloc, blends, emitters, cleanup, modifiers,
+                              owner, link_modifiers, fixed, nodes, sources)
+    else:
+        emit = None
+    return nodes, visit if targets else None, scalar_visit if scalars else None, emit
+
+
+def emitter_visits(native, alloc, blends, emitters, cleanup, modifiers, owner, link, fixed, nodes, sources):
+    """Run F9AAF0 including dominant selection and F9BCF0; observe slot 42 at its boundary."""
+    base, u, put = native.base, native.u, native.movement.put
+    limit, = struct.unpack("<H", u.mem_read(base+0x20cf408, 2))
+    assert limit == 15
+    table, sink = alloc(43*8), alloc(16)
+    put(table+42*8, "Q", sink)
+    u.mem_write(sink, b"\xc3")
+    cleanup.callback(u.reg_write, x.UC_X86_REG_GS_BASE, u.reg_read(x.UC_X86_REG_GS_BASE))
+    u.reg_write(x.UC_X86_REG_GS_BASE, TLS)
+    put(TLS+0x80+0x9cc, "I16x", 0xffffffff)
+    targets = {}
+    for item in emitters:
+        obj = owner(item)
+        link(obj, item["items"])
+        dest = modifiers[item["selected"]]
+        put(dest, "Q", table)
+        put(dest+0x64, "f", item["lifeSpan"])
+        c = nodes[item["controller"]] = alloc(144)
+        put(c, "Q8xH2x4fII4xI", base+0x1a5f028, item["flags"], item["frequency"], item["phase"],
+            item["start"], item["stop"], 0xff7fffff, 0xff7fffff, 0xff7fffff)
+        put(c+56, "Q8xQQ8xQ8xI", obj, blends[item["rate"]], fixed(item["name"]), blends[item["gate"]], 0xff7fffff)
+        put(c+128, "QI", alloc(limit*4), limit)
+        native.call(0xfa0c60, c)
+        assert u.mem_read(c+88, 8) == struct.pack("<Q", dest)
+        targets[item["controller"]] = obj, dest
+    requests = []
+    scratch = None
+    invalid = False
+
+    def initialize(uc, address, size, unused):
+        if scratch is not None:
+            put(uc.reg_read(x.UC_X86_REG_RSP)+16, "f4xf", scratch, scratch)
+
+    def sampled(uc, address, size, unused):
+        nonlocal invalid
+        invalid |= not uc.reg_read(x.UC_X86_REG_AL)
+
+    for pc, hook in ((0xf9aaf0, initialize), (0xf9b086, sampled), (0xf9b0ed, sampled), (0xf9b5a3, sampled)):
+        cleanup.callback(u.hook_del, u.hook_add(UC_HOOK_CODE, hook, begin=base+pc, end=base+pc))
+
+    def receive(uc, address, size, unused):
+        count = uc.reg_read(x.UC_X86_REG_R8D)
+        assert count <= limit
+        ages = bytes(uc.mem_read(uc.reg_read(x.UC_X86_REG_R9), count*4))
+        requests.append((uc.reg_read(x.UC_X86_REG_RCX), uc.reg_read(x.UC_X86_REG_XMM1) & 0xffffffff, ages))
+    cleanup.callback(u.hook_del, u.hook_add(UC_HOOK_CODE, receive, begin=sink, end=sink))
+
+    def visit(step, counts):
+        nonlocal scratch, invalid
+        system = step["system"]
+        scratch = system["rateScratch"]
+        for expected in step["visits"]:
+            index = expected["controller"]
+            c, (obj, dest) = nodes[index], targets[index]
+            put(obj+0x180, "ff4xf", system["scale"], system["previousScale"], system["time"])
+            requests.clear()
+            invalid = False
+            yield c, 0xf9aaf0
+            assert invalid == expected["usedScratch"], (step["frame"], expected, invalid)
+            counts["rateScratch"] += invalid
+            assert u.mem_read(dest+0x64, 4) == struct.pack("<f", expected["lifeSpan"])
+            clock = struct.pack("<3f", expected["lastTime"], expected["accumulated"], expected["scaledTime"])
+            assert u.mem_read(c+40, 12) == clock, (step["frame"], expected, struct.unpack("<3f", u.mem_read(c+40, 12)))
+            state = struct.pack("<QfiB", sources.get(expected["source"], 0), expected["previous"],
+                                expected["fraction"], expected["active"])
+            assert u.mem_read(c+104, 17) == state, (step["frame"], expected, struct.unpack("<QfiB", u.mem_read(c+104, 17)))
+            wanted = [(dest, r["time"] & 0xffffffff, struct.pack(f"<{len(r['ages'])}i", *r["ages"]))
+                      for r in expected["requests"]]
+            assert requests == wanted, (step["frame"], expected, requests)
+            counts["emitterVisits"] += 1
+            counts["emissionCalls"] += len(requests)
+            for _, _, ages in requests:
+                counts["emptyCalls"] += not ages
+                counts["atLimit"] += len(ages) == 4*limit
+                counts["particleRequests"] += len(ages)//4
+    return visit
