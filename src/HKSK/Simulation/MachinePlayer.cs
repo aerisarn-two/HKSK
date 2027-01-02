@@ -448,21 +448,9 @@ public sealed class MachinePlayer
         }
         if (generator is { } group && BlenderPlayer.IsTree(group))
         {
-            // AF10B0 sees the same child pointer beneath the new wrapper.
-            // The outgoing matcher already received this event; keep its
-            // weights, mode, clip clocks and clone instead of reactivating.
-            if (fade == null && player.ActiveTransitions == 0 && player.DestinationTree is { } tree &&
-                ReferenceEquals(tree.SavedRoot, group))
-            {
-                var previous = player.DestinationModifiers;
-                player.DestinationModifiers = Activate(saved);
-                tree.RefreshSync();
-                if (previous != player.DestinationModifiers) previous?.Run(ModifierPass.Deactivate);
-                return;
-            }
             int? entry = (edge.m_flags & (short)TransitionFlags.FLAG_TO_NESTED_STATE_ID_IS_VALID) != 0 ?
                 edge.m_toNestedStateId : null;
-            if (!player.UnwrapTree(saved!, fade, edge.m_toStateId, entry))
+            if (!player.RetainTree(saved!, group, fade, edge.m_toStateId, entry, Activate))
                 player.Transition(Tree(group, CreateNested, entry, Runtime.Target(state), player), fade, edge.m_toStateId, Activate(saved));
             peak = Math.Max(peak, Runtime.ActiveCount);
             return;

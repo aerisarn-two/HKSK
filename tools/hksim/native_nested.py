@@ -638,7 +638,7 @@ class ParallelJob(MachineWords):
                 put(desc+16, "Q", table+256)
                 put(table+272, "QIIiB", table+320, 1, 1, -1, 0)
                 put(table+336, "iiiibBBBB", 0x41, 0, 0, 7, -1, 0, 11, 4, 0)
-        unique = self.bridge or self.selector_owner or self.switch_clip or self.control_parents or "alias" in config
+        unique = self.bridge or self.selector_owner or self.switch_clip or self.control_parents or "alias" in config or self.unwrap
         self.pose = (BridgePoseJob if unique else IndexedPoseJob)(native, graph, tracks)
         if self.split:
             blend = 0x13b800
@@ -806,6 +806,20 @@ class ParallelJob(MachineWords):
         if self.latch:
             assert all(slot == 4 for slot, _ in self.writes[before:])
             result.append(len(self.writes)-before)
+        if self.unwrap:
+            read = self.native.u.mem_read
+            array, = struct.unpack("<Q", read(self.graph+0x98, 8))
+            start, count = struct.unpack("<QI", read(array, 12))
+            nodes = [struct.unpack("<Q", read(start+144*i+0x58, 8))[0] for i in range(count)]
+            assert nodes.count(self.blend) <= 1
+            if self.blend in nodes:
+                root = start+144*nodes.index(self.blend)
+                paths, owner, event = struct.unpack("<i8xii", read(root+0x6c, 20))
+                if paths == 2:
+                    from native_machine import CLONES
+                    assert nodes[owner] == 0x134d00 and nodes[event] in CLONES
+                else:
+                    assert paths == 1
         if self.transfer or self.split:
             read = self.native.u.mem_read
             array, = struct.unpack("<Q", read(self.graph+0x98, 8))
@@ -1197,11 +1211,14 @@ def install(native, graph, states, spec, tracks):
                 from native_modifiers import arm_latches
                 wrapped = [child]
                 arm_latches(native, graph, wrapped, 4)
-                put(wrapped[0]+128+48, "Q", 2)
+                put(wrapped[0]+128+48, "Q", config.get("userData", 2))
                 put(0x138558+128, "Q", wrapped[0])
                 destination = child
                 put(0x13bd00+0x48, "B", 1)
-                put(0x13bd00+0x50, "f", config["unwrap"])
+                if config["unwrap"] is None:
+                    put(0x139a20+32, "Q", 0)
+                else:
+                    put(0x13bd00+0x50, "f", config["unwrap"])
             if config.get("transfer"):
                 put(destination+16, "Q", 0)
                 put(destination+384+64, "ff", 1, 1)
@@ -2571,6 +2588,30 @@ def split_machines(native, unwrap=False):
                           seconds=seconds, mode=mode, flags=[0]*4, sync=shapes, nested=spec, tree=tree)
 
 
+def tree_bypasses(native):
+    """Keep the live tree when a transition bypasses its outer modifier."""
+    for flags, slot, duration, dt, mode, fade, phase, user_data in itertools.product(
+            (0, 1, 4, 9, 16, 17), (0, 1), (None, 0, .1875), (.0625, 1/30), (1, 2, 3),
+            (False, True), (0, 1), (0, 2)):
+        if slot and not flags & 16:
+            continue
+        tree = dict(groups=[[1, 3]], states=[0, -1, 2, 3, 4, 5], blendFlags=flags, initial=[0])
+        config = dict(master=-1, event=16, fade=fade, mixed=True, masks=[.25, .75], world=1,
+                      unwrap=duration, userData=user_data)
+        if flags & 16:
+            config.update(machineKey=slot, masks=[])
+        spec = dict(target=-1, guard=-1, event=4, seconds=.25, childFade=fade,
+                    wrapper=None, timers=None, arm=True, parallel=config,
+                    machineWords=dict(fields=["isActive", "currentStateId"], mode=0))
+        shapes = [(d, r, [(0, .125), (1, d*.675)][:phase*2]) for d, r in (
+            (1, 1), (1.2, .75), (1.375, 1.3), (2, 1), (.875, 1.1), (1.5, .9))]
+        events = {1: [1], 12: [4], 13: [2], 22: [2], 26: [3]}
+        speeds = [0, .125, .5, .375, .25, 0, .375, .5]
+        frames = [(events.get(i, []), dt, [speeds[(phase+i//2)%8]] if flags & 16 else []) for i in range(31)]
+        yield graph_steps(native, [(0, 5), (.175, 10)], frames, [0, .125, .2, .25, .3, 0],
+                          seconds=.25, mode=mode, flags=[0]*4, sync=shapes, nested=spec, tree=tree)
+
+
 def switch_clips(native):
     """A default machine and a selected overlay independently reach one clip."""
     native.u.mem_map(COMMON-16, 12288)
@@ -3386,7 +3427,7 @@ if __name__ == "__main__":
     suites = {"--changing-arms": changing_arms, "--arm-entries": arm_entries, "--nested-slots": nested_slots,
               "--shared-controls": shared_controls, "--control-cuts": control_cuts, "--control-triples": control_triples,
               "--timed-wrappers": timed_wrappers, "--parent-cuts": parent_cuts, "--parent-returns": parent_returns,
-              "--parent-exchanges": parent_exchanges}
+              "--parent-exchanges": parent_exchanges, "--tree-bypasses": tree_bypasses}
     if not __debug__ or len(sys.argv) != 3 or sys.argv[2] not in suites:
         raise SystemExit("python3 native_nested.py SkyrimSE.exe.unpacked.exe " + "|".join(suites))
     engine = Native(Path(sys.argv[1]))

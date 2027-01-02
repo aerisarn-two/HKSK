@@ -1351,15 +1351,27 @@ public sealed class MotionPlayer
         RefreshSync([]);
     }
 
-    // A zero-duration Continue is still an effect. On the second event pass
-    // its source latch survives generation and receives one last update.
-    internal bool UnwrapTree(hkbGenerator saved, Fade? fade, int targetState, int? entry)
+    // The destination points to the exact generator underneath the
+    // outgoing latch. Even a zero-duration Continue retains both edges
+    // through generation when it starts on the second event pass.
+    internal bool RetainTree(hkbGenerator saved, hkbGenerator group, Fade? fade, int targetState, int? entry,
+        Func<hkbGenerator?, MotionPlayer, StateModifiers?> activate)
     {
-        if (layers.Count != 1 || entry != null || DestinationTree is not { } tree ||
-            tree.SavedRoot != saved || ActiveGenerators.SplitBasis(saved) is not hkbStateMachine ||
-            DestinationModifiers?.Saved is not { m_modifier: BSIsActiveModifier { m_enable: true } latch } wrapper ||
-            wrapper.m_generator != saved || (latch.m_userData & 2) == 0 ||
-            fade is not { Timing: Timing.Independent, Seconds: 0, Live: null, StartFraction: 0,
+        if (layers.Count != 1 || DestinationTree is not { } tree || tree.SavedRoot != group) return false;
+        if (fade == null)
+        {
+            // AF10B0 sees the same child pointer beneath the new wrapper.
+            // Keep its weights, mode, clip clocks and clone.
+            var previous = DestinationModifiers;
+            DestinationModifiers = activate(saved, this);
+            tree.RefreshSync();
+            if (previous != DestinationModifiers) previous?.Run(ModifierPass.Deactivate);
+            return true;
+        }
+        if (entry != null || group != saved ||
+            DestinationModifiers?.Saved is not { m_modifier: BSIsActiveModifier { m_enable: true } } wrapper ||
+            wrapper.m_generator != saved ||
+            fade is not { Timing: Timing.Independent, Live: null, StartFraction: 0,
                 Reentry: Reentry.Continue, Root: RootSource.Blend }) return false;
         RefreshDescendants();
         var next = new Layer(null, 0, tree) { Fade = fade, TargetState = targetState };
@@ -2147,7 +2159,6 @@ public sealed class MotionPlayer
         {
             var l = layers[i];
             if (l.Fade != null && l.FixedWeight == null) l.Age += effectSteps[i - 1];
-            if (l.UnwrappedBy != null) continue;
             if (l.ClipOwner != null)
             {
                 delta = RequireControl(l).Tree?.LastDelta ?? l.ClipOwner.LastDelta;

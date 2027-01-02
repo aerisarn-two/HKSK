@@ -285,7 +285,7 @@ internal sealed class NestedMachine
         }
         else if (BlenderPlayer.IsTree(generator))
         {
-            if (Player.UnwrapTree(saved!, fade, pending.m_toStateId, entry)) return;
+            if (Player.RetainTree(saved!, generator!, fade, pending.m_toStateId, entry, activate)) return;
             var group = tree(generator!, create, entry, Runtime.Target(state), Player);
             MotionPlayer? carried = null;
             if (saved == generator && entry == null && parent.DestinationTree is

@@ -7173,6 +7173,19 @@ between a cue-driven bypass and retirement the native visitor also reports
 zero movement weight. The fixtures use a single independent locomotion
 clip; the stock replay combines this with separately tested cyclic playback.
 
+`native_nested.py --tree-bypasses` checks the same saved child identity
+without requiring that attack layout. A cut retains the tree and retires
+the old wrapper. During an independent Continue effect the tree has one
+record with two incoming edges: `+78` points to the wrapper, `+7C` to
+the effect. Both paths participate in delta composition. The 1,152
+schedules cover cuts, zero and 0.1875-second effects, both generation
+settings on an enabled latch, six blender flag combinations, changing
+membership, nested cuts and fades. Across 35,712 frames the comparison
+checks 75,328 clocks and movement visits each, 78,584 clip updates,
+2,510 seeks, 77,234 deliveries and 17,664 latch writes. Peak one-bone
+translation error was `2.38419E-07`. These effects have no bound timing
+inputs, start at fraction zero and blend the root.
+
 ### Directional attack machines
 
 [werewolf-directional.json](cases/werewolf-directional.json) uses the same

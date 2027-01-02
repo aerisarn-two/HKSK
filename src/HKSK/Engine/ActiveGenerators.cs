@@ -104,18 +104,6 @@ public static class ActiveGenerators
 
     internal static bool FixedSlots(hkbBlenderGenerator b) => IndependentSlots(b) && b.m_children.All(FixedSlot);
 
-    // The same attack contributes directly and as the first child of a
-    // masked pair. The second child supplies independent locomotion.
-    internal static hkbGenerator? SplitBasis(hkbGenerator? node) =>
-        node is hkbBlenderGenerator { m_flags: (short)(BlenderFlags.Synchronize | BlenderFlags.Parametric),
-            m_indexOfSyncMasterChild: -1, m_subtractLastChild: false,
-            m_children: [{ m_generator: var attack, m_variableBindingSet: null },
-                { m_generator: hkbBlenderGenerator pair, m_variableBindingSet: null }] } &&
-        attack is hkbClipGenerator or hkbStateMachine &&
-        IndependentPair(pair) && pair.m_children[0].m_generator == attack &&
-        pair.m_children[1].m_generator is hkbClipGenerator or BSCyclicBlendTransitionGenerator &&
-        pair.m_children[1].m_generator != attack ? attack : null;
-
     internal static bool ParallelMachines(hkbGenerator? node) =>
         node is BSBoneSwitchGenerator { m_pDefaultGenerator: var lower,
             m_ChildrenA: [{ m_pGenerator: var upper }] } &&

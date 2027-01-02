@@ -711,7 +711,7 @@ internal static class NativeComparison
             bool sharedControl = changingArms && hierarchy.GetProperty("parallel").TryGetProperty("sharedControl", out _);
             bool controlCuts = sharedControl && hierarchy.GetProperty("parallel").TryGetProperty("controlCuts", out _);
             bool controlTriples = triple && hierarchy.GetProperty("parallel").TryGetProperty("controlSlots", out _);
-            bool unwrap = splitMachine && hierarchy.GetProperty("parallel").TryGetProperty("unwrap", out _);
+            bool unwrap = mixedBlend && hierarchy.GetProperty("parallel").TryGetProperty("unwrap", out _);
             bool directional = parallel && hierarchy.GetProperty("parallel").TryGetProperty("directions", out _);
             string? transfer = blendLatch && hierarchy.GetProperty("parallel").TryGetProperty("transfer", out var path)
                 ? path.GetString() : null;
@@ -1720,7 +1720,8 @@ internal static class NativeComparison
                             m_generator = unwrap ? owner : child, m_modifier = new BSIsActiveModifier
                             {
                                 m_name = "ready", m_enable = true,
-                                m_userData = unwrap ? 2UL : hierarchy.GetProperty("parallel").GetProperty("userData").GetUInt64(),
+                                m_userData = hierarchy.GetProperty("parallel").TryGetProperty("userData", out var userData)
+                                    ? userData.GetUInt64() : 2UL,
                                 m_bInvertActive0 = !unwrap && hierarchy.GetProperty("parallel").GetProperty("latch").GetBoolean(),
                                 m_variableBindingSet = new()
                                 {
@@ -1731,7 +1732,7 @@ internal static class NativeComparison
                         };
                         if (unwrap)
                         {
-                            owner.m_children[0].m_generator = child;
+                            if (!weightedMachine) owner.m_children[0].m_generator = child;
                             graph.m_states[1].m_generator = latch;
                         }
                         else owner.m_children[0].m_generator = latch;
@@ -1856,9 +1857,14 @@ internal static class NativeComparison
                 }
                 if (unwrap)
                 {
-                    var effect = (hkbBlendingTransitionEffect)leave.m_transition!;
-                    effect.m_duration = hierarchy.GetProperty("parallel").GetProperty("unwrap").GetSingle();
-                    effect.m_selfTransitionMode = 1;
+                    var bypass = hierarchy.GetProperty("parallel").GetProperty("unwrap");
+                    if (bypass.ValueKind == JsonValueKind.Null) leave.m_transition = null;
+                    else
+                    {
+                        var effect = (hkbBlendingTransitionEffect)leave.m_transition!;
+                        effect.m_duration = bypass.GetSingle();
+                        effect.m_selfTransitionMode = (sbyte)Reentry.Continue;
+                    }
                 }
                 enter.m_toNestedStateId = hierarchy.GetProperty("target").GetInt32();
                 if (enter.m_toNestedStateId >= 0) enter.m_flags = 8192;
@@ -2479,7 +2485,7 @@ internal static class NativeComparison
                         outerBridge ? "58510 nested machine transfer" :
                         mixedBridge ? "58510 mixed machine transfer" :
                         machineBridge ? "58510 direct machine transfer" : directional ? "58510 directional machines" :
-                        unwrap ? "58510 unwrapped machine" :
+                        unwrap && !splitMachine ? "58510 bypassed tree" : unwrap ? "58510 unwrapped machine" :
                         splitMachine ? "58510 split machine" :
                         controlCuts ? "58510 shared control cuts" : sharedControl ? "58510 shared arm control" :
                         changingArms ? "58510 changing machine arms" : weightedMachine ? "58510 weighted machine" :
@@ -15633,6 +15639,7 @@ internal static class NativeComparison
         Graphs(data.GetProperty("parentCuts"), rig, Check);
         Graphs(data.GetProperty("parentReturns"), rig, Check);
         Graphs(data.GetProperty("parentExchanges"), rig, Check);
+        Graphs(data.GetProperty("treeBypasses"), rig, Check);
         Graphs(data.GetProperty("unwrapMachines"), rig, Check);
         Graphs(data.GetProperty("directionMachines"), rig, Check);
         Graphs(data.GetProperty("blendLatches"), rig, Check);
@@ -16903,7 +16910,7 @@ internal static class NativeComparison
         Console.WriteLine($"PE {data.GetProperty("sha256")}");
         foreach (var (key, stat) in stats)
             Console.WriteLine($"{key}: {stat.Count} comparisons, peak error {stat.Peak:G6}");
-        return stats.Count == (stock ? 1369 : 1345) && stats.All(s => s.Value.Count > 0 &&
+        return stats.Count == (stock ? 1370 : 1346) && stats.All(s => s.Value.Count > 0 &&
             (s.Key.StartsWith("65237 ", StringComparison.Ordinal) ? s.Value.Peak == 0 :
                 s.Value.Peak < (s.Key == "composed clocks" ? 1e-5 : 2e-6))) ? 0 : 1;
     }
