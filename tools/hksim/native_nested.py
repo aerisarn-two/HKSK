@@ -434,6 +434,7 @@ class ReparentJob(MachineWords):
         put = native.movement.put
         config = spec["reparent"]
         self.parents = (CHILD, GRAND)
+        self.parent_cuts = config.get("parentCuts")
         self.direct_arm = config.get("arm", {}).get("direct", False)
         if "grand" in spec:
             self.parents = (GRAND, COMMON+4096)
@@ -511,7 +512,8 @@ class ReparentJob(MachineWords):
         array, = struct.unpack("<Q", read(self.graph+0x98, 8))
         start, count = struct.unpack("<QI", read(array, 12))
         nodes = [struct.unpack("<Q", read(start+144*i+0x58, 8))[0] for i in range(count)]
-        parents = [i for i, owner in enumerate(self.parents) if owner in nodes]
+        parents = [i for i, owner in enumerate(self.parents) if owner in nodes and
+                   (not self.parent_cuts or read(owner+0x80, 1)[0] == 22)]
         if self.direct_arm and (read(SM+0x80, 1)[0] == 2 or not parents and COMMON in nodes):
             parents.append(1)
         assert nodes.count(self.shared) == bool(parents)
@@ -3090,6 +3092,31 @@ def reparented_machines(native):
         native.u.mem_unmap(COMMON-16, 4096)
 
 
+def parent_cuts(native):
+    """A parent changes state while an independent effect still visits both paths."""
+    native.u.mem_map(COMMON-16, 4096)
+    try:
+        for paths, mode, dt, cut, bound in itertools.product(
+                ([0, 0], [1, 1], [1, 2], [0, 1], [1, 0]), (1, 2, 3), (1/30, .0625),
+                ("old", "new", "both", "oldNew", "newOld"), (False, True)):
+            spec = dict(target=-1, guard=-1, event=4, seconds=.25, childFade=False,
+                        sibling=dict(event=2 if cut == "both" else 16, guard=-1, target=-1, fade=False),
+                        wrapper=None, timers=None, reparent=dict(paths=paths, middle=False, bound=bound, parentCuts=cut),
+                        machineWords=dict(fields=["isActive", "currentStateId"], mode=0))
+            shapes = [(d, r, [(0, .125), (1, .7*d)]) for d, r in (
+                (1, 1), (1.2, .75), (1.375, 1.3), (2, 1), (.875, 1.1), (1.5, .9))]
+            events = {1: [1], 9: [18], 12: [4], 13: [16 if cut in ("new", "newOld") else 2],
+                      15: [18], 24: [18], 27: [3]}
+            if cut in ("oldNew", "newOld"):
+                events[14] = [16 if cut == "oldNew" else 2]
+            frames = [(events.get(i, []), dt, [.1875 if i >= 15 else .25]) if bound else
+                      (events.get(i, []), dt) for i in range(37)]
+            yield graph_steps(native, [(.35, 40), (.5, 50)], frames, [0, .125, .2, .25, .3, .05],
+                              seconds=.25, mode=mode, flags=[0]*4, sync=shapes, nested=spec, trace_modes=True)
+    finally:
+        native.u.mem_unmap(COMMON-16, 4096)
+
+
 def reparent_arms(native, direct=False):
     """A fixed blender and a chain of machines reach one saved generator."""
     native.u.mem_map(COMMON-16, 12288)
@@ -3328,7 +3355,7 @@ if __name__ == "__main__":
 
     suites = {"--changing-arms": changing_arms, "--arm-entries": arm_entries, "--nested-slots": nested_slots,
               "--shared-controls": shared_controls, "--control-cuts": control_cuts, "--control-triples": control_triples,
-              "--timed-wrappers": timed_wrappers}
+              "--timed-wrappers": timed_wrappers, "--parent-cuts": parent_cuts}
     if not __debug__ or len(sys.argv) != 3 or sys.argv[2] not in suites:
         raise SystemExit("python3 native_nested.py SkyrimSE.exe.unpacked.exe " + "|".join(suites))
     engine = Native(Path(sys.argv[1]))

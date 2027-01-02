@@ -741,6 +741,7 @@ internal static class NativeComparison
             bool machineWrapper = nested && hierarchy.TryGetProperty("machineWrapper", out wrapConfig);
             JsonElement reparentConfig = default;
             bool reparent = nested && hierarchy.TryGetProperty("reparent", out reparentConfig);
+            bool parentCuts = reparent && reparentConfig.TryGetProperty("parentCuts", out _);
             bool reparentEntry = reparent && hierarchy.TryGetProperty("grand", out _);
             bool reparentTree = reparent && reparentConfig.TryGetProperty("tree", out _);
             bool reparentArm = reparent && reparentConfig.TryGetProperty("arm", out _);
@@ -2379,8 +2380,9 @@ internal static class NativeComparison
                             owner = next ?? owner;
                         }
                         bool directOwner = directArm && owner?.Machine == "common";
-                        var transferred = directOwner ? owner : owner?.Child;
-                        if (!Matches(transferred, observed[0][2]) || owner?.Sibling?.Child != null)
+                        bool former = parentCuts && owner?.Id == 32;
+                        var transferred = directOwner ? owner : former ? owner?.Sibling?.Child : owner?.Child;
+                        if (!Matches(transferred, observed[0][2]) || (former ? owner?.Child : owner?.Sibling?.Child) != null)
                             throw new InvalidDataException($"Reparented machine step {i}: native {observed}, managed {transferred}.");
                         if (directOwner)
                         {
@@ -2461,7 +2463,7 @@ internal static class NativeComparison
                         nestedSlots ? "58510 nested selector slots" : machineSlots ? "58510 shared machine selector" :
                         selectorOwner ? "58510 shared selector" :
                         machineWrapper ? "58510 machine wrapper" :
-                        reparent ? "58510 reparent" :
+                        parentCuts ? "58510 cutting transfer parents" : reparent ? "58510 reparent" :
                         syncedPair ? "58510 synchronized machine pair" :
                         controlTriples ? "58510 control triples" : triple ? "58510 fixed machine triples" :
                         clipBridge ? "58510 nested clip transfer" :
@@ -15619,6 +15621,7 @@ internal static class NativeComparison
         Graphs(data.GetProperty("controlCuts"), rig, Check);
         Graphs(data.GetProperty("controlTriples"), rig, Check);
         Graphs(data.GetProperty("timedWrappers"), rig, Check);
+        Graphs(data.GetProperty("parentCuts"), rig, Check);
         Graphs(data.GetProperty("unwrapMachines"), rig, Check);
         Graphs(data.GetProperty("directionMachines"), rig, Check);
         Graphs(data.GetProperty("blendLatches"), rig, Check);
@@ -16889,7 +16892,7 @@ internal static class NativeComparison
         Console.WriteLine($"PE {data.GetProperty("sha256")}");
         foreach (var (key, stat) in stats)
             Console.WriteLine($"{key}: {stat.Count} comparisons, peak error {stat.Peak:G6}");
-        return stats.Count == (stock ? 1366 : 1342) && stats.All(s => s.Value.Count > 0 &&
+        return stats.Count == (stock ? 1367 : 1343) && stats.All(s => s.Value.Count > 0 &&
             (s.Key.StartsWith("65237 ", StringComparison.Ordinal) ? s.Value.Peak == 0 :
                 s.Value.Peak < (s.Key == "composed clocks" ? 1e-5 : 2e-6))) ? 0 : 1;
     }

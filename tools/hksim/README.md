@@ -2591,6 +2591,21 @@ movement entries, 41,105 deliveries, 28,800 machine writes and 5,892
 latch writes. Transfers here use cuts or fixed, independent default
 effects with zero start fraction and stable parent states.
 
+```sh
+python3 tools/hksim/native_nested.py "$exe" --parent-cuts | dotnet "$sim" --verify-graphs
+```
+
+`parentCuts` lets the old parent, the new parent or both cut from a
+shared machine to private clips before the outer effect finishes.
+If only the new parent leaves, restore the active child to its former
+path. A common wrapper follows the surviving edge without deactivation.
+Suppression still determines which parents receive the request.
+The 300 schedules include 350 frames with only the old path retaining
+the child, 350 with only the new path and 170 with neither, while both
+parent machines are live. They check 11,100 frames, 14,970 clocks and
+movement entries, 15,830 clip updates, 34,035 deliveries, 33,300 machine
+writes and 7,164 latch writes with fixed and bound effect durations.
+
 `reparentArms` and `directArms` transfer an individual machine or its
 saved wrapper out of a fixed independent blender. A synchronized edge
 from the new machine path supplies the delta (`AF175D`), even when

@@ -216,7 +216,7 @@ public sealed class MotionPlayer
             borrowed = true;
             other.AcceptOwnership();
         }
-        private void AcceptOwnership() => borrowed = false;
+        private void AcceptOwnership() => borrowed = TransferredOut = false;
         private readonly NestedMachine[] direct = nested == null ? [] : [nested];
         public NestedMachine[] Machines => Tree?.Machines ?? (borrowed ? [] : direct);
         public NestedMachine? Machine => Nested ?? tree?.Machine;
@@ -1170,6 +1170,33 @@ public sealed class MotionPlayer
     internal readonly record struct RetainedPath(MotionPlayer Owner, bool Muted, float? Step = null);
     private MotionPlayer? armOwner;
     private void ForgetParent() => (previousParent, armOwner) = (null, null);
+
+    // Both parent dispatches have completed. A cut can drop either incoming
+    // edge while the effect joining the two parents continues to run.
+    private static void CutTransfer(NestedMachine previous, NestedMachine current)
+    {
+        var target = current.Player;
+        if (target.armOwner != null ||
+            previous.Player.layers is not [{ TransferredOut: true, Nested: { } child } old] ||
+            target.layers is not [{ Borrowed: false, Nested: { } shared } live] || child != shared ||
+            previous.ChangingState && previous.DirectCut() == null ||
+            current.ChangingState && current.DirectCut() == null)
+            throw new NotSupportedException("Changing a parent during a nested machine transfer.");
+
+        if (!previous.ChangingState)
+        {
+            // The former source becomes the sole owner again. A repeated
+            // modifier belongs to the surviving edge too, without a reset.
+            live.TransferTo(old);
+            if (old.RepeatedBy == live)
+            {
+                old.RepeatedBy = null;
+                live.RepeatedBy = old;
+            }
+        }
+        target.ForgetParent();
+    }
+
     internal NestedMachine EnterMachine(NestedMachine.Factory create, hkbStateMachine machine, int? entry,
         NestedMachine.ForcedEntry? below, Fade? fade, Func<hkbGenerator?, MotionPlayer, StateModifiers?> activate,
         MotionPlayer root)
@@ -1723,7 +1750,7 @@ public sealed class MotionPlayer
             if (layers[i].Nested is { Player.previousParent: { } source } next)
             {
                 if (next.ChangingState || source.Nested!.ChangingState)
-                    throw new NotSupportedException("Changing a parent during a nested machine transfer.");
+                    CutTransfer(source.Nested!, next);
                 if (next.Player.armOwner is { } owner)
                     for (var path = next.Player; path != owner;)
                     {
