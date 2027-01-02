@@ -394,8 +394,10 @@ public sealed partial class BlenderPlayer
     }
     internal IEnumerable<NestedMachine> EnteringMachines =>
         liveArms.Where(arm => arm.Fresh && !arm.Retained).Select(arm => arm.Live!);
-    internal List<(MotionClip Clip, float Seconds)> MachineSeeks { get; } = [];
-    private void RecordSeek(MotionClip clip, float seconds) => MachineSeeks.Add((clip, seconds));
+    // Machine and ordinary leaf seeks interleave on the same descent.
+    // BlenderFrame.Seeks only addresses this tree's own indexed leaves.
+    internal List<(MotionClip Clip, float Seconds)> ControlSeeks { get; } = [];
+    private void RecordSeek(MotionClip clip, float seconds) => ControlSeeks.Add((clip, seconds));
     private readonly Func<hkbModifierGenerator, Skeleton, StateModifiers>? createModifiers;
     private readonly HashSet<hkbModifier> exclusive = new(ReferenceEqualityComparer.Instance);
     internal bool SharesModifiers(StateModifiers group) => exclusive.Overlaps(group.ExclusiveNodes);
@@ -646,20 +648,14 @@ public sealed partial class BlenderPlayer
         List<MachineArm> machines = [];
         int group = 0, leaf = 0;
         Node Visit(hkbGenerator? node, BlenderBindings? parent, int slot,
-            Dictionary<hkbGenerator, Node>? controls = null,
-            Dictionary<hkbModifierGenerator, MachineArm>? wrappers = null)
+            Dictionary<hkbGenerator, Node>? controls = null)
         {
-            // AF14B1 reuses a saved clip reached through independent
-            // descriptors. Each parent still owns its mask and weight.
+            // AF14B1 reuses a saved generator. Each incoming descriptor
+            // still owns its mask, weight and synchronization flag.
             if (node != null && controls?.TryGetValue(node, out var existing) == true)
             {
                 existing.SharedPath = true;
                 return existing;
-            }
-            if (node is hkbModifierGenerator alias && wrappers?.TryGetValue(alias, out var sharedArm) == true)
-            {
-                sharedArm.SharedPath = true;
-                return sharedArm;
             }
             if (node == null || !seen.Add(node))
                 throw new NotSupportedException($"Missing, shared or cyclic generator: {node?.m_name}.");
@@ -698,9 +694,11 @@ public sealed partial class BlenderPlayer
                 var target = ActiveGenerators.Unwrap(wrapper);
                 var child = target is hkbClipGenerator direct
                     ? Visit(direct, new BlenderBindings(direct, variables), 0)
-                    : Visit(target, parent, slot, wrappers: wrappers);
+                    : Visit(target, parent, slot);
                 child.Wrapper = wrapper;
-                if (child is MachineArm arm) wrappers?.Add(wrapper, arm);
+                // This path includes the modifier stack. Only an edge to
+                // the same outer generator can consume its modified pose.
+                controls?.Add(wrapper, child);
                 return child;
             }
             if (node is hkbClipGenerator clip)
@@ -840,13 +838,7 @@ public sealed partial class BlenderPlayer
             // AF14B1 keys records by generator identity, independently of
             // synchronization, masks, parameterization and the current weight.
             controls ??= new(ReferenceEqualityComparer.Instance);
-            // Independent descriptors may point to the very same wrapper.
-            // Keep the entire saved generator, not just its child machine:
-            // the wrapper has one modifier lifetime and one generated pose.
-            if (flags == BlenderFlags.None && b.m_indexOfSyncMasterChild == -1 && !b.m_subtractLastChild)
-                wrappers ??= new(ReferenceEqualityComparer.Instance);
-            else wrappers = null;
-            branch.Children = b.m_children.Select((c, i) => Visit(c.m_generator, bindings, i, controls, wrappers)).ToArray();
+            branch.Children = b.m_children.Select((c, i) => Visit(c.m_generator, bindings, i, controls)).ToArray();
             if (ladder)
                 foreach (Leaf child in branch.Children) child.LadderControl = true;
             controls.Add(b, branch);
@@ -1058,7 +1050,7 @@ public sealed partial class BlenderPlayer
     {
         var arm = liveArms[index];
         if (arm.Previous is { Wrapper: not null, Live: not null } previous) arm = previous;
-        float step = arm.Modifiers?.MapStep(arm.Step, arm.Live!.PublishedClock, [], zeroGraphStep) ?? arm.Step;
+        float step = arm.Modifiers?.MapStep(arm.Step, arm.Live!.PublishedClock, arm.Sought, zeroGraphStep) ?? arm.Step;
         return arm.Live!.MapReferenceStep(step, zeroGraphStep);
     }
 
@@ -1130,11 +1122,11 @@ public sealed partial class BlenderPlayer
     // ACDFE0 marks descendants in the reverse active list, once per record.
     // ACE0F2 reads +78 even when that parent is outside the selected subtree.
     private static void Seek(Node target, float seconds, List<BlenderOperation> order, List<Node> records,
-        Action<MotionClip, float>? machineSeek = null)
+        Action<MotionClip, float>? record = null)
     {
         if (target is not Branch)
         {
-            SeekRecord(target, seconds, order, machineSeek);
+            SeekRecord(target, seconds, order, record);
             return;
         }
         HashSet<Node> pending = [target];
@@ -1149,7 +1141,7 @@ public sealed partial class BlenderPlayer
                 time = parent.Frequency == 0 || node.Sync.Frequency == 0
                     ? parent.Local : parent.MapTo(node.Sync);
             }
-            SeekRecord(node, time, order, machineSeek);
+            SeekRecord(node, time, order, record);
             if (node is Branch b)
                 foreach (int i in b.Slots) pending.Add(b.Children[i]);
         }
@@ -1157,7 +1149,7 @@ public sealed partial class BlenderPlayer
     }
 
     private static void SeekRecord(Node node, float syncTime, List<BlenderOperation> order,
-        Action<MotionClip, float>? machineSeek)
+        Action<MotionClip, float>? record)
     {
         node.Sync = node.Sync with { Local = syncTime };
         if (node.Modifiers != null)
@@ -1169,13 +1161,14 @@ public sealed partial class BlenderPlayer
         if (node is Leaf c)
         {
             order.Add(new(BlenderAction.Seek, c.Index, syncTime));
+            record?.Invoke(c.Clip, syncTime);
             c.Clock.Seek(syncTime, c.Rate, c.Start);
             return;
         }
-        if (node is MachineArm machine && machineSeek != null)
+        if (node is MachineArm machine && record != null)
         {
             var control = machine.ClockAlias as MachineArm ?? machine;
-            node.Sync = control.Live!.Player.SeekMachine(syncTime, machineSeek, false);
+            node.Sync = control.Live!.Player.SeekMachine(syncTime, record, false);
             return;
         }
         if (node is MachineArm)
@@ -1351,6 +1344,7 @@ public sealed partial class BlenderPlayer
                         void Reset(Leaf leaf)
                         {
                             order.Add(new(BlenderAction.Seek, leaf.Index));
+                            RecordSeek(leaf.Clip, 0);
                             leaf.Clock.Seek(0);
                         }
                         if (child is Leaf direct) Reset(direct);
@@ -1363,7 +1357,7 @@ public sealed partial class BlenderPlayer
                         matcher.ResetConsumed();
                     }
             }
-            if (b.Cyclic != null) b.Cyclic.Synchronize(b, order, next);
+            if (b.Cyclic != null) b.Cyclic.Synchronize(b, order, next, RecordSeek);
             else if (b.Selector != null)
             {
                 var selected = b.Children[b.Slots[0]];
@@ -1437,7 +1431,7 @@ public sealed partial class BlenderPlayer
             }
             if (modifiers.GeneratedWorld is { } world) pose = pose with { World = world };
         }
-        if (node.SharedPath && node is MachineArm { Wrapper: not null } or Branch { SharedKey: not null }
+        if (node.SharedPath && node is { Wrapper: not null } or Branch { SharedKey: not null }
             or Branch { Selector: not null })
             (sharedOutputs ??= [])[node] = (pose, delta);
         return (pose, delta);
@@ -1777,7 +1771,7 @@ public sealed partial class BlenderPlayer
     private void Reconcile(List<BlenderOperation> order, SharedLeaves? shared, Action<MotionClip, bool>? activation)
     {
         List<Node> next = [];
-        MachineSeeks.Clear();
+        ControlSeeks.Clear();
         Rebuild(root, next, order, shared);
         if (Directional)
         {

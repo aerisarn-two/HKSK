@@ -97,12 +97,13 @@ public sealed partial class BlenderPlayer
             wrapper.Weights = [1, 0];
         }
 
-        public void Synchronize(Branch wrapper, List<BlenderOperation> order, List<Node> records)
+        public void Synchronize(Branch wrapper, List<BlenderOperation> order, List<Node> records,
+            Action<MotionClip, float> record)
         {
             if (!Crossing) { wrapper.Sync = live.Sync; return; }
             if (Age == 0)
             {
-                if (pair.Initialize(clone.Sync, live.Sync) is float at) Seek(live, at, order, records);
+                if (pair.Initialize(clone.Sync, live.Sync) is float at) Seek(live, at, order, records, record);
             }
             else pair.Update(clone.Sync, live.Sync, wrapper.Step, Age, Remaining);
             wrapper.Sync = pair.Parent;

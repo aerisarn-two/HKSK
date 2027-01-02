@@ -1420,8 +1420,7 @@ public sealed class MotionPlayer
         {
             tree.NotifyInitial(arm => NotifyInitial(arm.Player.layers[^1]),
                 shared != null ? null : clip => { if (clip != retained) ActivationChanged?.Invoke(clip, true); });
-            foreach (var (clip, seconds) in tree.MachineSeeks) Seeked?.Invoke(clip, seconds);
-            foreach (var seek in tree.Current.Seeks) Seeked?.Invoke(tree.ClipAt(seek.Child), seek.Seconds);
+            foreach (var (clip, seconds) in tree.ControlSeeks) Seeked?.Invoke(clip, seconds);
         }
         else if (!initial.Borrowed) ActivationChanged?.Invoke(initial.Clip, true);
     }
@@ -2065,10 +2064,9 @@ public sealed class MotionPlayer
             var current = work.Owner.Finish(frameTime ?? (float)dt, work.Order, work.Events, shared, activation: ActivationChanged);
             if (!work.Owner.Directional && old != work.Owner.Machines)
                 foreach (var arm in work.Owner.EnteringMachines) NotifyInitial(arm.Player.layers[^1]);
-            foreach (var (clip, seconds) in work.Owner.MachineSeeks) Seeked?.Invoke(clip, seconds);
+            foreach (var (clip, seconds) in work.Owner.ControlSeeks) Seeked?.Invoke(clip, seconds);
             if (shared == null && !work.Owner.MachineLast)
                 foreach (int j in current.Activated) ActivationChanged?.Invoke(work.Owner.ClipAt(j), true);
-            foreach (var seek in current.Seeks) Seeked?.Invoke(work.Owner.ClipAt(seek.Child), seek.Seconds);
         }
         var delta = BoneTransform.Identity;
         for (int i = 0; i < layers.Count; i++)

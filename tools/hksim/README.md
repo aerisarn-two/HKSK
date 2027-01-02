@@ -2477,6 +2477,25 @@ deliveries and 18,072 ordered writes. The native fixture checks both
 parent indices and the reference and suppression fields for each live
 clip, plus absence of every unused clip.
 
+```sh
+python3 tools/hksim/native_nested.py "$exe" --timed-wrappers | dotnet "$sim" --verify-graphs
+```
+
+`timedWrappers` shares a saved `hkbModifierGenerator` with a
+`BSIsActiveModifier` and a machine child. The second descriptor points
+at the same wrapper directly or through another blender. Its live weight
+varies; synchronization, smoothed weights and `KeepActive` vary between
+runs. Each wrapper has one modifier lifetime and one generated output.
+`ACDFE0` can seek an ordinary clip and a wrapped machine on the same
+descent. Keep their visitation order, including a second seek by the
+outer blender before either control advances.
+
+The 256 in-place and cloned-latch schedules check 6,400 frames,
+9,476 clocks and movement entries, 9,884 clip updates, 844 seeks,
+12,416 machine deliveries and 7,600 latch writes including 2,384
+during generation. The child cuts between two clips; the parent uses
+cuts or independent effects.
+
 A direct machine, optionally under a timer, can move into either slot
 of an independent pair and back. The destination owns the active record
 and movement entry. `AF175D` prefers the timer wrapper as delta parent,

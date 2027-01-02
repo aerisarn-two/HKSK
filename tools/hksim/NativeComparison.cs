@@ -703,6 +703,7 @@ internal static class NativeComparison
             bool extraBridge = clipBridge && bridge.GetProperty("extra").GetBoolean();
             bool blendLatch = mixedBlend && hierarchy.GetProperty("parallel").TryGetProperty("latch", out _);
             bool wrapperAlias = blendLatch && hierarchy.GetProperty("parallel").TryGetProperty("alias", out _);
+            bool timedWrapper = wrapperAlias && hierarchy.GetProperty("parallel").TryGetProperty("innerFlags", out _);
             bool splitMachine = mixedBlend && hierarchy.GetProperty("parallel").TryGetProperty("split", out _);
             bool weightedMachine = parallel && hierarchy.GetProperty("parallel").TryGetProperty("machineKey", out _);
             bool changingArms = weightedMachine && !mixedBlend;
@@ -1731,6 +1732,7 @@ internal static class NativeComparison
                             owner.m_children[1].m_generator = hierarchy.GetProperty("parallel").GetProperty("alias").GetString() == "nested"
                                 ? new hkbBlenderGenerator
                                 {
+                                    m_flags = timedWrapper ? hierarchy.GetProperty("parallel").GetProperty("innerFlags").GetInt16() : (short)0,
                                     m_indexOfSyncMasterChild = -1,
                                     m_children = [new() { m_generator = nodes[3], m_weight = 1, m_worldFromModelWeight = 1 },
                                         new() { m_generator = latch, m_weight = 1 }]
@@ -2286,7 +2288,7 @@ internal static class NativeComparison
                             if (!result.Writes.Select(w => w.Value ? 1 : 0).SequenceEqual(values) ||
                                 result.Writes.Count(w => w.Pass == ModifierPass.Generate) != copies[5].GetInt32())
                                 throw new InvalidDataException($"Arm latch step {i}, {hierarchy}: native {copies}, managed {JsonSerializer.Serialize(result.Writes)}");
-                            check(wrapperAlias ? "BB8550 aliased arm latch" : "BB8550 blender arm latch",
+                            check(timedWrapper ? "BB8550 timed wrapper" : wrapperAlias ? "BB8550 aliased arm latch" : "BB8550 blender arm latch",
                                 result.Writes.Length, values.Count(), 0);
                             machineCopies = machineCopies.Where(c => c.Item1 != 4);
                         }
@@ -15616,6 +15618,7 @@ internal static class NativeComparison
         Graphs(data.GetProperty("sharedControls"), rig, Check);
         Graphs(data.GetProperty("controlCuts"), rig, Check);
         Graphs(data.GetProperty("controlTriples"), rig, Check);
+        Graphs(data.GetProperty("timedWrappers"), rig, Check);
         Graphs(data.GetProperty("unwrapMachines"), rig, Check);
         Graphs(data.GetProperty("directionMachines"), rig, Check);
         Graphs(data.GetProperty("blendLatches"), rig, Check);
@@ -16886,7 +16889,7 @@ internal static class NativeComparison
         Console.WriteLine($"PE {data.GetProperty("sha256")}");
         foreach (var (key, stat) in stats)
             Console.WriteLine($"{key}: {stat.Count} comparisons, peak error {stat.Peak:G6}");
-        return stats.Count == (stock ? 1365 : 1341) && stats.All(s => s.Value.Count > 0 &&
+        return stats.Count == (stock ? 1366 : 1342) && stats.All(s => s.Value.Count > 0 &&
             (s.Key.StartsWith("65237 ", StringComparison.Ordinal) ? s.Value.Peak == 0 :
                 s.Value.Peak < (s.Key == "composed clocks" ? 1e-5 : 2e-6))) ? 0 : 1;
     }

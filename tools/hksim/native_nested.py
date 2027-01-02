@@ -628,7 +628,7 @@ class ParallelJob(MachineWords):
                 put(desc+16, "Q", table+256)
                 put(table+272, "QIIiB", table+320, 1, 1, -1, 0)
                 put(table+336, "iiiibBBBB", 0x41, 0, 0, 7, -1, 0, 11, 4, 0)
-        unique = self.bridge or self.selector_owner or self.switch_clip or self.control_parents
+        unique = self.bridge or self.selector_owner or self.switch_clip or self.control_parents or "alias" in config
         self.pose = (BridgePoseJob if unique else IndexedPoseJob)(native, graph, tracks)
         if self.split:
             blend = 0x13b800
@@ -1154,7 +1154,7 @@ def install(native, graph, states, spec, tracks):
                         from native_tree import blender_node
                         inner = 0x13b800
                         native.u.mem_write(inner, bytes(704))
-                        blender_node(native, inner, [states[3], wrapped[0]], 0, [1, 0])
+                        blender_node(native, inner, [states[3], wrapped[0]], config.get("innerFlags", 0), [1, 0])
                         put(inner+384+64, "f", 1)
                         put(descriptor+128+48, "Q", inner)
                         wrapped.append(inner)
@@ -2687,6 +2687,28 @@ def parallel_arms(native, shared=False, switch=False, default_turn=False, mixed=
                               reentry=reentry, trace_modes=default_turn)
 
 
+def timed_wrappers(native):
+    """Two descriptor paths to one wrapper, including nested synchronization."""
+    for (flags, inner), dt, markers, duration, mode, clone in itertools.product(
+            ((1, None), (4, None), (9, None), (0, 1), (1, 1), (4, 1), (9, 1), (1, 0)),
+            (.0625, 1/30), (0, 2), (0, .1875), (1, 2, 3), (False, True)):
+        if not duration and mode != 1:
+            continue
+        tree = dict(groups=[[1, 3]], states=[0, -1, 2, 3, 4, 5], blendFlags=flags, initial=[0])
+        config = dict(master=-1, event=16, fade=False, mixed=True, masks=[.25, .75], world=1,
+                      alias="direct" if inner is None else "nested", latch=bool(markers),
+                      clone=clone, userData=0, innerFlags=inner or 0)
+        spec = dict(target=32 if markers else -1, guard=-1, event=4, seconds=duration, childFade=False,
+                    wrapper=None, timers=None, arm=True, parallel=config,
+                    machineWords=dict(fields=["isActive", "currentStateId"], mode=0))
+        shapes = [(d, r, [(0, .125), (1, d*.675)][:markers]) for d, r in (
+            (1, 1), (1.2, .75), (1.375, 1.3), (2, 1), (.875, 1.1), (1.5, .9))]
+        events = {1: [1], 5: [2], 13: [2], 16: [4]}
+        frames = [(events.get(i, []), dt, [(0, .375, 1, 0)[(i//2) % 4]]) for i in range(25)]
+        yield graph_steps(native, [(0, 5), (.175, 10)], frames, [0, .125, .2, .25, .3, 0],
+                          seconds=duration, mode=mode, flags=[0]*4, sync=shapes, nested=spec, tree=tree)
+
+
 def zero_arms(native):
     """Keep both descriptors live; only one supplies pose and world."""
     for mixed, first in ((False, False), (True, False), (True, True)):
@@ -3305,7 +3327,8 @@ if __name__ == "__main__":
     from native_machine import allocator
 
     suites = {"--changing-arms": changing_arms, "--arm-entries": arm_entries, "--nested-slots": nested_slots,
-              "--shared-controls": shared_controls, "--control-cuts": control_cuts, "--control-triples": control_triples}
+              "--shared-controls": shared_controls, "--control-cuts": control_cuts, "--control-triples": control_triples,
+              "--timed-wrappers": timed_wrappers}
     if not __debug__ or len(sys.argv) != 3 or sys.argv[2] not in suites:
         raise SystemExit("python3 native_nested.py SkyrimSE.exe.unpacked.exe " + "|".join(suites))
     engine = Native(Path(sys.argv[1]))
