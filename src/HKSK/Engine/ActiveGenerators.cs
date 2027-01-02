@@ -122,6 +122,11 @@ public static class ActiveGenerators
                 for (int i = b.m_children.Count - 1; i >= 0; i--)
                     if (FixedSlot(b.m_children[i])) pending.Push(b.m_children[i].m_generator);
             }
+            else if (child is hkbManualSelectorGenerator selector &&
+                selector.m_generators.All(g => g is hkbClipGenerator or hkbStateMachine))
+            {
+                foreach (var arm in selector.m_generators.OfType<hkbStateMachine>()) yield return arm;
+            }
             else if (BehaviorLinks.Machine(child, links) is { } machine) yield return machine;
         }
     }

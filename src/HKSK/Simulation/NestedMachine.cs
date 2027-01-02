@@ -48,6 +48,7 @@ internal sealed class NestedMachine
     private readonly Factory create;
     private readonly HashSet<hkbStateMachine>? pendingChanges;
     private readonly HashSet<State> cachedPairs;
+    private readonly ModifierContext context;
     private MachineRuntime? NestedRuntime => Player.DestinationTree is { IndependentMachinePair: true, Machines: [var first, _] }
         && cachedPairs.Contains(Runtime.PlaybackState) ? first.Runtime : Player.DestinationMachine?.Runtime;
     private Edge? pending;
@@ -91,6 +92,7 @@ internal sealed class NestedMachine
             throw new NotSupportedException($"Recursive state machine {machine.m_name}.");
         this.links = links;
         this.cachedPairs = cachedPairs;
+        this.context = context;
         var scope = links?.Of(machine);
         Events = new(queue, scope);
         Referenced = scope != null && !ReferenceEquals(scope, links!.Of(ancestors[^1]));
@@ -116,6 +118,8 @@ internal sealed class NestedMachine
             Player = existing;
             Player.ActivationChanged = activation;
             Runtime.ResolveArm = Player.ResolveArm;
+            if (Player.SharedGroup?.CachedMachine is { } descriptor)
+                Runtime.InactiveNestedId = () => Player.SharedGroup != null ? context.SavedState(descriptor) : null;
             Runtime.Nested = NestedRuntime;
             return;
         }
@@ -346,6 +350,7 @@ internal sealed class NestedMachine
             throw new NotSupportedException("Retiring a continuing machine with an unconsumed entry.");
         Player.DeactivateAll();
         Runtime.Deactivate(Events.Queue);
+        context.RetireState(machine, Runtime.Current.m_stateId);
         if (Runtime.PendingChange) pendingChanges?.Add(machine);
         Runtime.Publish(ModifierPass.Deactivate);
         lifetimes.Add(new(machine.m_name, false, null));

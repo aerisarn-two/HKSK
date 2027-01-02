@@ -476,6 +476,7 @@ internal static class NativeComparison
             bool sharedMachine = parallel && hierarchy.GetProperty("parallel").TryGetProperty("shared", out _);
             bool selectedMachine = parallel && hierarchy.GetProperty("parallel").TryGetProperty("selector", out _);
             bool selectorOwner = parallel && hierarchy.GetProperty("parallel").TryGetProperty("selectorOwner", out _);
+            bool machineSlots = selectorOwner && hierarchy.GetProperty("parallel").TryGetProperty("machineSlots", out _);
             string? choices = selectedMachine && hierarchy.GetProperty("parallel").TryGetProperty("choices", out var choiceKind)
                 ? choiceKind.GetString() : null;
             bool mixedMachine = selectedMachine && hierarchy.GetProperty("parallel").TryGetProperty("mixed", out _);
@@ -1122,7 +1123,19 @@ internal static class NativeComparison
                                     m_variableIndex = slot, m_bitIndex = -1 }]
                             }
                         };
-                        if (selectorOwner)
+                        if (machineSlots)
+                        {
+                            other.m_states[0].m_generator = nodes[1];
+                            var alternative = Inner("common", 96, 68, 17, false, nodes[4], nodes[1]);
+                            child.m_states[0].m_generator = Select(6, other, nodes[3], nodes[3], alternative);
+                            if (config.TryGetProperty("slotGuard", out var slotGuard))
+                            {
+                                var edge = child.m_states[0].m_transitions!.m_transitions[0];
+                                edge.m_fromNestedStateId = slotGuard.GetInt32();
+                                edge.m_flags = (short)TransitionFlags.FLAG_FROM_NESTED_STATE_ID_IS_VALID;
+                            }
+                        }
+                        else if (selectorOwner)
                             child.m_states[0].m_generator = Select(6, nodes[1], nodes[3], nodes[3], nodes[4]);
                         if (syncSelectors)
                         {
@@ -1988,6 +2001,7 @@ internal static class NativeComparison
                         }
                         if (parallel) check(triple ? "65198 fixed machine triples" :
                             syncedPair ? "65198 synchronized machine pair" :
+                            machineSlots ? "65198 shared machine selector pose" :
                             selectorOwner ? "65198 shared selector pose" :
                             choices != null ? "65198 selector choices" : machineBridge ? "65198 direct machine transfer" :
                             hands != null ? "65198 machine selector pose" :
@@ -2074,7 +2088,8 @@ internal static class NativeComparison
                     {
                         var live = child;
                         // State 3 is the oldest source, then 1, then 2.
-                        foreach (int level in directional ? new[] { 1, 2, 3, 4 } : triple ? new[] { 1, 2, 3 } : new[] { 2, 1, 3 })
+                        foreach (int level in directional ? new[] { 1, 2, 3, 4 } : triple ? new[] { 1, 2, 3 } :
+                                 machineSlots ? new[] { 2, 3, 1 } : new[] { 2, 1, 3 })
                         {
                             if (observed[0][level-1].ValueKind == JsonValueKind.Null) continue;
                             if (live == null || Level(live.Machine) != level || !Matches(live, observed[0][level-1])) return false;
@@ -2090,7 +2105,7 @@ internal static class NativeComparison
                                 if (!live.TryAdd(Level(n.Machine), n)) return false;
                         return Matches(live.GetValueOrDefault(3), observed[0][2]) && Matches(live.GetValueOrDefault(4), observed[0][3]);
                     }
-                    bool multiple = wrappedGlobals || directional || triple || choices == "nested";
+                    bool multiple = wrappedGlobals || directional || triple || machineSlots || choices == "nested";
                     var first = siblings && child?.Machine == "sibling" ? child.Sibling : child;
                     if ((multiple ? !MatchSiblings() : !Matches(first, observed[0][0])) ||
                         (!multiple && observed[0].GetArrayLength() > 1 && !Matches(second, observed[0][1])) ||
@@ -2111,6 +2126,7 @@ internal static class NativeComparison
                         hierarchy.TryGetProperty("deferState", out _) ? "AF2690 deferred state" :
                         hierarchy.TryGetProperty("self", out _) ? "AF3790 machine reentry" :
                         choices != null ? "58510 selector choices" :
+                        machineSlots ? "58510 shared machine selector" :
                         selectorOwner ? "58510 shared selector" :
                         machineWrapper ? "58510 machine wrapper" :
                         reparent ? "58510 reparent" :
@@ -15209,6 +15225,7 @@ internal static class NativeComparison
         Graphs(data.GetProperty("selectorChoices"), rig, Check);
         Graphs(data.GetProperty("fixedTriples"), rig, Check);
         Graphs(data.GetProperty("sharedSelectors"), rig, Check);
+        Graphs(data.GetProperty("sharedMachineSelectors"), rig, Check);
         Graphs(data.GetProperty("syncedPairs"), rig, Check);
         Graphs(data.GetProperty("siblingAssignments"), rig, Check);
         Graphs(data.GetProperty("overlapLadders"), rig, Check);
@@ -16465,7 +16482,7 @@ internal static class NativeComparison
         Console.WriteLine($"PE {data.GetProperty("sha256")}");
         foreach (var (key, stat) in stats)
             Console.WriteLine($"{key}: {stat.Count} comparisons, peak error {stat.Peak:G6}");
-        return stats.Count == (stock ? 1314 : 1292) && stats.All(s => s.Value.Count > 0 &&
+        return stats.Count == (stock ? 1316 : 1294) && stats.All(s => s.Value.Count > 0 &&
             s.Value.Peak < (s.Key == "composed clocks" ? 1e-5 : 2e-6)) ? 0 : 1;
     }
 

@@ -43,6 +43,11 @@ def build_table(native, graph, deep, siblings, assign_ids=False, parallel=False,
     def ptr(addr):
         return struct.unpack("<Q", u.mem_read(addr, 8))[0]
     descriptors, count = struct.unpack("<QI", u.mem_read(ptr(graph + 0xb0) + 16, 12))
+    if common == "machineSelector":
+        assert [ptr(descriptors+48*i) for i in range(count)] == [SM, GRAND, COMMON, CHILD]
+        assert struct.unpack("<4i", u.mem_read(ptr(ptr(descriptors+32)), 16)) == (-1, 3, -1, -1)
+        assert struct.unpack("<2i", u.mem_read(ptr(ptr(descriptors+48*3+32)), 8)) == (1, -1)
+        return
     if common in ("reparentTree", "reparentDag"):
         inner = [COMMON+12288] if common == "reparentDag" else []
         order = [SM, CHILD, COMMON, *inner, COMMON+4096, GRAND]
@@ -980,7 +985,18 @@ def install(native, graph, states, spec, tracks):
                     from native_tree import selector_node
                     owner = 0x13b800
                     native.u.mem_write(owner, bytes(512))
-                    selector_node(native, owner, [clip, states[3], states[3], states[4]])
+                    slots = [clip, states[3], states[3], states[4]]
+                    if config.get("machineSlots"):
+                        machine(native, GRAND, [clip, states[4]], 97, 16, 64, False)
+                        machine(native, COMMON, [states[4], clip], 96, 17, 68, False)
+                        # The serialized +80 is zero in all 3,643 machines.
+                        # Do not let the generic fixture's -1 sentinel act
+                        # as a special "missing child" result in AF58AC.
+                        put(GRAND+0x80, "i", 0)
+                        if "slotGuard" in config:
+                            put(CHILD+0x2d8, "i6xH", config["slotGuard"], 0x1000)
+                        slots[0], slots[3] = GRAND, COMMON
+                    selector_node(native, owner, slots)
                     put(descriptor+48, "Q", owner)
                     put(descriptor+128+48, "Q", CHILD)
                     put(CHILD+0x258, "Q", owner)
@@ -1245,6 +1261,8 @@ def install(native, graph, states, spec, tracks):
             put(graph+0x410, "Qii", graph+0x500, 1, 1)
     two = parallel and not mixed
     common = spec.get("parallel", {}).get("common", False)
+    if spec.get("parallel", {}).get("machineSlots"):
+        common, two = "machineSelector", True
     third = "latches" in spec.get("wild", {})
     if third:
         from native_modifiers import arm_latches, Probe as Outputs
@@ -1286,6 +1304,11 @@ def install(native, graph, states, spec, tracks):
         modifier = NotificationProbe(native, spec["payloads"])
         modifier.install(CHILD)
     probe = Probe(native, modifier, deep or bool(sibling) or two)
+    if "slotGuard" in spec.get("parallel", {}):
+        def guarded_child(u, address, size, data):
+            assert u.reg_read(x.UC_X86_REG_RAX) == GRAND
+        at = native.base+0xaf58a6
+        probe.hooks.append(native.u.hook_add(UC_HOOK_CODE, guarded_child, begin=at, end=at))
     if triple or spec.get("parallel", {}).get("choices") == "nested":
         probe.nodes.append(COMMON)
     if "deferState" in spec:
@@ -2097,15 +2120,19 @@ def synced_pairs(native):
                           seconds=seconds, mode=mode, flags=[0]*4, sync=shapes, nested=spec, tree=tree)
 
 
-def shared_selectors(native):
+def shared_selectors(native, machines=False, guard=None):
     """A later machine enters the same manual selector as an earlier descriptor."""
     for dt, seconds, mode, world, leave, changing in itertools.product(
-            (1/30, .0625), (0, .1875), (1, 2, 3), (0, 1), (False, True), (False, True)):
+            (1/30, .0625), (0, .1875), (1, 2, 3), (0, 1), (False, True), (False, True, None) if machines else (False, True)):
         if not seconds and mode != 1:
             continue
         tree = dict(groups=[[1, 3]], states=[0, -1, 2, 3, 4, 5], blendFlags=0, initial=[0])
         config = dict(master=-1, mixed=True, selectorOwner=True, world=world, event=16, fade=False,
                       masks=[.25, .75] if world else [1, 0])
+        if machines:
+            config["machineSlots"] = True
+            if guard is not None:
+                config["slotGuard"] = guard[0 if leave else 1]
         spec = dict(target=-1, guard=-1, event=4, seconds=seconds, childFade=False,
                     wrapper=None, timers=None, arm=True, parallel=config,
                     machineWords=dict(fields=["isActive", "currentStateId"], mode=0))
@@ -2114,9 +2141,24 @@ def shared_selectors(native):
         events = {1: [1], 17: [4]}
         if leave:
             events[10] = [2]
-        frames = [(events.get(i, []), dt, [(i//3) % 4 if changing else world]) for i in range(28)]
+        if machines:
+            events.update({2: [16], 11: [17], 15: [16]})
+            if guard is not None:
+                events.pop(10, None)
+                events[13 if leave else 10] = [2]
+        frames = [(events.get(i, []), dt, [(i//3) % 4 if changing else 3 if changing is None else world]) for i in range(28)]
         yield graph_steps(native, [(0, 5), (.175, 10)], frames, [0, .125, .2, .25, .3, 0],
                           seconds=seconds, mode=mode, flags=[0]*4, sync=shapes, nested=spec, tree=tree)
+
+
+def shared_machine_selectors(native):
+    native.u.mem_map(COMMON-16, 4096)
+    try:
+        yield from shared_selectors(native, machines=True)
+        yield from shared_selectors(native, machines=True, guard=(22, 32))
+        yield from shared_selectors(native, machines=True, guard=(0, 0))
+    finally:
+        native.u.mem_unmap(COMMON-16, 4096)
 
 
 def fixed_triples(native):

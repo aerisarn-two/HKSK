@@ -21,6 +21,27 @@ public sealed partial class BlenderPlayer
 
     internal readonly record struct CarriedControl(ClipClock Clock, BoneTransform Delta, double Speed);
 
+    // AF14B1 can also keep the leaf when *both* selector slots are
+    // machines. The parents enter and leave normally around that record.
+    private static void TransferSelectedClip(Branch selector, MachineArm incoming)
+    {
+        var target = incoming.Live!.Player;
+        if (target.Destination is not { } clip) return;
+        foreach (var node in selector.Children)
+        {
+            if (node is not MachineArm { Active: true, Live: { } source } || source.Player.Destination != clip) continue;
+            if (node.SharedPath || incoming.SharedPath || source.Player.ActiveTransitions != 0)
+                throw new NotSupportedException($"Expected an exclusive selector handoff of {clip.Name}.");
+            Dictionary<MotionClip, CarriedControl> previous = [];
+            source.Player.SaveSelectorControls(previous);
+            target.RestoreSelectorControls(previous);
+            source.Player.ActivationChanged = null;
+            incoming.RetainControl();
+            incoming.Sync = incoming.Live.PublishedClock;
+            return;
+        }
+    }
+
     // A direct effect destination can also occur under its outgoing
     // tree. AF14B1 keeps one control even if the selector only enters
     // this path partway through the fade. The last synchronized edge

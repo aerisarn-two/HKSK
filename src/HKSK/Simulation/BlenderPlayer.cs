@@ -49,6 +49,7 @@ public sealed partial class BlenderPlayer
         public ModifierTracks Controls;
         public GraphClock[]? Sought;
         public GraphClock Published => Sought?[0] ?? Sync;
+        public hkbStateMachine? CachedMachine => (this as Branch)?.CachedArm?.Saved;
         public abstract void Copy(List<BlenderOperation> order);
 
         public void ValidateDeltaModifiers()
@@ -229,7 +230,9 @@ public sealed partial class BlenderPlayer
         {
             if (!Borrowed) Live!.Deactivate();
             Live = null;
+            Retained = false;
         }
+        public void RetainControl() => Retained = true;
         public override void Copy(List<BlenderOperation> order) { }
     }
 
@@ -240,6 +243,7 @@ public sealed partial class BlenderPlayer
         public hkbGenerator? Saved;
         public hkbGenerator? SharedKey;
         public hkbManualSelectorGenerator? Selector;
+        public MachineArm? CachedArm;
         public Func<OffsetAnimation>? CreateOffset;
         public OffsetAnimation? Offset;
         public bool Switch;
@@ -361,7 +365,7 @@ public sealed partial class BlenderPlayer
     internal bool Directional { get; }
     private MachineArm[] liveArms = [];
     private Dictionary<Node, (GeneratorPose Pose, BoneTransform Delta)>? sharedOutputs;
-    internal bool PublishesMachineClock => MachinePair || Directional || arms.Length > 0 && (root.Selector != null || root.Master == 0 || root.Split);
+    internal bool PublishesMachineClock { get; }
     // Independent arms need no clock for the parent's sync pass. Retire
     // their completed effects in the old record order with the other leaves.
     private bool OrderedRetirement => root.Parametric && !root.Synchronized && !PublishesMachineClock;
@@ -377,6 +381,8 @@ public sealed partial class BlenderPlayer
             if (node is MachineArm { Borrowed: false, Retained: false, Live: { } child }) activate(child);
             else if (node is Leaf leaf) clip?.Invoke(leaf.Clip);
     }
+    internal IEnumerable<NestedMachine> EnteringMachines =>
+        liveArms.Where(arm => arm.Fresh && !arm.Retained).Select(arm => arm.Live!);
     internal List<(MotionClip Clip, float Seconds)> MachineSeeks { get; } = [];
     private void RecordSeek(MotionClip clip, float seconds) => MachineSeeks.Add((clip, seconds));
     private readonly Func<hkbModifierGenerator, Skeleton, StateModifiers>? createModifiers;
@@ -695,6 +701,7 @@ public sealed partial class BlenderPlayer
                     arms.Add(child!, result);
                     return result;
                 }).ToArray();
+                manual.CachedArm = manual.Children.OfType<MachineArm>().FirstOrDefault();
                 if (singleMachine || selector.m_generators.All(g => g is hkbClipGenerator)) controls.Add(selector, manual);
                 return manual;
             }
@@ -836,6 +843,8 @@ public sealed partial class BlenderPlayer
         Directional = directional;
         createModifiers = modifiers;
         arms = machineArms ?? [];
+        PublishesMachineClock = MachinePair || Directional || arms.Length > 0 &&
+            (root.Selector != null || root.Master == 0 || root.Split || root.Children.Any(c => c.CachedMachine != null));
         List<int> indices = [];
         IEnumerable<Leaf> Validate(Branch b, bool needsSync = false, bool independent = true)
         {
@@ -1209,11 +1218,11 @@ public sealed partial class BlenderPlayer
                     if (next.Find(n => n is Branch { Master: -1, Synchronized: false } b &&
                         (ReferenceEquals(b.SharedKey, saved) ||
                          machine.Wrapper == null && b.Wrapper == null && ReferenceEquals(b.Selector, saved) &&
-                         b.Children.All(c => c is Leaf { Independent: true }))) is not Branch group) return null;
+                         b.Children.All(c => c is Leaf { Independent: true } or MachineArm))) is not Branch group) return null;
                     group.SharedPath = true;
-                    // ACE720 still links the last inner machine for state
-                    // guards and cascading exit, without a second dispatch.
-                    var target = group.Children.OfType<MachineArm>().LastOrDefault()?.Live;
+                    // A reused selector gets the cached first descriptor
+                    // (AD04EE), not the last choice or the active slot.
+                    var target = group.Selector == null ? group.Children.OfType<MachineArm>().LastOrDefault()?.Live : null;
                     return new(rig, group, target, machine.Saved.m_maxSimultaneousTransitions);
                 }
                 machine.Enter(Parallel && machine == arms[1] ? arms[0].Live : null,
@@ -1234,6 +1243,8 @@ public sealed partial class BlenderPlayer
         {
             if (live.Live!.Player.SharedGroup is { } group && !next.Contains(group))
                 throw new NotSupportedException($"Changing the owner of shared group {group.Name}.");
+            if (live.Live.Player.SharedGroup is Branch { CachedArm: { } first })
+                live.Live.Runtime.Nested = next.Contains(first) ? first.Live!.Runtime : null;
             if (live.Borrowed && root.Switch && arms[0].Live!.Player.DestinationMachine != live.Live)
                 throw new NotSupportedException($"Changing the default owner of a shared bone switch arm: {live.Name}.");
             if (!live.Borrowed && !OrderedRetirement) live.Live!.Player.RetainArm();
@@ -1274,7 +1285,13 @@ public sealed partial class BlenderPlayer
                     }
             }
             if (b.Cyclic != null) b.Cyclic.Synchronize(b, order);
-            else if (b.Selector != null) b.Sync = b.Children[b.Slots[0]].Sync;
+            else if (b.Selector != null)
+            {
+                var selected = b.Children[b.Slots[0]];
+                if (!b.Fresh && selected is MachineArm { Fresh: true } incoming)
+                    TransferSelectedClip(b, incoming);
+                b.Sync = selected.Sync;
+            }
             else if (b.Synchronized)
             {
                 // AE902F publishes the binding hint at sync +4F. B02085

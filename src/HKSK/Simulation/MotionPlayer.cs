@@ -1815,7 +1815,7 @@ public sealed class MotionPlayer
             if (work.Owner.Directional)
                 foreach (var (clip, seconds) in work.Owner.MachineSeeks) Seeked?.Invoke(clip, seconds);
             else if (old != work.Owner.Machines)
-                foreach (var arm in work.Owner.Machines) NotifyInitial(arm.Player.layers[^1]);
+                foreach (var arm in work.Owner.EnteringMachines) NotifyInitial(arm.Player.layers[^1]);
             if (shared == null && !work.Owner.MachineLast)
                 foreach (int j in current.Activated) ActivationChanged?.Invoke(work.Owner.ClipAt(j), true);
             foreach (var seek in current.Seeks) Seeked?.Invoke(work.Owner.ClipAt(seek.Child), seek.Seconds);

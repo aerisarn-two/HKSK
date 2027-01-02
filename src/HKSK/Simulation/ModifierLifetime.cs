@@ -12,6 +12,15 @@ internal sealed class ModifierContext(Properties properties, bool cloneModifiers
 {
     public RagdollContacts Contacts { get; } = new(bodyMap, ragdollBones);
     public bool Cloned => cloneModifiers;
+    // An in-place graph leaves +80 on the saved machine after retirement.
+    // A discarded clone leaves the original zero-initialized field alone.
+    private readonly Dictionary<hkbStateMachine, int>? retiredStates =
+        cloneModifiers ? null : new(ReferenceEqualityComparer.Instance);
+    public void RetireState(hkbStateMachine machine, int id)
+    {
+        if (retiredStates != null) retiredStates[machine] = id;
+    }
+    public int SavedState(hkbStateMachine machine) => retiredStates?.GetValueOrDefault(machine) ?? 0;
     public List<MachineWrite> MachineWrites { get; } = [];
     public List<StateManager> StateManagers { get; } = [];
     public void EnterState(hkbStateMachine machine, int descriptor, int target)

@@ -1894,7 +1894,7 @@ def collect(native, args, output):
     result["machineOnce"] = list(once_vectors(native))
     from native_nested import (vectors as nested, parallel_arms, selected_machines, common_child, common_pairs, clip_handoffs, linked_arms,
                                deep_globals, shared_overlays, split_machines, directional_machines, weighted_machines,
-                               selector_choices, fixed_triples, shared_selectors, synced_pairs)
+                               selector_choices, fixed_triples, shared_selectors, shared_machine_selectors, synced_pairs)
     result["deepGlobals"] = list(deep_globals(native))
     from native_nested import (guarded_globals, competing_globals, bound_globals, nested_targets,
                                wrapped_globals, parent_effects, eventless_globals, interrupt_globals, linked_effects,
@@ -1958,6 +1958,7 @@ def collect(native, args, output):
     result["selectorChoices"] = list(selector_choices(native))
     result["fixedTriples"] = list(fixed_triples(native))
     result["sharedSelectors"] = list(shared_selectors(native))
+    result["sharedMachineSelectors"] = list(shared_machine_selectors(native))
     result["syncedPairs"] = list(synced_pairs(native))
     result["overlapLadders"] = [v for layout in ("single", "mixed")
                                 for v in selected_machines(native, mixed=True, ladders=True, ladder_exit=layout)]

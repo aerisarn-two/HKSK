@@ -84,6 +84,7 @@ public sealed class MachineRuntime
     private bool changed;
     private bool entered;
     internal MachineRuntime? Nested { get; set; }
+    internal Func<int?>? InactiveNestedId { get; set; }
     internal Func<hkbStateMachine, MachineRuntime?>? ResolveArm { get; set; }
 
     // AF2950 retires unfinished effects through AF7730. Its write at
@@ -388,7 +389,10 @@ public sealed class MachineRuntime
         {
             var e = c.Edge;
             if (!states[e.m_toStateId].m_enable || !c.Triggered || Has(e, FLAG_DISABLED)) continue;
-            if (Has(e, FLAG_FROM_NESTED_STATE_ID_IS_VALID) && Nested?.Current.m_stateId != e.m_fromNestedStateId)
+            // AF5AD4 -> ACE3B0 falls back to the saved object on a clone
+            // miss. AF58AC reads +80 without checking the active byte.
+            if (Has(e, FLAG_FROM_NESTED_STATE_ID_IS_VALID) &&
+                (Nested?.Current.m_stateId ?? InactiveNestedId?.Invoke()) != e.m_fromNestedStateId)
                 continue;
             if (wildcard && (!Has(e, FLAG_IS_LOCAL_WILDCARD) || (Current.m_stateId == e.m_toStateId &&
                 !Has(e, FLAG_ALLOW_SELF_TRANSITION_BY_TRANSITION_FROM_ANY_STATE)))) continue;

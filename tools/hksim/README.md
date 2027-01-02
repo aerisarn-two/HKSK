@@ -231,9 +231,12 @@ The upper and lower body arms share one `MT_StandingBehavior` instance.
 With these supplied inputs the one active control is `NetchTurnRight180`,
 including during both fades. The plan completes 42 runs, 39 with both
 immediate transitions (6,459 frames, 9,687 clocks and 388 queued deliveries).
-Both SphereCenturion runs now reach frame 62. `Unfold_Blend` keeps the
-running locomotion machine alongside `Unfold` from frame 3. The next
-operation reaches a selector with machine alternatives in `Weap_Equip_Blend`.
+Both SphereCenturion runs complete. `Unfold_Blend` keeps the running
+locomotion machine alongside `Unfold` from frame 3. `Weap_Equip_Blend`
+reaches `H2H_Equip` through a shared selector on frame 62. `weapUnequip`
+on frame 78 precedes the transition to `Combat_Idle` on frame 92 and
+selects no edge. The plan completes 44 of 47 runs, 39 with both immediate
+transitions (6,755 frames, 10,119 clocks and 408 queued deliveries).
 
 | Scope | Evidence | What a pass does not establish |
 |---|---|---|
@@ -931,6 +934,21 @@ masks and three event modes: 1,792 frames, 2,436 clocks and visitor
 entries, 2,556 clip updates, 2,336 deliveries and 6,320 output writes.
 The native probe checks the selector's reference count, delta parent
 and suppression byte on each active frame.
+
+`sharedMachineSelectors` adds machine alternatives. A slot change can
+retire one machine and activate another while retaining their common
+clip, including its mapped time, velocity and motion delta. The later
+parent gets the selector's cached **first** machine descriptor at
+`AD04EE`. Its nested guard follows that descriptor even with another
+slot playing. `AF5AD4` calls `ACE3B0`, which falls back to the original
+object on a clone-map miss. `AF58A6` reads `+80` without testing `+88`.
+All 3,643 stock machine records have zero in that serialized field.
+In-place execution leaves the last state ID there after retirement;
+the inactive descriptor can satisfy a guard without receiving events.
+The fixture checks the descriptor table and guard operand directly,
+including zero, 22 and 32. The 288 in-place schedules cover 8,064 frames,
+10,717 clocks and visitor entries, 11,247 clip updates, 21,484 deliveries,
+1,512 machine lifetime calls and 32,412 ordered output writes.
 
 Two fixed machine descriptors can synchronize by weighted phase or use
 either descriptor as master. Only non-master arms seek on entry. A seek
