@@ -439,7 +439,37 @@ the single footer root, its `BSBehaviorGraphExtraData` project path and
 the first `NiControllerManager` in its controller chain. `sceneSource`
 lists the manager and sequence block indices, names, clock intervals,
 frequencies, loop flags and raw text keys. It accepts Skyrim streams
-83 and 100. Interpolator targets, particles and rendering are excluded.
+83 and 100. Target writes, particles and rendering are excluded.
+
+Add `"sampleFloats": true` to a `--play-nif` plan to inspect the raw
+`NiFloatInterpolator` contributions at each active sequence's local
+time. `calls[].floats` records the source block, controller block, node
+name, interval index and nullable value. Reusing an interpolator block
+preserves its cursor. This diagnostic samples before blending, including
+zero-weight contributions. In `nif-bow.json` the two sequences overlap
+at frame 90; their 121 controller samples yield 847 scalar samples.
+
+```sh
+dotnet "$sim" --sample-nif-floats "$models" > floats.jsonl
+python3 tools/hksim/native_nif_float.py "$exe" < floats.jsonl
+```
+
+Of 61,117 controlled blocks on the 909 scene managers, 30,112 hold
+`NiFloatInterpolator` across 781 scenes. The comparison includes all
+80,412 keys: 25,556 quadratic curves, 2,106 linear, 14 TBC and 2,436
+unkeyed poses. It reconstructs the scalar stream from NIFSharp fields
+and runs `NiFloatData::LoadBinary` (`F60960`), the key readers, tangent
+preparation and `NiFloatInterpolator` slot 41 (`F616A0`). The fixture
+supplies stream reads and array storage. All 301,120 results, cached
+times and cursor indices matched bitwise, including 120 unset results.
+Five synthetic controls add 50 observations including step keys.
+
+`F6ECB0` extrapolates before the first key and holds after the last.
+It advances past an upper key only on strict greater-than. At a shared
+endpoint the cached interval can depend on seek direction. `F8E240`
+uses the second tangent of the left key and the first of the right.
+`F94600` reflects TBC endpoints before `F94710` computes duration-scaled
+tangents. `F98A10`, `F98A40` and `F98AB0` retain float32 operation order.
 
 The manager links sequences in storage order (`F4F46B`). `F501F0`
 rejects an already owned pointer. `F52F63` replaces the name lookup

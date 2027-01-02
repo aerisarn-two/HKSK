@@ -1,3 +1,4 @@
+using System.Text.Json.Serialization;
 using HKFBX.Model;
 using HKSK.Behavior;
 using HKSK.Engine;
@@ -15,10 +16,12 @@ internal static class SequenceReplay
     public sealed record Plan(int Frames, Dictionary<string, Controller>? Controllers = null, int Hz = 30,
         Dictionary<string, double>? Variables = null, Dictionary<int, Dictionary<string, double>>? VariableFrames = null,
         Dictionary<int, string[]>? Events = null, uint RandomState = 0, TransitionEvents? DefaultEvents = null,
-        RangeInputs? RangeCloneScratch = null);
+        RangeInputs? RangeCloneScratch = null, bool SampleFloats = false);
     private enum Operation { Open, Missing, Sample, Stop }
+    private sealed record FloatSample(int Block, int Controller, string Target, int Index, float? Value);
     private sealed record Call(Operation Operation, string Sequence, float? Time = null, float? Weight = null,
-        SequenceClock? Clock = null);
+        SequenceClock? Clock = null,
+        [property: JsonIgnore(Condition = JsonIgnoreCondition.WhenWritingNull)] FloatSample[]? Floats = null);
 
     internal sealed class Summary
     {
@@ -42,7 +45,21 @@ internal static class SequenceReplay
         if (editor.Graph.m_rootGenerator is not hkbStateMachine root)
             throw new NotSupportedException("Expected a state machine root.");
         List<Call> calls = [];
-        var controllers = sceneSource != null ? sceneSource.Controllers.Select(c => c.Data.Create(c.Name)) :
+        if (plan.SampleFloats && sceneSource == null) throw new InvalidDataException("sampleFloats requires a NIF.");
+        Dictionary<SequenceController, NifFloat[]> blocks = [];
+        Dictionary<int, SequenceFloat> curves = [];
+        SequenceController Create(NifScene.Entry entry)
+        {
+            var c = entry.Data.Create(entry.Name);
+            if (plan.SampleFloats)
+            {
+                blocks.Add(c, entry.Floats);
+                foreach (var block in entry.Floats)
+                    if (!curves.ContainsKey(block.Block)) curves.Add(block.Block, block.Create());
+            }
+            return c;
+        }
+        var controllers = sceneSource != null ? sceneSource.Controllers.Select(Create) :
             plan.Controllers!.Select(pair => pair.Value?.Create(pair.Key)
                 ?? throw new InvalidDataException($"Missing controller data for {pair.Key}."));
         var scene = new SequenceScene(controllers, editor.Strings.m_eventNames);
@@ -62,7 +79,14 @@ internal static class SequenceReplay
                 Sample = (time, weight) =>
                 {
                     binding.Sample!(time, weight);
-                    calls.Add(new(Operation.Sample, name, time, weight, controller.Clock));
+                    var samples = controller.Active && blocks.TryGetValue(controller, out var inputs) ?
+                        inputs.Select(block =>
+                        {
+                            var curve = curves[block.Block];
+                            var value = curve.Sample(controller.Clock.Local);
+                            return new FloatSample(block.Block, block.Controller, block.Target, curve.Index, value);
+                        }).ToArray() : null;
+                    calls.Add(new(Operation.Sample, name, time, weight, controller.Clock, samples));
                 },
                 Stop = () => { binding.Stop!(); calls.Add(new(Operation.Stop, name)); }
             };

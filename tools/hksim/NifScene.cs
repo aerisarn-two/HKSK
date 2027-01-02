@@ -7,13 +7,16 @@ using NIFSharp;
 /// <summary>Bind the project and controller manager attached to one SE scene root.</summary>
 internal sealed record NifScene(string Project, int? Manager, NifScene.Entry[] Controllers)
 {
-    internal sealed record Entry(int Block, string Name, SequenceReplay.Controller Data);
+    internal sealed record Entry(int Block, string Name, SequenceReplay.Controller Data)
+    {
+        internal NifFloat[] Floats { get; init; } = [];
+    }
     private static readonly Lazy<NifXmlDatabase> Schema = new(NifXmlDatabase.LoadEmbedded);
     private enum Cycle : uint { Loop, Reverse, Clamp }
 
-    internal static NifScene Load(string path) => Read(NifModel.Load(path, Schema.Value));
+    internal static NifScene Load(string path, bool floats = false) => Read(NifModel.Load(path, Schema.Value), floats);
 
-    private static NifScene Read(NifModel model)
+    private static NifScene Read(NifModel model, bool floats = false)
     {
         if (model.Version != 0x14020007 || model.BSVersion is not (83 or 100))
             throw new NotSupportedException($"Expected a Skyrim NIF, got {model.Version:X8}/{model.BSVersion}.");
@@ -49,7 +52,8 @@ internal sealed record NifScene(string Project, int? Manager, NifScene.Entry[] C
                 ?? throw new InvalidDataException("Missing NiTextKeyExtraData array.");
             controllers.Add(new(model.IndexOf(sequence), model.GetName(sequence),
                 new(Number(sequence, "Stop Time"), Number(sequence, "Start Time"),
-                    Number(sequence, "Frequency"), cycle == Cycle.Loop, text)));
+                    Number(sequence, "Frequency"), cycle == Cycle.Loop, text))
+                { Floats = floats ? NifFloat.Read(model, sequence) : [] });
         }
         return new(project, model.IndexOf(manager), [.. controllers]);
     }
@@ -103,17 +107,44 @@ internal sealed record NifScene(string Project, int? Manager, NifScene.Entry[] C
         return new { names, controllers = Controllers, probes };
     }
 
+    internal static IEnumerable<(string Path, byte[] Bytes)> Scenes(string directory)
+    {
+        foreach (string path in Directory.EnumerateFiles(directory, "*", SearchOption.AllDirectories)
+                     .Where(p => p.EndsWith(".nif", StringComparison.OrdinalIgnoreCase)).Order(StringComparer.Ordinal))
+        {
+            var bytes = File.ReadAllBytes(path);
+            if (bytes.AsSpan().IndexOf("BSBehaviorGraphExtraData"u8) >= 0 &&
+                bytes.AsSpan().IndexOf("NiControllerManager"u8) >= 0)
+                yield return (Path.GetRelativePath(directory, path), bytes);
+        }
+    }
+
+    internal static IEnumerable<object> FloatProbes(string directory)
+    {
+        // The shipped scenes have no step floats and very few TBC curves.
+        // Include asymmetric, nonuniform controls independent of the corpus.
+        SequenceFloatKey[] control = [new(.25f, -.3f, Tension: .25f, Bias: .125f, Continuity: -.5f),
+            new(.375f, .4f, Tension: -.5f, Bias: -.3f, Continuity: .2f), new(1, .9f), new(2, -.8f)];
+        foreach (var mode in Enum.GetValues<SequenceFloatMode>())
+            yield return new NifFloat(-1, -1, "", float.MinValue, mode, mode == SequenceFloatMode.Pose ? [] : control)
+                .Probe("<control>", -1, 0, 2);
+        foreach (var (relative, bytes) in Scenes(directory))
+        {
+            using var stream = new MemoryStream(bytes, writable: false);
+            var scene = Read(NifModel.Load(stream, Schema.Value), floats: true);
+            foreach (var entry in scene.Controllers)
+                foreach (var block in entry.Floats)
+                    yield return block.Probe(relative, entry.Block, entry.Data.Start, entry.Data.End);
+        }
+    }
+
     internal static object Probe(string meshes, string directory, bool isolate)
     {
         const int frames = 30;
         List<object> scenes = [];
         int complete = 0;
-        foreach (string path in Directory.EnumerateFiles(directory, "*", SearchOption.AllDirectories)
-                     .Where(p => p.EndsWith(".nif", StringComparison.OrdinalIgnoreCase)).Order(StringComparer.Ordinal))
+        foreach (var (relative, bytes) in Scenes(directory))
         {
-            var bytes = File.ReadAllBytes(path);
-            if (bytes.AsSpan().IndexOf("BSBehaviorGraphExtraData"u8) < 0 ||
-                bytes.AsSpan().IndexOf("NiControllerManager"u8) < 0) continue;
             NifScene? scene = null;
             object? samples = null;
             SequenceReplay.Summary summary = new();
@@ -131,7 +162,6 @@ internal sealed record NifScene(string Project, int? Manager, NifScene.Entry[] C
             {
                 error = ex.Message;
             }
-            string relative = Path.GetRelativePath(directory, path);
             if (isolate)
             {
                 scenes.Add(new { path = relative, scene?.Project, samples, error });
