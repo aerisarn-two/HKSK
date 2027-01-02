@@ -10,13 +10,15 @@ internal sealed record NifScene(string Project, int? Manager, NifScene.Entry[] C
     internal sealed record Entry(int Block, string Name, SequenceReplay.Controller Data)
     {
         internal NifFloat[] Floats { get; init; } = [];
+        internal NifBool[] Bools { get; init; } = [];
     }
     private static readonly Lazy<NifXmlDatabase> Schema = new(NifXmlDatabase.LoadEmbedded);
     private enum Cycle : uint { Loop, Reverse, Clamp }
 
-    internal static NifScene Load(string path, bool floats = false) => Read(NifModel.Load(path, Schema.Value), floats);
+    internal static NifScene Load(string path, bool floats = false, bool bools = false) =>
+        Read(NifModel.Load(path, Schema.Value), floats, bools);
 
-    private static NifScene Read(NifModel model, bool floats = false)
+    private static NifScene Read(NifModel model, bool floats = false, bool bools = false)
     {
         if (model.Version != 0x14020007 || model.BSVersion is not (83 or 100))
             throw new NotSupportedException($"Expected a Skyrim NIF, got {model.Version:X8}/{model.BSVersion}.");
@@ -53,7 +55,7 @@ internal sealed record NifScene(string Project, int? Manager, NifScene.Entry[] C
             controllers.Add(new(model.IndexOf(sequence), model.GetName(sequence),
                 new(Number(sequence, "Stop Time"), Number(sequence, "Start Time"),
                     Number(sequence, "Frequency"), cycle == Cycle.Loop, text))
-                { Floats = floats ? NifFloat.Read(model, sequence) : [] });
+                { Floats = floats ? NifFloat.Read(model, sequence) : [], Bools = bools ? NifBool.Read(model, sequence) : [] });
         }
         return new(project, model.IndexOf(manager), [.. controllers]);
     }
@@ -134,6 +136,23 @@ internal sealed record NifScene(string Project, int? Manager, NifScene.Entry[] C
             var scene = Read(NifModel.Load(stream, Schema.Value), floats: true);
             foreach (var entry in scene.Controllers)
                 foreach (var block in entry.Floats)
+                    yield return block.Probe(relative, entry.Block, entry.Data.Start, entry.Data.End);
+        }
+    }
+
+    internal static IEnumerable<object> BoolProbes(string directory)
+    {
+        SequenceBoolKey[] pulse = [new(0, false), new(.25f, true), new(.5f, false), new(1, false)];
+        foreach (var mode in Enum.GetValues<SequenceBoolMode>())
+            foreach (SequenceBoolKey[] keys in new SequenceBoolKey[][] { [], [new(.5f, true)], pulse,
+                         [new(.25f, false), new(.25f, true), new(.5f, false)] })
+                yield return new NifBool(-1, -1, null, 0, mode, null, keys).Probe("<control>", -1, 0, 1);
+        foreach (var (relative, bytes) in Scenes(directory))
+        {
+            using var stream = new MemoryStream(bytes, writable: false);
+            var scene = Read(NifModel.Load(stream, Schema.Value), bools: true);
+            foreach (var entry in scene.Controllers)
+                foreach (var block in entry.Bools)
                     yield return block.Probe(relative, entry.Block, entry.Data.Start, entry.Data.End);
         }
     }

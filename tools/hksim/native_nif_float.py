@@ -49,10 +49,15 @@ def controller_ids(native):
 def fixture(exe):
     pe, native = PE(exe), Native(exe)
     u, base, put = native.u, native.base, native.movement.put
-    for name, table, slot, method in (("NiFloatData", 0x181fa18, 24, 0xf60960),
+    for name, table, slot, method in (("NiBoolData", 0x1a56de8, 24, 0xf74e40),
+                                      ("NiBoolInterpolator", 0x1a56fe0, 42, 0xf75b20),
+                                      ("NiBoolTimelineInterpolator", 0x1a57288, 42, 0xf76330),
+                                      ("NiBlendBoolInterpolator", 0x1a563d0, 42, 0xf72c00),
+                                      ("NiFloatData", 0x181fa18, 24, 0xf60960),
                                       ("NiFloatInterpolator", 0x1a53598, 41, 0xf616a0)):
         assert base+table in pe.rtti_vftables(name) and pe.qword(base+table+8*slot) == base+method
     for page in (0xe6000, 0xe7000, 0x2a8000, 0xedc000, 0xf60000, 0xf6e000,
+                 0xf74000, 0xf76000, 0xf8f000, 0xf91000,
                  0xffd000, 0xf9b000, 0xf62000, 0xf63000, 0xeac000, 0x1a71000, 0x1a5e000,
                  0xf8d000, 0xf8e000, 0xf90000, 0xf92000, 0xf93000, 0xf94000, 0xf98000):
         u.mem_map(base+page, 4096, UC_PROT_READ | UC_PROT_EXEC)
@@ -61,6 +66,8 @@ def fixture(exe):
     u.mem_map(base+0x331d000, 0x3000)
     u.mem_map(base+0x369a000, 4096)
     put(base+0x369ac98, "I", 2)
+    native.call(0xe6d80)
+    assert u.mem_read(base+0x331e158, 8) == struct.pack("<Q", base+0xf920c0)
     for ctor, mode, method in ((0xe6b20, 1, 0xf90ca0), (0xe6720, 2, 0xf8e240),
                                (0xe7160, 3, 0xf94550), (0xe6f00, 5, 0xf92dc0)):
         native.call(ctor)
@@ -72,9 +79,8 @@ def fixture(exe):
     stream, reader, stub, source, heap = (arena+i for i in (0, 0x400, 0x500, 0x10000, 0x20000))
     put(stream+0x298, "Q", reader)
     put(reader+16, "Q", stub)
-    # NiBinaryStream::Read: all the scalar reads are four bytes. The game
-    # advances +8 itself. Use a single bounded allocation for the key array.
-    u.mem_write(stub, bytes.fromhex("488b4118 448b4108 428b0400 8902 b804000000 c3"))
+    # NiBinaryStream::Read receives 1 or 4 in r8d. The game advances +8.
+    u.mem_write(stub, bytes.fromhex("4c8b4918 8b4108 4183f801 7408 418b0401 8902 eb06 418a0401 8802 4489c0 c3"))
     put(reader+24, "Q", source)
     u.mem_write(stub+32, b"\xff\xe0")  # indirect constructor dispatch
     put(base+0x17c93f8, "Q", stub+32)
@@ -91,16 +97,27 @@ def fixture(exe):
         nonlocal heap
         heap = storage
         mode, keys = row["mode"], row["keys"]
-        assert mode in (0, 1, 2, 3, 5) and bool(mode) == bool(keys)
-        raw = [len(keys), mode] + [v for k in keys for v in k] if keys else [0]
-        assert len(raw) * 4 <= 0x10000 and 8+28*len(keys) <= 0x10000
-        u.mem_write(source, struct.pack(f"<{len(raw)}i", *raw))
+        boolean = mode in ("Step", "Timeline")
+        if boolean:
+            raw = struct.pack("<II", len(keys), 5) + b"".join(
+                struct.pack("<fB", k["time"], k["value"]) for k in keys) if keys else bytes(4)
+        else:
+            assert mode in (0, 1, 2, 3, 5) and bool(mode) == bool(keys)
+            words = [len(keys), mode] + [v for k in keys for v in k] if keys else [0]
+            raw = struct.pack(f"<{len(words)}i", *words)
+        assert len(raw) <= 0x10000 and 8+(8 if boolean else 28)*len(keys) <= 0x10000
+        u.mem_write(source, raw)
         put(reader+8, "I", 0)
-        put(data, "Q32x", base+0x181fa18)
-        native.call(0xf60960, data, stream, limit=500000)
-        assert struct.unpack("<I", u.mem_read(reader+8, 4))[0] == len(raw)*4
+        put(data, "Q32x", base+(0x1a56de8 if boolean else 0x181fa18))
+        native.call(0xf74e40 if boolean else 0xf60960, data, stream, limit=500000)
+        assert struct.unpack("<I", u.mem_read(reader+8, 4))[0] == len(raw)
         assert struct.unpack("<I", u.mem_read(data+16, 4))[0] == len(keys)
-        put(node, "QI4xI4xi4xQI", base+0x1a53598, 1, 0xff7fffff, row["pose"], data if keys else 0, 0)
+        if boolean:
+            table = 0x1a57288 if mode == "Timeline" else 0x1a56fe0
+            put(node, "QI4xI4xB7xQ16x", base+table, 1, 0xff7fffff,
+                2 if row["pose"] is None else row["pose"], data if keys else 0)
+        else:
+            put(node, "QI4xI4xi4xQI", base+0x1a53598, 1, 0xff7fffff, row["pose"], data if keys else 0, 0)
     return native, load
 
 
@@ -161,7 +178,9 @@ def replay(exe, report):
         return start
 
     controllers = report["sceneSource"]["controllers"]
-    streams = report["floatStreams"]
+    bools = report.get("boolStreams", [])
+    boolean_targets = {row["blend"] for row in bools}
+    streams = report["floatStreams"] + bools
     put(manager+96, "QII", alloc(8*len(controllers)), len(controllers), 0)
     blends, sources, names = {}, {}, {}
     for entry in controllers:
@@ -183,7 +202,7 @@ def replay(exe, report):
                 blend = blends[target] = alloc(80)
                 capacity = max(2, sum(s["blend"] == target for s in streams))
                 assert capacity < 256
-                put(blend, "Q", base+0x1a54e08)
+                put(blend, "Q", base+(0x1a563d0 if target in boolean_targets else 0x1a54e08))
                 put(blend+24, "6B2xQ", 1, capacity, 0, 255, 128, 128, alloc(32*capacity))
                 put(blend+52, "4I", *([0xff7fffff]*4))
             put(blocks+32*i, "Q8xQBB", sources[block], blends[target], 255, row["priority"])
@@ -213,11 +232,16 @@ def replay(exe, report):
         seen = {key: u.mem_read(b+26, 1)[0] for key, b in blends.items()}
         assert {k: v for k, v in seen.items() if v} == {v["block"]: v["inputs"] for v in expected["values"]}
         for item in expected["values"]:
-            native.call(0xf68a10, blends[item["block"]], r9=output, xmm1=frame)
+            boolean = item["block"] in boolean_targets
+            native.call(0xf72c00 if boolean else 0xf68a10, blends[item["block"]], r9=output, xmm1=frame)
             valid = bool(u.reg_read(x.UC_X86_REG_AL))
             assert valid == (item["value"] is not None)
             if valid:
-                assert u.mem_read(output, 4) == struct.pack("<f", item["value"]), (frame, item)
+                result = struct.pack("<B" if boolean else "<f", item["value"])
+                assert u.mem_read(output, len(result)) == result, (frame, item)
+            if boolean:
+                counts["bools"] += 1
+                counts["true" if item["value"] else "false" if valid else "unset"] += 1
             counts["blends"] += 1
             counts["multiple"] += item["inputs"] > 1
     assert counts["blends"]
@@ -227,7 +251,7 @@ def replay(exe, report):
 if __name__ == "__main__":
     parser = argparse.ArgumentParser(description=__doc__)
     parser.add_argument("exe", type=Path)
-    parser.add_argument("--replay", action="store_true", help="read a --play-nif report with blendFloats")
+    parser.add_argument("--replay", action="store_true", help="read a --play-nif report with blendFloats or blendBools")
     if not __debug__:
         raise RuntimeError("Run without -O: comparison assertions are required.")
     args = parser.parse_args()

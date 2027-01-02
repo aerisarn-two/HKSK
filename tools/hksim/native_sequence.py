@@ -227,30 +227,35 @@ def lookups(native):
 
 
 def blends(native):
-    """F57D50, F573E0, F57ED0 and independent F68A10 target visits."""
+    """F57D50, F573E0, F57ED0 and independent F68A10/F72C00 target visits."""
     u, put, base = native.u, native.movement.put, native.base
     with scene_fixture(native) as s:
         blend, slots, output, store = (s.arena+i for i in (0x6000, 0x6100, 0x6200, 0x6400))
+        flags = blend+128
         for priority, weights, missing, order in itertools.product(
                 ((0, 0, 0, 0), (1, 0, 2, 1), (255, 3, 3, 2), (254, 0, 0, 1)),
                 ((1, 1, 1, 1), (.17, .27, .33, .71), (0, 1, 0, 1), (0, 0, 0, 0)),
                 (None, 0, 2), ((0, 1, 2, 3), (3, 1, 2, 0))):
             u.mem_write(blend, bytes(4096))
             put(s.manager+0x60, "QII", s.manager+256, 4, 0)
-            put(blend, "Q", base+0x1a54e08)
-            put(blend+24, "6B2xQ", 1, 4, 0, 255, 128, 128, slots)
-            put(blend+52, "4I", *([0xff7fffff]*4))
+            for target, table, items in ((blend, 0x1a54e08, slots), (flags, 0x1a563d0, slots+128)):
+                put(target, "Q", base+table)
+                put(target+24, "6B2xQ", 1, 4, 0, 255, 128, 128, items)
+                put(target+52, "4I", *([0xff7fffff]*4))
             poses = [None if i == missing else v for i, v in enumerate((.17, -1.3, .7, 45.3))]
+            states = [None if i == missing else v for i, v in enumerate((False, True, True, False))]
             for i, pose in enumerate(poses):
                 c = store+i*512
                 put(c, "Q", base+0x1a525c8)
-                put(c+24, "I4xQ", 1, c+256)
+                put(c+24, "I4xQ", 2, c+256)
                 put(c+64, "Ifff", 2, 1, 0, 2)
                 put(c+96, "Q", s.manager)
                 put(c+120, "I", 0xff7fffff)
                 put(c+256, "Q8xQBB", c+320, blend, 255, priority[i])
+                put(c+288, "Q8xQBB", c+384, flags, 255, priority[i])
                 put(c+320, "QIII4xI", base+0x1a53598, 1, 0, 0xff7fffff,
                     0xff7fffff if pose is None else bits(pose))
+                put(c+384, "QIII4xB", base+0x1a56fe0, 1, 0, 0xff7fffff, 2 if states[i] is None else states[i])
             rows = []
 
             def visit(op, i):
@@ -267,8 +272,12 @@ def blends(native):
                     native.call(0xf57ed0, c)
                 native.call(0xf68a10, blend, r9=output, xmm1=time+10)
                 value = s.read(output, "i")[0] if u.reg_read(x.UC_X86_REG_AL) else None
+                native.call(0xf72c00, flags, r9=output, xmm1=time+10)
+                state = bool(s.read(output, "B")[0]) if u.reg_read(x.UC_X86_REG_AL) else None
+                assert s.read(blend+26, "B") == s.read(flags+26, "B")
                 rows.append([op, i, time, s.read(blend+26, "B")[0], value,
-                             [s.read(store+j*512+336, "i")[0] for j in range(4)]])
+                             [s.read(store+j*512+336, "i")[0] for j in range(4)], state,
+                             [s.read(store+j*512+400, "i")[0] for j in range(4)]])
 
             a, b, c, d = order
             for op, i in (("open", a), ("sample", a), ("open", b), ("sample", b), ("sample", a),
@@ -277,7 +286,7 @@ def blends(native):
                           ("sample", c), ("stop", d), ("stop", a), ("sample", c), ("stop", c),
                           ("open", b), ("sample", b), ("open", a), ("stop", a), ("sample", b), ("stop", b)):
                 visit(op, i)
-            yield dict(priority=priority, weights=weights, poses=poses, rows=rows)
+            yield dict(priority=priority, weights=weights, poses=poses, states=states, rows=rows)
 
 
 class SequenceJob(IndexedPoseJob):

@@ -425,6 +425,9 @@ internal static class NativeComparison
         foreach (var test in cases.EnumerateArray())
         {
             var target = new SequenceFloatBlend();
+            var flags = new SequenceBoolBlend();
+            var states = test.GetProperty("states").Deserialize<bool?[]>()!
+                .Select(p => new SequenceBool(p, SequenceBoolMode.Step, [])).ToArray();
             var sources = test.GetProperty("poses").Deserialize<float?[]>()!
                 .Select(p => new SequenceFloat(p ?? float.MinValue, SequenceFloatMode.Pose, [])).ToArray();
             var weights = test.GetProperty("weights").Deserialize<float[]>()!;
@@ -432,7 +435,8 @@ internal static class NativeComparison
             var scene = new SequenceScene(sources.Select((source, i) =>
                 new SequenceController(i.ToString(), 0, 2, 1, false, [])
                 {
-                    FloatBlocks = [new(target, source, priorities[i].GetByte())]
+                    FloatBlocks = [new(target, source, priorities[i].GetByte())],
+                    BoolBlocks = [new(flags, states[i], priorities[i].GetByte())]
                 }), []);
             var bindings = new SequenceBinding?[sources.Length];
             foreach (var row in test.GetProperty("rows").EnumerateArray())
@@ -451,8 +455,14 @@ internal static class NativeComparison
                 if (bits != row[4].Deserialize<int?>())
                     throw new InvalidDataException($"F68A10: priorities {priorities}, native {row}, managed {bits}.");
                 check("F68A10 blend validity", value.HasValue ? 1 : 0, row[4].ValueKind == JsonValueKind.Null ? 0 : 1, 0);
+                static int Flag(bool? state) => state switch { true => 1, false => 0, null => -1 };
+                check("F72C00 boolean blend", Flag(flags.Sample()), Flag(row[6].Deserialize<bool?>()), 0);
+                check("F57D50 boolean membership", flags.Count, row[3].GetInt32(), 0);
                 for (int j = 0; j < sources.Length; j++)
+                {
                     check("F57670 blend source times", BitConverter.SingleToInt32Bits(sources[j].LastTime), row[5][j].GetInt32(), 0);
+                    check("F57670 boolean source times", BitConverter.SingleToInt32Bits(states[j].LastTime), row[7][j].GetInt32(), 0);
+                }
             }
         }
     }
@@ -16812,7 +16822,7 @@ internal static class NativeComparison
         Console.WriteLine($"PE {data.GetProperty("sha256")}");
         foreach (var (key, stat) in stats)
             Console.WriteLine($"{key}: {stat.Count} comparisons, peak error {stat.Peak:G6}");
-        return stats.Count == (stock ? 1351 : 1327) && stats.All(s => s.Value.Count > 0 &&
+        return stats.Count == (stock ? 1354 : 1330) && stats.All(s => s.Value.Count > 0 &&
             s.Value.Peak < (s.Key == "composed clocks" ? 1e-5 : 2e-6)) ? 0 : 1;
     }
 

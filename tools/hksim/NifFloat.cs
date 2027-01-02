@@ -1,10 +1,7 @@
 using HKSK.Simulation;
 using NIFSharp;
 
-/// <summary>One controlled block. The interpolator is upstream of the
-/// target controller's blend slots, priorities and scene update.</summary>
-internal sealed record NifFloat(int Block, int Controller, string Target, float Pose,
-    SequenceFloatMode Mode, SequenceFloatKey[] Keys, int? Blend = null, byte Priority = 0)
+internal static class NifBlend
 {
     [Flags]
     private enum BlendFlags : byte { ManagerControlled = 1, HighestWeightOnly = 2 }
@@ -27,11 +24,29 @@ internal sealed record NifFloat(int Block, int Controller, string Target, float 
             return LightningFields.TryGetValue(id, out string? field) ? model.GetRef(controller, field) : null;
         // F9B7A0 uses _stricmp; F9B800 returns the scalar member only
         // for BirthRate. EmitterActive points to a different interpolator.
-        if (controller.Name == "NiPSysEmitterCtlr" && !id.Equals("BirthRate", StringComparison.OrdinalIgnoreCase))
-            return null;
+        if (controller.Name == "NiPSysEmitterCtlr")
+        {
+            if (id.Equals("EmitterActive", StringComparison.OrdinalIgnoreCase))
+                return model.GetRef(controller, "Visibility Interpolator");
+            if (!id.Equals("BirthRate", StringComparison.OrdinalIgnoreCase)) return null;
+        }
         return model.GetRef(controller, "Interpolator");
     }
 
+    internal static int? Resolve(NifModel model, NifItem? controller, NifItem slot, string type)
+    {
+        if (controller == null || TargetInterpolator(model, controller, slot) is not { } target ||
+            target.Name != type || (BlendFlags)model.GetUInt(target, "Flags") != BlendFlags.ManagerControlled ||
+            model.FindItem(target, "Weight Threshold")?.Value.ToFloat() != 0) return null;
+        return model.IndexOf(target);
+    }
+}
+
+/// <summary>One controlled block. The interpolator is upstream of the
+/// target controller's blend slots, priorities and scene update.</summary>
+internal sealed record NifFloat(int Block, int Controller, string Target, float Pose,
+    SequenceFloatMode Mode, SequenceFloatKey[] Keys, int? Blend = null, byte Priority = 0)
+{
     internal static NifFloat[] Read(NifModel model, NifItem sequence)
     {
         NifItem Field(NifItem parent, string name) => model.FindItem(parent, name)
@@ -65,10 +80,7 @@ internal sealed record NifFloat(int Block, int Controller, string Target, float 
                     if (keys.Count != model.GetUInt(group, "Num Keys")) throw new InvalidDataException("Missing scalar keys.");
                 }
             }
-            int? blend = null;
-            if (controller != null && TargetInterpolator(model, controller, slot) is { Name: "NiBlendFloatInterpolator" } target &&
-                (BlendFlags)model.GetUInt(target, "Flags") == BlendFlags.ManagerControlled && F(target, "Weight Threshold") == 0)
-                blend = model.IndexOf(target);
+            int? blend = NifBlend.Resolve(model, controller, slot, "NiBlendFloatInterpolator");
             result.Add(new(model.IndexOf(source), controller == null ? -1 : model.IndexOf(controller),
                 model.GetString(slot, "Node Name"), F(source, "Value"), mode, [.. keys], blend,
                 checked((byte)model.GetUInt(slot, "Priority"))));

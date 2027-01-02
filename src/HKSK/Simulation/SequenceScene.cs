@@ -17,7 +17,8 @@ public sealed class SequenceController(string name, float start, float end, floa
     public SequenceClock Clock { get; private set; }
     public Action<SequenceClock>? Publish { get; init; }
     public IReadOnlyList<SequenceFloatBlock> FloatBlocks { get; init; } = [];
-    private int[] slots = [];
+    public IReadOnlyList<SequenceBoolBlock> BoolBlocks { get; init; } = [];
+    private (SequenceScalarBlend Target, int Index)[] slots = [];
 
     internal SequenceBinding Bind(float delta, Func<SequenceTextKey, SequenceKey?> resolve)
     {
@@ -33,12 +34,12 @@ public sealed class SequenceController(string name, float start, float end, floa
         {
             // F57D50 installs the slots just once, even when two generators
             // separately acquire and publish to the same controller.
-            slots = new int[FloatBlocks.Count];
-            for (int i = 0; i < slots.Length; i++)
-            {
-                var block = FloatBlocks[i];
-                slots[i] = block.Target.Add(block.Source, block.Priority);
-            }
+            slots = new (SequenceScalarBlend, int)[FloatBlocks.Count + BoolBlocks.Count];
+            int i = 0;
+            foreach (var block in FloatBlocks)
+                slots[i++] = (block.Target, block.Target.Add(block.Source.Sample, block.Priority));
+            foreach (var block in BoolBlocks)
+                slots[i++] = (block.Target, block.Target.Add(block.Source.SampleNumber, block.Priority));
             Active = true;
             Clock = new(float.MinValue, 0, 0, 1);
         }
@@ -67,7 +68,7 @@ public sealed class SequenceController(string name, float start, float end, floa
             if (local < start) local += length;
         }
         Clock = new(current, accumulated, Math.Clamp(local, start, end), weight);
-        for (int i = 0; i < slots.Length; i++) FloatBlocks[i].Target.Publish(slots[i], Clock);
+        foreach (var (target, index) in slots) target.Publish(index, Clock);
         Publish?.Invoke(Clock);
     }
 
@@ -76,7 +77,8 @@ public sealed class SequenceController(string name, float start, float end, floa
         if (!Active) return;
         if (Clock.Time != float.MinValue) Offset += Clock.Accumulated / frequency - Clock.Time;
         Active = false;
-        for (int i = 0; i < slots.Length; i++) FloatBlocks[i].Target.Remove(slots[i]);
+        foreach (var (target, index) in slots) target.Remove(index);
+        slots = [];
     }
 }
 

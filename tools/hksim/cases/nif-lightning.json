@@ -1,4 +1,5 @@
 {
   "frames": 150,
-  "blendFloats": true
+  "blendFloats": true,
+  "blendBools": true
 }

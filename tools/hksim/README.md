@@ -502,6 +502,35 @@ The fixture preallocates slots and supplies the post-step visit order;
 it does not verify scene traversal, allocator growth, non-default easing
 or application to shader and particle targets.
 
+`"blendBools": true` adds `NiBoolInterpolator` and
+`NiBoolTimelineInterpolator` inputs to the same `blendTrace`. Boolean
+streams are listed separately in `boolStreams`. The lightning case
+enables both kinds. The native `--replay` command checks both.
+
+```sh
+dotnet "$sim" --sample-nif-bools "$models" > bools.jsonl
+python3 tools/hksim/native_nif_bool.py "$exe" < bools.jsonl
+```
+
+`F74E40` loads `NiBoolData` with one-byte values. `F8FE00` caches the
+left interval even when `F920C0` returns the right key. The ordinary
+update (`F75B20`) and timeline update (`F76330`) both cache successful
+results only. When the raw value repeats, the timeline scans strictly
+between the old and new interval indices, wrapping on backward seeks.
+An opposite intermediate key inverts the output for that sample, not
+the raw history. Repeating the same time returns the cached pulse.
+`F72C00` uses the scalar slot rules and compares the surviving weighted
+average against 0.5 inclusively.
+
+The 578 scenes with boolean inputs contain 6,997 ordinary and 7,333
+timeline blocks, 8,813 keys and 3,317 blend targets. All 171,960
+samples matched, including both indices, raw history, 155 pulse
+observations and 156 unset results. Eight controls add 96 samples.
+The 96 mixed slot schedules compare another 2,496 boolean results.
+Rune lightning, Eye of Magnus, Imperial fishing and the 180-frame
+`dlc01/effects/dlc1eclipseburstfx01.nif` startup matched 8,200 boolean
+results, including 534 unset and 3,600 with two sources.
+
 The manager links sequences in storage order (`F4F46B`). `F501F0`
 rejects an already owned pointer. `F52F63` replaces the name lookup
 when another object has the same fixed name. `native_sequence.lookups`
