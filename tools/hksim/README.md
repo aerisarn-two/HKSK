@@ -673,6 +673,33 @@ an input for controller 44 but no property chain visits that controller.
 Its blend is still checked. Four detached color controllers in the
 Sigil Stone assets likewise have no visits despite saved target links.
 
+Supply `sceneTimes` with `sceneVisits` to execute the root manager as
+well. Use one finite timestamp in seconds per frame, independent of
+`hz`. The manager must be first on the root chain. The graph's sample
+calls remain in `trace`; `managerTrace` records each additional update
+before the targets read their blends. For a separate, deliberately
+asynchronous clock with a hold, backward seek and large forward jump:
+
+```sh
+dotnet "$sim" --sample-nif-managers "$meshes" "$models" > managers.jsonl
+python3 tools/hksim/native_nif_float.py "$exe" --controllers < managers.jsonl
+```
+
+`54CA85` calls `F573E0` with generator time. An active manager's slot
+39 (`F4FE10`) calls it again with context time. `F5B6E0` appends a
+newly active controller only if absent. Stopping removes blend slots
+immediately, but the array entry survives until the manager checks
+the state after the call, removes the entry and revisits a moved tail.
+The native comparator runs the manager inside `EE0930` and checks
+identity, activity and all four clock words at `F4FE68`.
+
+The 907 timed schedules matched on 27,210 manager passes, 31,787
+sequence visits, 159 removals (158 tail swaps), 312,550 blend samples
+and 172,750 shader writes. Relative to the graph-only clock, the test
+timestamps changed 64,932 blend results in 546 scenes. These are
+supplied context times; live frame timing and manager activation
+policy still require a game trace.
+
 The manager links sequences in storage order (`F4F46B`). `F501F0`
 rejects an already owned pointer. `F52F63` replaces the name lookup
 when another object has the same fixed name. `native_sequence.lookups`

@@ -20,7 +20,7 @@ internal static class SequenceReplay
         Dictionary<int, string[]>? Events = null, uint RandomState = 0, TransitionEvents? DefaultEvents = null,
         RangeInputs? RangeCloneScratch = null, bool SampleFloats = false, bool BlendFloats = false, bool BlendBools = false,
         bool WriteBools = false, bool BlendPoints = false, bool WriteShaders = false,
-        Dictionary<int, SequenceUvBank>? UvBanks = null, bool SceneVisits = false);
+        Dictionary<int, SequenceUvBank>? UvBanks = null, bool SceneVisits = false, float[]? SceneTimes = null);
     private enum Operation { Open, Missing, Sample, Stop }
     private sealed record FloatSample(int Block, int Controller, string Target, int Index, float? Value);
     private sealed record Call(Operation Operation, string Sequence, float? Time = null, float? Weight = null,
@@ -57,6 +57,8 @@ internal static class SequenceReplay
             throw new InvalidDataException("Controller interpolation requires a NIF.");
         if (plan.SceneVisits && (sceneSource?.Hierarchy == null || !(plan.WriteBools || plan.WriteShaders)))
             throw new InvalidDataException("Scene visits require a NIF with a manager and enabled target writes.");
+        if (plan.SceneTimes is { } times && (!plan.SceneVisits || times.Length != plan.Frames || times.Any(t => !float.IsFinite(t))))
+            throw new InvalidDataException("Supply one finite manager timestamp per scene visit.");
         Dictionary<SequenceController, NifFloat[]> blocks = [];
         Dictionary<int, SequenceFloat> curves = [];
         // Raw diagnostics sample every input, including dormant weights.
@@ -164,6 +166,7 @@ internal static class SequenceReplay
         List<object> shaderTrace = [];
         var hierarchy = sceneSource?.Hierarchy?.Create();
         List<object> sceneTrace = [];
+        List<object> managerTrace = [];
         for (int i = 0; i < plan.Frames; i++)
         {
             calls.Clear();
@@ -181,6 +184,15 @@ internal static class SequenceReplay
             RootProbe.Validate(frame.Pose, rig.Count);
             if (blendTrace != null)
             {
+                if (plan.SceneTimes is { } context)
+                {
+                    // This schedule requires the manager to be the first
+                    // root controller, before any target reads its blend.
+                    var flags = sceneSource!.ManagerFlags;
+                    SequenceManagerVisit[] visits = (flags & NifControllerFlags.Active) != 0
+                        ? scene.UpdateManager(context[i]) : [];
+                    managerTrace.Add(new { frame = i, time = context[i], flags = (ushort)flags, visits });
+                }
                 List<object> values = [];
                 Dictionary<int, float?> numbers = [];
                 foreach (var (block, blend) in blends)
@@ -220,6 +232,8 @@ internal static class SequenceReplay
                     }
                     var output = hierarchy.Update(SequenceUpdateFlags.Controllers, Dispatch,
                         (node, hidden) => { if (hidden) culled.Add(node.Id); });
+                    if (plan.SceneTimes != null && (callsInOrder.Count == 0 || callsInOrder[0] != sceneSource!.Manager))
+                        throw new NotSupportedException("Timed manager must be the first root controller.");
                     sceneTrace.Add(new { frame = i, output = (uint)output, calls = callsInOrder, culled });
                 }
                 else
@@ -261,7 +275,7 @@ internal static class SequenceReplay
             return new { scope, fullGraph = false, sceneSource, bones = rig.Count, initial, trace, blendTrace,
                 boolTargets = sceneSource!.BoolTargets, targetTrace,
                 shaderTargets = sceneSource.ShaderTargets, shaderTrace,
-                hierarchy = sceneSource.Hierarchy?.SourceData, sceneTrace,
+                hierarchy = sceneSource.Hierarchy?.SourceData, sceneTrace, managerTrace,
                 pointStreams = sceneSource.Controllers.SelectMany(c => c.Points.Select(p => p.Stream(c.Block))),
                 floatStreams = sceneSource.Controllers.SelectMany(c => c.Floats.Where(_ => blendFloats).Select(f => f.Stream(c.Block))),
                 boolStreams = sceneSource.Controllers.SelectMany(c => c.Bools.Select(b => new

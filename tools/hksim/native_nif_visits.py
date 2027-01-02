@@ -115,10 +115,10 @@ def prepare(native, pe):
                 offset = 0x110 if obj["type"] == "NiTriShape" else 0x120
                 put(p+offset, "QQ", pointers.get(obj["alpha"], 0), pointers.get(obj["shader"], 0))
         assert ptr < start+0x800000
-        def update(step, checks=()):
+        def update(step, checks=(), time=None):
             calls.clear()
             entries.clear()
-            put(context, "fI", step.get("frame", .25), step.get("input", 1))
+            put(context, "fI", time if time is not None else step.get("frame", .25), step.get("input", 1))
             for check in checks:
                 advance(check)
             native.call(0xee0930, pointers[row["root"]], context, limit=2000000)

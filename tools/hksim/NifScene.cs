@@ -5,7 +5,7 @@ using HKX2;
 using NIFSharp;
 
 [Flags]
-internal enum NifControllerFlags : ushort { ManagerControlled = 1 << 5 }
+internal enum NifControllerFlags : ushort { Active = 1 << 3, ManagerControlled = 1 << 5 }
 
 /// <summary>Bind the project and controller manager attached to one SE scene root.</summary>
 internal sealed record NifScene(string Project, int? Manager, NifScene.Entry[] Controllers)
@@ -13,6 +13,7 @@ internal sealed record NifScene(string Project, int? Manager, NifScene.Entry[] C
     internal NifBoolTarget[] BoolTargets { get; init; } = [];
     internal NifShaderTarget[] ShaderTargets { get; init; } = [];
     internal NifHierarchy? Hierarchy { get; init; }
+    internal NifControllerFlags ManagerFlags { get; init; }
     internal sealed record Entry(int Block, string Name, SequenceReplay.Controller Data)
     {
         internal NifFloat[] Floats { get; init; } = [];
@@ -76,6 +77,7 @@ internal sealed record NifScene(string Project, int? Manager, NifScene.Entry[] C
         return new(project, model.IndexOf(manager), [.. controllers])
         {
             Hierarchy = hierarchy,
+            ManagerFlags = (NifControllerFlags)checked((ushort)model.GetUInt(manager, "Flags")),
             BoolTargets = writes ? NifBoolTarget.Read(model, controllers.SelectMany(c => c.Bools)
                 .Where(b => scheduled == null || scheduled.Contains(b.Controller))).ToArray() : [],
             ShaderTargets = shaders ? NifShaderTarget.Read(model, controllers, scheduled).ToArray() : []
@@ -209,9 +211,15 @@ internal sealed record NifScene(string Project, int? Manager, NifScene.Entry[] C
 
     // Stream one independent scene at a time; large managers can have hundreds
     // of controllers and a single failing asset must not erase the other rows.
-    internal static IEnumerable<object> ControllerProbes(string meshes, string directory)
+    internal static IEnumerable<object> ControllerProbes(string meshes, string directory, bool manager)
     {
-        var plan = new SequenceReplay.Plan(30, WriteBools: true, WriteShaders: true, SceneVisits: true);
+        // Independent context timestamps, including a hold, a seek and
+        // a jump well past the end of most controllers.
+        float[]? times = manager ? Enumerable.Range(0, 30).Select(i => i switch
+        {
+            7 => .25f, 8 => .25f, 9 => -.125f, 18 => 35.5f, _ => (i + 1) / 24f
+        }).ToArray() : null;
+        var plan = new SequenceReplay.Plan(30, WriteBools: true, WriteShaders: true, SceneVisits: true, SceneTimes: times);
         foreach (var (relative, bytes) in Scenes(directory))
         {
             object? report = null;

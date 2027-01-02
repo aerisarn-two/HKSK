@@ -57,7 +57,8 @@ def fixture(exe, writes=False, shaders=False):
         map_targets(native, pe)
     if shaders:
         map_shaders(native, pe)
-    for name, table, slot, method in (("NiPosData", 0x1a54250, 24, 0xf714c0),
+    for name, table, slot, method in (("NiControllerManager", 0x1a51d70, 39, 0xf4fe10),
+                                      ("NiPosData", 0x1a54250, 24, 0xf714c0),
                                       ("NiPoint3Interpolator", 0x1a5aa88, 39, 0xf84cf0),
                                       ("NiBlendPoint3Interpolator", 0x1a568a0, 39, 0xf73dc0),
                                       ("NiBoolData", 0x1a56de8, 24, 0xf74e40),
@@ -67,7 +68,7 @@ def fixture(exe, writes=False, shaders=False):
                                       ("NiFloatData", 0x181fa18, 24, 0xf60960),
                                       ("NiFloatInterpolator", 0x1a53598, 41, 0xf616a0)):
         assert base+table in pe.rtti_vftables(name) and pe.qword(base+table+8*slot) == base+method
-    for page in (0xe6000, 0xe7000, 0x2a8000, 0xedc000, 0xf60000, 0xf6e000,
+    for page in (0xe6000, 0xe7000, 0x2a8000, 0xedc000, 0xf4f000, 0x1a51000, 0xf60000, 0xf6e000,
                  0xf6f000, 0xf71000, 0xf73000, 0xf84000, 0xf95000, 0x1a5a000,
                  0xf74000, 0xf76000, 0xf8f000, 0xf91000,
                  0xffd000, 0xf9b000, 0xf62000, 0xf63000, 0xeac000, 0x1a71000, 0x1a5e000,
@@ -245,13 +246,65 @@ def replay(native, load, traversal, report, cleanup):
     boolean_nodes, visit = target_visits(native, alloc, blends, targets, cleanup, context, objects) if targets else ({}, None)
     shader_nodes, shade = shader_visits(native, alloc, blends, shaders, cleanup) if shaders else ({}, None)
     hierarchy = report.get("hierarchy")
+    timed = report.get("managerTrace")
+    live = boolean_nodes | shader_nodes
+    visits = []
+    if timed:
+        assert hierarchy and len(timed) == len(report["trace"])
+        live[report["sceneSource"]["manager"]] = manager
+        put(manager, "Q8xH", base+0x1a51d70, timed[0]["flags"])
+
+        def returned(uc, address, size, unused):
+            c = uc.reg_read(x.UC_X86_REG_RBX)
+            active = any(uc.mem_read(c+104, 4))
+            clock = bytes(uc.mem_read(c+80, 12)) + bytes(uc.mem_read(c+48, 4))
+            visits.append((c, active, clock))
+            if not active:
+                counts["removed"] += 1
+                if uc.reg_read(x.UC_X86_REG_EDI)+1 < struct.unpack("<I", uc.mem_read(manager+108, 4))[0]:
+                    counts["tailSwaps"] += 1
+        cleanup.callback(u.hook_del, u.hook_add(UC_HOOK_CODE, returned, begin=base+0xf4fe68, end=base+0xf4fe68))
     if hierarchy:
         assert len(report["sceneTrace"]) == len(report["trace"])
-        update = bind(hierarchy, boolean_nodes | shader_nodes, objects)
+        update = bind(hierarchy, live, objects)
     if shade:
         assert len(report["shaderTrace"]) == len(report["trace"])
     if visit:
         assert len(report["targetTrace"]) == len(report["trace"])
+    def targets_at(frame):
+        checks = []
+        order = report["sceneTrace"][frame]["calls"] if hierarchy else shader_nodes
+        if visit:
+            assert report["targetTrace"][frame]["frame"] == frame
+            checks.append(visit(report["targetTrace"][frame], counts))
+        if shade:
+            assert report["shaderTrace"][frame]["frame"] == frame
+            checks.append(shade(report["shaderTrace"][frame], counts, order))
+        if hierarchy:
+            scene = report["sceneTrace"][frame]
+            assert scene["frame"] == frame
+            visits.clear()
+            entries, dispatched = update(scene, checks, timed[frame]["time"] if timed else None)
+            counts["entries"] += len(entries)
+            counts["controllerCalls"] += len(dispatched)
+            counts["inheritedCull"] += len(scene["culled"])
+            if timed:
+                tick = timed[frame]
+                assert tick["frame"] == frame and tick["flags"] == timed[0]["flags"]
+                expected = [(names[v["name"].upper()], v["active"], struct.pack("<4f",
+                             *(v["clock"][k] for k in ("time", "accumulated", "local", "weight"))))
+                            for v in tick["visits"]]
+                assert visits == expected, (frame, visits, expected)
+                counts["managerVisits"] += len(visits)
+                counts["managerPasses"] += 1
+        else:
+            if visit:
+                assert list(boolean_nodes) == [r["controller"] for r in report["targetTrace"][frame]["writes"]]
+            for check in checks:
+                put(context, "fI", frame, 0)
+                for c, method in check:
+                    native.call(method, c, context)
+
     for step, expected in zip(report["trace"], report["blendTrace"], strict=True):
         frame = step["frame"]
         assert frame == expected["frame"] == counts["frames"]
@@ -276,6 +329,10 @@ def replay(native, load, traversal, report, cleanup):
                 assert op == "Stop"
                 native.call(0xf57ed0, c, limit=500000)
             counts[op] += 1
+        # A supplied scene clock drives a real manager at the head of
+        # the root chain. Read diagnostic blend results after that pass.
+        if timed:
+            targets_at(frame)
         seen = {key: u.mem_read(b+26, 1)[0] for key, b in blends.items()}
         assert {k: v for k, v in seen.items() if v} == {v["block"]: v["inputs"] for v in expected["values"]}
         for item in expected["values"]:
@@ -295,28 +352,8 @@ def replay(native, load, traversal, report, cleanup):
                 counts["true" if item["value"] else "false" if valid else "unset"] += 1
             counts["blends"] += 1
             counts["multiple"] += item["inputs"] > 1
-        checks = []
-        order = report["sceneTrace"][frame]["calls"] if hierarchy else shader_nodes
-        if visit:
-            assert report["targetTrace"][frame]["frame"] == frame
-            checks.append(visit(report["targetTrace"][frame], counts))
-        if shade:
-            assert report["shaderTrace"][frame]["frame"] == frame
-            checks.append(shade(report["shaderTrace"][frame], counts, order))
-        if hierarchy:
-            scene = report["sceneTrace"][frame]
-            assert scene["frame"] == frame
-            entries, dispatched = update(scene, checks)
-            counts["entries"] += len(entries)
-            counts["controllerCalls"] += len(dispatched)
-            counts["inheritedCull"] += len(scene["culled"])
-        else:
-            if visit:
-                assert list(boolean_nodes) == [r["controller"] for r in report["targetTrace"][frame]["writes"]]
-            for check in checks:
-                put(context, "fI", frame, 0)
-                for c, method in check:
-                    native.call(method, c, context)
+        if not timed:
+            targets_at(frame)
     assert counts["frames"]
     return counts
 

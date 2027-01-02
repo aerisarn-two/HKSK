@@ -5,6 +5,7 @@ public readonly record struct SequenceTextKey(float Time, string Text);
 
 /// <summary>NiControllerSequence timing, independent of the generator's event interval.</summary>
 public readonly record struct SequenceClock(float Time, float Accumulated, float Local, float Weight);
+public readonly record struct SequenceManagerVisit(string Name, bool Active, SequenceClock Clock);
 
 /// <summary>One persistent controller on a supplied scene. Multiple generators
 /// can bind it, but the controller has only one active state and clock.</summary>
@@ -50,6 +51,8 @@ public sealed class SequenceController(string name, float start, float end, floa
         return new(start, end, frequency, loop, events, Sample, Stop);
     }
 
+    internal void UpdateManager(float time) => Sample(time, Clock.Weight);
+
     private void Sample(float time, float weight)
     {
         // 54CA69 writes the weight even if another generator has stopped us.
@@ -91,6 +94,7 @@ public sealed class SequenceScene
 {
     private readonly Dictionary<string, SequenceController> controllers = [];
     private readonly Dictionary<string, string> events;
+    private readonly List<SequenceController> active = [];
 
     public SequenceScene(IEnumerable<SequenceController> controllers, IEnumerable<string> eventNames)
     {
@@ -112,7 +116,38 @@ public sealed class SequenceScene
 
     public SequenceController? Find(string name) => controllers.GetValueOrDefault(Symbol(name));
 
-    public SequenceBinding? Open(string name, float delta) => Find(name)?.Bind(delta, Resolve);
+    public SequenceBinding? Open(string name, float delta)
+    {
+        if (Find(name) is not { } controller) return null;
+        bool activating = !controller.Active;
+        var binding = controller.Bind(delta, Resolve);
+        // F5B6E0 appends on activation unless this controller is still
+        // waiting for removal from the manager's array.
+        if (activating && !active.Contains(controller)) active.Add(controller);
+        return binding;
+    }
+
+    /// <summary>F4FE10: an active NiControllerManager republishes clocks
+    /// using the scene context time, independent of graph sample calls.</summary>
+    public SequenceManagerVisit[] UpdateManager(float time)
+    {
+        if (!float.IsFinite(time)) throw new ArgumentOutOfRangeException(nameof(time));
+        List<SequenceManagerVisit> visits = [];
+        for (int i = 0; i < active.Count;)
+        {
+            var controller = active[i];
+            controller.UpdateManager(time);
+            visits.Add(new(controller.Name, controller.Active, controller.Clock));
+            if (controller.Active) i++;
+            else
+            {
+                // F4FE6E checks after Update and revisits a moved tail.
+                active[i] = active[^1];
+                active.RemoveAt(active.Count - 1);
+            }
+        }
+        return [.. visits];
+    }
 
     private SequenceKey? Resolve(SequenceTextKey key)
     {
