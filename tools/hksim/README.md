@@ -483,6 +483,28 @@ across 13 projects, with 1,494 participant frames and 133 queued deliveries.
 Rider and horse runs are independent. These are managed integration checks,
 not native recordings of the installed actors or a shared scene.
 
+```sh
+dotnet "$sim" --sample-sync-wrappers |
+  python3 tools/hksim/native_sync.py "$exe" --wrappers
+```
+
+The wrapper comparison runs `BCEDB0 → ACBC60 → BCCEA0` and `BCF480`
+with two entries per schedule. A queued `PairEnd` can retire a participant
+after update but before generation. Only surviving nodes request prediction
+and pending destination storage. `BB0910` resets world marks, but for
+nonzero approach time preserves progress at `+110`; neither it nor `BB0B90`
+clears the three scene flags at `+12A`. In-place playback therefore keeps
+these fields by node identity within the player. A fresh clone starts from
+the template instead (`BB0783..BB07D4`).
+
+All 72 schedules match across 5,184 frames, including 1,676 pose reuses,
+112 zero-delta updates, 1,816 pump passes, 3,070 deliveries, 136 retries
+and 930 prediction exchanges. Checks include the live mark fields,
+private clock, callback order, buffered tracks 0–2, published local,
+character world and all twelve transform-event words. The fixtures use
+in-place nodes, a one-bone rig, externally supplied nonidentity character
+frames, identity pending tracks and zero generation prediction offsets.
+
 ### Object graphs and Gamebryo sequences
 
 ```sh

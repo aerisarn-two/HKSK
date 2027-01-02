@@ -110,6 +110,7 @@ public sealed class MachinePlayer
     public IEnumerable<SequenceState> Sequences => player.Sequences;
     private readonly Dictionary<hkbClipGenerator, MotionClip> clips = new(ReferenceEqualityComparer.Instance);
     private readonly ClipRates? inPlaceRates;
+    private readonly Dictionary<BSSynchronizedClipGenerator, SynchronizedProgress>? inPlaceProgress;
     private readonly HashSet<MotionClip> live = [];
     private readonly HashSet<MotionClip> updating = [];
     private readonly HashSet<hkbStateMachine>? pendingChanges;
@@ -211,6 +212,7 @@ public sealed class MachinePlayer
         {
             pendingChanges = new(ReferenceEqualityComparer.Instance);
             inPlaceRates = new();
+            if (synchronized != null) inPlaceProgress = new(ReferenceEqualityComparer.Instance);
         }
         this.ragdoll = ragdoll;
         if (ragdollBoneCount.HasValue && ragdoll != null && ragdollBoneCount != ragdoll.Mapper.TargetCount)
@@ -407,7 +409,7 @@ public sealed class MachinePlayer
                     throw new NotSupportedException($"Shared active modifiers on {wrapper.m_name}.");
                 return modifiers;
             }, owner, modifierContext.Cloned ? modifierContext.Properties : null, links, offsetBinding,
-            characterRig ?? player?.Rig, sequences, inPlaceRates, Synchronized, queue);
+            characterRig ?? player?.Rig, sequences, inPlaceRates, Synchronized, queue, inPlaceProgress);
     }
 
     private MotionClip Resolve(hkbClipGenerator clip, Func<hkbClipGenerator, MotionClip> read)
@@ -781,7 +783,7 @@ public sealed class MachinePlayer
         var tracks = generateModifiers ? player.GenerateModifiers(characterPose) : default;
         if (modifierContext.Twists.Count != 0 || modifierContext.Turns.Count != 0 || modifierContext.GetUps.Count != 0 ||
             modifierContext.Feet.Count != 0 || modifierContext.Looks.Count != 0 || modifierContext.Limbs.Any(l => l.WrotePose) ||
-            initiated != null || childInitiated ||
+            initiated != null || childInitiated || generateModifiers && Synchronized != null && Participants.Any() ||
             after.Any(e => e.Global != null || e.TargetState != null || e.Child?.Transitioned == true) ||
             modifierEvents.Any(e => e.WasActive != e.Active) || player.HasSourcePose)
             pose = player.Snapshot(pose.Crossings);

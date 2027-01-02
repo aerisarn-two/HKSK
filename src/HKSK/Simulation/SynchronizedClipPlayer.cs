@@ -24,6 +24,14 @@ public sealed record SynchronizedResource(Func<bool> Acquire, Func<bool> Retry, 
 public sealed record SynchronizedSource(MotionClip Clip, BoneTransform ModelMark,
     SynchronizedScene? Scene = null, SynchronizedResource? Resource = null, float Scale = 1);
 
+// BB0910 resets both world marks but only writes +110 for a zero
+// approach time. BB0B90 leaves +110 and +12A..C on the instance.
+internal sealed class SynchronizedProgress
+{
+    public float Fraction;
+    public bool AtMark, AllInScene, AllAtMarks;
+}
+
 /// <summary>One character's scene inputs. The event names use the machine
 /// FIFO namespace. Resolve is called on activation, not on graph discovery.</summary>
 public sealed class SynchronizedService(IReadOnlyList<string> names, bool hasSymbolMap,
@@ -33,12 +41,12 @@ public sealed class SynchronizedService(IReadOnlyList<string> names, bool hasSym
     public float PredictionOffset { get; set; }
     public Func<BSSynchronizedClipGenerator, GeneratorPose>? PendingOutput { get; init; }
 
-    internal SynchronizedClipPlayer Activate(BSSynchronizedClipGenerator node, Skeleton rig)
+    internal SynchronizedClipPlayer Activate(BSSynchronizedClipGenerator node, Skeleton rig, SynchronizedProgress? progress)
     {
         var source = resolve(node);
         if (source.Clip.Rig != rig || source.Clip.Additive)
             throw new NotSupportedException($"Expected a normal synchronized clip on {rig.Name}.");
-        return new(node, source.Clip, Character, source.ModelMark, names, hasSymbolMap,
+        return new(progress ?? new(), node, source.Clip, Character, source.ModelMark, names, hasSymbolMap,
             source.Scene, source.Resource, source.Scale);
     }
 }
@@ -61,10 +69,11 @@ public sealed class SynchronizedClipPlayer
     public BoneTransform Start { get; }
     public BoneTransform End { get; set; }
     public BoneTransform StartModel { get; }
-    public float Fraction { get; private set; }
-    public bool AtMark { get; private set; }
-    public bool AllInScene { get; private set; }
-    public bool AllAtMarks { get; private set; }
+    private readonly SynchronizedProgress progress;
+    public float Fraction => progress.Fraction;
+    public bool AtMark => progress.AtMark;
+    public bool AllInScene => progress.AllInScene;
+    public bool AllAtMarks => progress.AllAtMarks;
     public float? Local => clock?.Local;
 
     // C43A77 visits the private child directly, even though it doesn't
@@ -75,7 +84,13 @@ public sealed class SynchronizedClipPlayer
     public SynchronizedClipPlayer(BSSynchronizedClipGenerator node, MotionClip child, BoneTransform character,
         BoneTransform startModel, IReadOnlyList<string> names, bool hasSymbolMap,
         SynchronizedScene? scene = null, SynchronizedResource? provider = null, float scale = 1)
+        : this(new(), node, child, character, startModel, names, hasSymbolMap, scene, provider, scale) { }
+
+    internal SynchronizedClipPlayer(SynchronizedProgress progress, BSSynchronizedClipGenerator node, MotionClip child,
+        BoneTransform character, BoneTransform startModel, IReadOnlyList<string> names, bool hasSymbolMap,
+        SynchronizedScene? scene, SynchronizedResource? provider, float scale)
     {
+        this.progress = progress;
         if (node.m_pClipGenerator is not hkbClipGenerator saved || (ClipMode)saved.m_mode == ClipMode.UserControlled ||
             node.m_variableBindingSet?.m_bindings.Count > 0 || saved.m_variableBindingSet?.m_bindings.Count > 0)
             throw new NotSupportedException($"Expected an unbound synchronized clip: {node.m_name}.");
@@ -91,7 +106,7 @@ public sealed class SynchronizedClipPlayer
         this.scene = scene ?? new();
         StartModel = startModel;
         Start = End = character;
-        if (node.m_fGetToMarkTime == 0) Fraction = 1;
+        if (node.m_fGetToMarkTime == 0) progress.Fraction = 1;
         this.scene.Enter(this);
     }
 
@@ -106,8 +121,8 @@ public sealed class SynchronizedClipPlayer
         if (retired) throw new InvalidOperationException("Retired synchronized participant.");
         if (!(delta >= 0 && float.IsFinite(delta))) throw new ArgumentOutOfRangeException(nameof(delta));
         if (clock == null && provider!.Retry()) clock = new(clip);
-        AllAtMarks = scene.AllAtMarks;
-        AllInScene = scene.AllInScene;
+        progress.AllAtMarks = scene.AllAtMarks;
+        progress.AllInScene = scene.AllInScene;
         if (clock != null && AllAtMarks)
         {
             int previous = queue.Count;
@@ -125,9 +140,9 @@ public sealed class SynchronizedClipPlayer
             events.Filter(queue, previous, hasSymbolMap);
         }
         if (Fraction < 1)
-            Fraction = Math.Min(1, Fraction + delta / Node.m_fGetToMarkTime);
+            progress.Fraction = Math.Min(1, Fraction + delta / Node.m_fGetToMarkTime);
         if (!AtMark && Fraction == 1)
-            AtMark = Near(End, character, Node.m_fMarkErrorThreshold, Node.m_bReorientSupportChar);
+            progress.AtMark = Near(End, character, Node.m_fMarkErrorThreshold, Node.m_bReorientSupportChar);
     }
 
     // AA8470 compares lanes, not distance or angular error.
@@ -148,6 +163,18 @@ public sealed class SynchronizedClipPlayer
     {
         if (retired) throw new InvalidOperationException("Retired synchronized participant.");
         float prediction = AllInScene && AtMark && AllAtMarks ? scene.Prediction(offset) : 0;
+        return Sample(character, destination, prediction);
+    }
+
+    // A provisional frame has no native output buffer. It must not
+    // exchange a prediction or request scratch for a pending child.
+    internal GeneratorPose Preview() => clock == null
+        ? new(BoneTransform.Identity, BoneTransform.Identity, clip.Rig.Bones.Select(b => b.ReferencePose).ToArray(),
+            Valid: new bool[clip.Rig.Count])
+        : Sample(BoneTransform.Identity, null, 0);
+
+    private GeneratorPose Sample(BoneTransform character, GeneratorPose? destination, float prediction)
+    {
         GeneratorPose pose;
         if (clock == null)
         {
@@ -160,7 +187,7 @@ public sealed class SynchronizedClipPlayer
         }
         else
         {
-            if (!float.IsFinite(prediction)) throw new ArgumentOutOfRangeException(nameof(offset));
+            if (!float.IsFinite(prediction)) throw new ArgumentOutOfRangeException(nameof(prediction));
             pose = clip.Generate(clock.Local, character, clock.PredictMotion(prediction, rate, scale), scale);
         }
         if (AllInScene && !AtMark)

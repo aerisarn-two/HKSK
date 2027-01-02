@@ -29,7 +29,7 @@ class ParticipantJob(IndexedPoseJob):
         self.visit_hook = n.u.hook_add(UC_HOOK_CODE, self.visit, begin=at, end=at)
         self.clip = clips[1]
         self.live = False
-        self.delay = row["delay"]
+        self.initial_delay = self.delay = row["delay"]
         self.payloads = []
         self.hooks = [n.u.hook_add(UC_HOOK_CODE, method, begin=n.base+rva, end=n.base+rva)
                       for rva, method in ((0xaf2940, self.delivery), (0xbb11f0, self.destination))]
@@ -116,10 +116,12 @@ class ParticipantJob(IndexedPoseJob):
             assert u.reg_read(x.UC_X86_REG_R8) != self.clip
             u.reg_write(x.UC_X86_REG_EAX, 1)
             return
-        if op != "setOffset":
+        if op == "setOffset":
+            assert u.reg_read(x.UC_X86_REG_XMM1) & 0xffffffff == 0
+        else:
             self.calls.append(op)
         if op in ("acquire", "retry"):
-            self.delay -= op == "retry"
+            self.delay = self.initial_delay if op == "acquire" else self.delay-1
             self.f.put(self.clip+0x30, "Q", 8 if self.delay else 1)
             u.reg_write(x.UC_X86_REG_EAX, int(not self.delay))
             self.live = True
@@ -149,11 +151,67 @@ class ParticipantJob(IndexedPoseJob):
                     output=list(self.f.get(self.output+80, "3i4x7i")), bone=list(self.f.get(self.output+176, "3i4x7i")))
 
     def close(self):
+        self.f.put(self.native.base+0x325bb90, "Q", 0)
         self.native.u.hook_del(self.service_hook)
         self.native.u.hook_del(self.visit_hook)
         for hook in self.hooks:
             self.native.u.hook_del(hook)
         super().close()
+
+
+class WrapperJob:
+    """Install a synchronized state before the first BCEDB0 wrapper call."""
+    def __init__(self, fixture, row):
+        self.f, self.row, self.frames = fixture, row, row["frames"]
+        self.job = None
+
+    def inputs(self):
+        r = self.row
+        return list(zip(r["times"], r["ids"])), dict(seconds=r["seconds"], mode=r["mode"], loop=False)
+
+    def install(self, graph, tracks, skeleton):
+        f, put = self.f, self.f.put
+        clips = [0x13c010+i*0x210 for i in range(4)]
+        self.job = ParticipantJob(f, self.row, graph, clips, tracks)
+        # Skyrim activation has already drained the initial enter notices.
+        put(QUEUE+12, "III", 0, 0, 0)
+        put(skeleton+0x18, "QI", f.node+0x1200, 1)
+        put(0x138558+128, "Q", self.job.root)
+        for i, event in enumerate(self.row["route"]):
+            array = 0x139000+(i+1)*0x500
+            put(array+24, "I", 1)
+            put(array+80, "i", event)
+        # Private authored triggers, translated in BB1750 before BCCEA0.
+        put(0x13e900+72, "i", 6)
+        put(0x13e900+104, "i", 8)
+
+    def begin(self, step, world, frame):
+        inputs = self.frames[step]
+        self.job.begin(inputs["ready"], inputs["present"])
+        self.f.put(frame+0x2a, "B", inputs["force"])
+        if inputs["input"] is not None:
+            self.f.put(world, "3i4x7i4x", *inputs["input"])
+
+    def read(self, wrapper, pose, world, state, passes, event, updates, discarded):
+        job, get = self.job, self.f.get
+        assert len(updates) <= 1
+        buf, = get(get(wrapper+0x220, "Q")[0], "Q")
+
+        def raw(ptr):
+            return list(get(ptr, "3i4x7i"))
+
+        node = self.f.node
+        return dict(state=state, passes=passes.copy(), discarded=discarded.copy(),
+                    mark=[get(node+0x110, "i")[0], *get(node+0x12a, "3B")] if job.live else None,
+                    calls=job.calls.copy(), elapsed=updates[0] if updates else None,
+                    local=get(job.clip+0xf0, "f")[0] if job.live and not job.delay else None,
+                    output=raw(buf+64), extracted=raw(buf+112), bone=raw(buf+160),
+                    character=raw(world), published=raw(pose),
+                    sink=list(struct.unpack("<12i", struct.pack("<12f", *event))))
+
+    def close(self):
+        if self.job:
+            self.job.close()
 
 
 class Fixture:
@@ -437,6 +495,28 @@ class Fixture:
         assert counts["schedules"]
         return counts
 
+    def wrappers(self, rows):
+        from native_pump import schedule
+        counts = Counter()
+        for row in map(json.loads, rows):
+            self.reset(row["names"], row["prefix"])
+            job = WrapperJob(self, row)
+            actual = list(schedule(self.n, row["distance"], row["dt"], None, False, False, participant=job))
+            for i, (observed, expected) in enumerate(zip(actual, job.frames, strict=True)):
+                for field, value in observed.items():
+                    if field in ("local", "elapsed") and expected[field] is not None:
+                        expected[field], = struct.unpack("<f", struct.pack("<f", expected[field]))
+                    assert value == expected[field], (row["seed"], i, field, value, expected[field])
+                counts["frames"] += 1
+                counts["reuse"] += observed["elapsed"] is None
+                counts["zero"] += observed["elapsed"] == 0
+                counts["passes"] += len(observed["passes"])
+                counts["deliveries"] += sum(map(len, observed["passes"]))
+                counts.update(observed["calls"])
+            counts["schedules"] += 1
+        assert counts["schedules"]
+        return counts
+
     def players(self, rows):
         counts = Counter()
         n, node, put = self.n, self.node, self.put
@@ -636,5 +716,5 @@ class Fixture:
 if __name__ == "__main__":
     fixture = Fixture(Path(sys.argv[1]))
     run = {"--bindings": fixture.bindings, "--events": fixture.events, "--players": fixture.players,
-           "--slots": fixture.slots, "--graphs": fixture.graphs}
+           "--slots": fixture.slots, "--graphs": fixture.graphs, "--wrappers": fixture.wrappers}
     print(json.dumps(run[sys.argv[2] if len(sys.argv) > 2 else "--events"](sys.stdin)))

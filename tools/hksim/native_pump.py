@@ -6,7 +6,7 @@ from native_machine import graph_steps, SM, QUEUE
 from native_tracks import Tracks, IDENTITY, CHARACTER, transform
 
 
-def schedule(native, distance, dt, trigger, cycle, forced, manager=None, fade=None):
+def schedule(native, distance, dt, trigger, cycle, forced, manager=None, fade=None, participant=None):
     u, base, put = native.u, native.base, native.movement.put
     arena = 0x1850000
     u.mem_map(arena, 0x9000)
@@ -107,7 +107,10 @@ def schedule(native, distance, dt, trigger, cycle, forced, manager=None, fade=No
                                          wrapper=None, timers=None, seconds=fade["seconds"])
         else:
             options = {}
-        graph_steps(native, [(trigger, 1), (.0625, 6)], [], starts=[0]*4,
+        cues = [(trigger, 1), (.0625, 6)]
+        if participant:
+            cues, options = participant.inputs()
+        graph_steps(native, cues, [], starts=[0]*4,
                     payloads=manager["payloads"] if manager else None,
                     foot_writers=(writers, (bones-1)//3) if writers else None,
                     powered=(powered, manager.get("forces"), manager.get("rigid")) if powered else None, **options)
@@ -163,12 +166,14 @@ def schedule(native, distance, dt, trigger, cycle, forced, manager=None, fade=No
                 put(data+48*j, "12f", *key)
         for out in (first, second):
             output(out)
+        if participant:
+            participant.install(graph, tracks, skeleton)
         native.call(0xbcd150, wrapper)
         if manager:
             from native_manager import run
             yield from run(native, arena, frame, dt, manager, passes, steps, events, updates, child_events)
             return
-        for step in range(40):
+        for step in range(len(participant.frames) if participant else 40):
             passes.clear()
             steps.clear()
             events.clear()
@@ -179,6 +184,8 @@ def schedule(native, distance, dt, trigger, cycle, forced, manager=None, fade=No
             put(frame, "f", dt)
             put(frame+0x2a, "B", forced and step in (4, 8, 15, 23, 28, 35))
             extra = {}
+            if participant:
+                participant.begin(step, world, frame)
             if fade:
                 if fade["bound"]:
                     extra["rates"] = [(.625, 1, 1.375, .875)[(step//2+i)%4] for i in range(4)]
@@ -196,6 +203,9 @@ def schedule(native, distance, dt, trigger, cycle, forced, manager=None, fade=No
             native.call(0xbcf480, wrapper, stub+8, limit=300000)
             state = get(SM+0x80, "i")[0]
             assert len(events) == 1 and not get(QUEUE+20, "I")[0]
+            if participant:
+                yield participant.read(wrapper, pose, world, state, passes, events[0], updates, discarded)
+                continue
             if not moving:
                 assert events[0] == (1, 0, 0, 0, 1, 0, 0, 0, 1, 0, 0, 0)
             assert len(updates) == bool(steps) and len(steps) <= (4 if fade else 1)
@@ -220,6 +230,8 @@ def schedule(native, distance, dt, trigger, cycle, forced, manager=None, fade=No
                        local=extra["after"][1][0][1] if pairs or nested else get(0x13c010+state*0x210+0xf0, "f")[0],
                        **extra)
     finally:
+        if participant:
+            participant.close()
         for hook in hooks:
             u.hook_del(hook)
         u.reg_write(x.UC_X86_REG_GS_BASE, gs)

@@ -22,7 +22,7 @@ internal static class SynchronizedProbe
         public override void Leave(SynchronizedClipPlayer actor) => calls.Add("leave");
     }
 
-    internal static IEnumerable<object> Graphs()
+    internal static IEnumerable<object> Graphs(bool wrapper)
     {
         var rig = new Skeleton { Name = "scene", Bones = [new Bone("root", -1, BoneTransform.Identity)] };
         var names = Enumerable.Range(0, 100).Select(i => $"event{i}").ToArray();
@@ -34,16 +34,18 @@ internal static class SynchronizedProbe
         names[10] = "2_PairEnd";
         names[21] = "NPCNotice";
         names[22] = "Notice";
-        int[] ids = [5, 6, 7, 8, 9, 10];
-        float[] times = [0, .0625f, .125f, .25f, .375f, .5f];
-        for (int seed = 0; seed < 288; seed++)
+        int[] ids = wrapper ? [6, 1] : [5, 6, 7, 8, 9, 10];
+        float[] times = wrapper ? [.0625f, .3125f] : [0, .0625f, .125f, .25f, .375f, .5f];
+        for (int seed = 0; seed < (wrapper ? 72 : 288); seed++)
         {
             string? prefix = seed % 2 == 0 ? null : "2_";
-            bool mapped = (seed & 2) != 0, root = (seed & 4) != 0;
+            bool mapped = wrapper || (seed & 2) != 0, root = (seed & 4) != 0;
             int layout = seed / 8 % 3, mode = seed / 24 % 3;
-            float seconds = mode == 0 ? 0 : .25f;
+            float seconds = mode == 0 ? 0 : wrapper ? .125f : .25f;
+            int eventMode = wrapper ? 1 : mode == 1 ? 2 : 3;
+            int[] route = !wrapper ? [1, 1, 1, 1] : seconds > 0 ? [1, 8, 3, 4] : [1, 8, 1, 1];
             int exit = seed % 144 < 72 ? 12 : 3;
-            int delay = seed < 144 ? 0 : 2;
+            int delay = wrapper ? ((seed & 2) != 0 ? 2 : 0) : seed < 144 ? 0 : 2;
             var annotations = (seed < 144 ? Array.Empty<string>() :
                 new[] { "NPCStart", "2_Start", "NPCPairEnd", "2_PairEnd", "NPCNPCStart.Sound", "2_2_Start.Sound" })
                 .Select((text, i) => new { time = times[i], text }).ToArray();
@@ -69,16 +71,17 @@ internal static class SynchronizedProbe
                     m_stateId = i, m_enable = true, m_generator = i == 1 ? group : clips[i],
                     m_enterNotifyEvents = new() { m_events = [new() { m_id = 20+i }, new() { m_id = 40+i }] },
                     m_exitNotifyEvents = new() { m_events = [new() { m_id = 30+i }, new() { m_id = 50+i }] },
-                    m_transitions = new() { m_transitions = [new() { m_toStateId = (i+1)%4, m_eventId = 1,
+                    m_transitions = new() { m_transitions = [new() { m_toStateId = (i+1)%4, m_eventId = route[i],
                         m_transition = seconds == 0 ? null : new hkbBlendingTransitionEffect
-                            { m_duration = seconds, m_eventMode = (sbyte)(mode == 1 ? 2 : 3) } }] }
+                            { m_duration = seconds, m_eventMode = (sbyte)eventMode } }] }
                 }).ToArray()
             };
             MotionClip Resolve(hkbClipGenerator saved)
             {
                 int index = Array.IndexOf(clips, saved);
                 var key = BoneTransform.Identity with { Translation = new(index, 0, 0) };
-                var cues = ids.Select((id,i) => new Cue(names[id], times[i]));
+                var cues = ids.Select((id,i) => new Cue(names[wrapper && index == 1 ? (i == 0 ? 6 : 8) :
+                    id + (wrapper && seconds > 0 ? index : 0)], times[i]));
                 if (index == 1) cues = cues.Concat(annotations.Select(a =>
                     SynchronizedSlot.Resolve(a.time, a.text, prefix, name => Array.IndexOf(names, name)))
                     .Where(t => t.EventId >= 0).Select(t => t.Cue(names[t.EventId]))).OrderBy(c => c.Time);
@@ -90,12 +93,47 @@ internal static class SynchronizedProbe
             var scene = new Scene(calls);
             int retries = 0;
             var service = new SynchronizedService(names, mapped, _ => new(Resolve(clips[1]), BoneTransform.Identity,
-                scene, new(() => { calls.Add("acquire"); return delay == 0; }, () => { calls.Add("retry"); return ++retries >= delay; },
+                scene, new(() => { calls.Add("acquire"); retries = 0; return delay == 0; }, () => { calls.Add("retry"); return ++retries >= delay; },
                     () => calls.Add("release"))))
                 { PendingOutput = _ => new(BoneTransform.Identity, BoneTransform.Identity, [BoneTransform.Identity]) };
             var player = new MachinePlayer(machine, Variables.Empty, Resolve, s => Array.IndexOf(names, s),
-                characterRig: rig, synchronized: service);
+                characterRig: rig, synchronized: service, cloneModifiers: !wrapper,
+                activation: wrapper ? GraphActivation.Skyrim : GraphActivation.Havok);
             List<object> frames = [];
+            if (wrapper)
+            {
+                var manager = new GraphManager(new GraphBinding(player, names));
+                float distance = mode == 2 ? 900 : seed % 2 == 0 ? 0 : 530;
+                const float dt = .03125f;
+                for (int i = 0; i < 72; i++)
+                {
+                    calls.Clear();
+                    scene.Ready = i % 11 != 2;
+                    scene.Present = i % 13 != 5;
+                    bool force = i % 17 == 4;
+                    BoneTransform? input = i % 23 == 0 ? new(new(i*.25f, 4, -2), new(0, .6f, 0, .8f), Vector3.One) : null;
+                    var result = manager.Step(0, new GraphInput(new(dt, new Vector3(distance, 0, 0), 80, Force: force), input));
+                    var p = result.Publications[0];
+                    var update = result.Updates[0];
+                    var d = p.Output!.World.Event;
+                    var live = player.Participants.SingleOrDefault();
+                    int[]? mark = live == null ? null : [BitConverter.SingleToInt32Bits(live.Fraction),
+                        live.AtMark ? 1 : 0, live.AllInScene ? 1 : 0, live.AllAtMarks ? 1 : 0];
+                    frames.Add(new { force, input = input.HasValue ? Raw(input.Value) : null, scene.Ready, scene.Present,
+                        calls = calls.ToArray(), state = player.Runtime.Current.m_stateId,
+                        passes = (update?.WrapperPasses ?? []).Select(batch => batch.Select(e => e.EventId)),
+                        discarded = (update?.DiscardedEvents ?? []).Select(e => e.EventId),
+                        elapsed = p.Update, local = live?.Local, mark,
+                        output = Raw(p.BufferedRoot.World), extracted = Raw(p.BufferedRoot.Extracted),
+                        bone = Raw(p.BufferedLocals.Span[0]), character = Raw(manager.Character(0)),
+                        published = Raw(p.CharacterLocals.Span[0]),
+                        sink = ParticleProbe.Words(d.M11, d.M21, d.M31, d.M12, d.M22, d.M32,
+                            d.M13, d.M23, d.M33, d.M41, d.M42, d.M43) });
+                }
+                yield return new { seed, layout, seconds, mode = eventMode, names, ids, times, prefix, mapped, root,
+                    delay, annotations, frames, distance, dt, route };
+                continue;
+            }
             for (int i = 0; i < exit+7; i++)
             {
                 calls.Clear();
@@ -115,7 +153,7 @@ internal static class SynchronizedProbe
                         c.Motion.Rate, c.PoseWeight, c.Motion.Weight, c.Motion.LocalTime) }).ToArray(),
                     bone = Raw(step.Pose.Local[0]), output = Raw(step.Pose.WorldFromIdentity!.Value) });
             }
-            yield return new { seed, layout, seconds, mode = mode == 1 ? 2 : 3, names, ids, times, prefix, mapped, root,
+            yield return new { seed, layout, seconds, mode = eventMode, names, ids, times, prefix, mapped, root,
                 delay, annotations, frames };
         }
     }

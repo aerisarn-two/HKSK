@@ -247,6 +247,7 @@ public sealed partial class BlenderPlayer
         public hkbGenerator? Saved;
         public bool Terminal => Saved is hkbReferencePoseGenerator or BGSGamebryoSequenceGenerator or BSSynchronizedClipGenerator;
         public SynchronizedService? Service;
+        public SynchronizedProgress? Progress;
         public Queue<GraphEvent>? Queue;
         public SynchronizedClipPlayer? Participant;
         public GeneratorPose? PrivatePose;
@@ -624,7 +625,8 @@ public sealed partial class BlenderPlayer
         Func<hkbModifierGenerator, Skeleton, StateModifiers>? modifiers = null, MotionPlayer? owner = null,
         Properties? properties = null, BehaviorLinks? links = null, Func<hkbClipGenerator, OffsetBinding>? offsetBinding = null,
         Skeleton? characterRig = null, SequenceService? sequences = null, ClipRates? rates = null,
-        SynchronizedService? synchronized = null, Queue<GraphEvent>? queue = null)
+        SynchronizedService? synchronized = null, Queue<GraphEvent>? queue = null,
+        Dictionary<BSSynchronizedClipGenerator, SynchronizedProgress>? inPlaceProgress = null)
     {
         if (!IsTree(root))
             throw new NotSupportedException($"Unsupported live tree root: {root.m_name}.");
@@ -669,10 +671,12 @@ public sealed partial class BlenderPlayer
             {
                 var pose = new Branch(--group, node.m_name, BlenderFlags.None, -1, 0, 0, new(0, 0, [], []), null)
                     { Saved = node };
-                if (node is BSSynchronizedClipGenerator)
+                if (node is BSSynchronizedClipGenerator sync)
                 {
                     pose.Service = synchronized;
                     pose.Queue = queue;
+                    if (inPlaceProgress != null && !inPlaceProgress.TryGetValue(sync, out pose.Progress))
+                        inPlaceProgress.Add(sync, pose.Progress = new());
                 }
                 controls?.Add(node, pose);
                 return pose;
@@ -1300,7 +1304,7 @@ public sealed partial class BlenderPlayer
                 {
                     if (group.Service == null || group.Queue == null)
                         throw new NotSupportedException($"Supply a synchronized scene service and event queue for {sync.m_name}.");
-                    group.Participant = group.Service.Activate(sync, rig);
+                    group.Participant = group.Service.Activate(sync, rig, group.Progress);
                 }
                 group.UpdateMatch(entering: true);
                 group.Resolve();
@@ -1528,8 +1532,10 @@ public sealed partial class BlenderPlayer
         var b = (Branch)node;
         if (b.Participant is { } participant)
         {
-            // Snapshots and modifier recomposition must not call the
-            // prediction service again or edit its cached private output.
+            // Finish builds diagnostic frames before the event pump can
+            // retire this node. Only surviving descriptors run BB11F0.
+            if (!generateModifiers && b.PrivatePose == null)
+                return (participant.Preview(), BoneTransform.Identity);
             b.PrivatePose ??= participant.Generate(BoneTransform.Identity,
                 participant.Local == null ? b.Service!.PendingOutput?.Invoke(participant.Node) : null,
                 b.Service!.PredictionOffset);
@@ -1872,7 +1878,8 @@ public sealed partial class BlenderPlayer
         ReadOnlySpan<BoneTransform> characterPose = default)
     {
         if (!controlsChanged && Machines.Length == 0 && arms is not [{ Borrowed: true }] &&
-            !(generateModifiers && active.Exists(n => n.Modifiers?.HasGeneration == true)))
+            !(generateModifiers && active.Exists(n => n.Modifiers?.HasGeneration == true ||
+                n is Branch { Participant: not null, PrivatePose: null })))
             return default;
         if (generateModifiers)
             foreach (var arm in arms)
