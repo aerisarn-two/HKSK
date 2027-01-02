@@ -483,6 +483,7 @@ internal static class NativeComparison
             bool mixedSwitch = switchMachines && hierarchy.GetProperty("parallel").TryGetProperty("mixed", out _);
             bool mixedBlend = parallel && !selectedMachine && !switchMachines &&
                 hierarchy.GetProperty("parallel").TryGetProperty("mixed", out _);
+            bool mixedBridge = mixedBlend && machineBridge;
             bool blendLatch = mixedBlend && hierarchy.GetProperty("parallel").TryGetProperty("latch", out _);
             bool wrapperAlias = blendLatch && hierarchy.GetProperty("parallel").TryGetProperty("alias", out _);
             bool splitMachine = mixedBlend && hierarchy.GetProperty("parallel").TryGetProperty("split", out _);
@@ -1477,6 +1478,7 @@ internal static class NativeComparison
                     graph.m_states[2].m_generator = unwrap ? owner : nodes[directional || triple ? 0 : parallel ? 5 : 3];
                     if (machineBridge)
                     {
+                        if (mixedBridge) owner.m_children[1].m_worldFromModelWeight = 0;
                         if (reverseBridge)
                             (owner.m_children[0].m_generator, owner.m_children[1].m_generator) =
                                 (owner.m_children[1].m_generator, owner.m_children[0].m_generator);
@@ -1521,6 +1523,11 @@ internal static class NativeComparison
                 }
                 var enter = graph.m_states[0].m_transitions!.m_transitions[0];
                 var leave = graph.m_states[1].m_transitions!.m_transitions[0];
+                if (mixedBridge && leave.m_transition is hkbBlendingTransitionEffect mixedEffect)
+                {
+                    mixedEffect.m_duration = bridge.GetProperty("duration").GetSingle();
+                    mixedEffect.m_selfTransitionMode = bridge.GetProperty("reentry").GetSByte();
+                }
                 if (unwrap)
                 {
                     var effect = (hkbBlendingTransitionEffect)leave.m_transition!;
@@ -2006,7 +2013,7 @@ internal static class NativeComparison
                     if (hierarchy.TryGetProperty("wild", out var route) && route.TryGetProperty("initiate", out _) &&
                         !(child?.Pending ?? []).SequenceEqual(observed[6].Deserialize<int[]>()!))
                         throw new InvalidDataException($"Child pending targets step {i}: native {observed[6]}, managed {JsonSerializer.Serialize(child)}.");
-                    bool siblings = selectedMachine || reverseBridge && row[0].GetInt32() == 2 ||
+                    bool siblings = selectedMachine || reverseBridge && !mixedBridge && row[0].GetInt32() == 2 ||
                         hierarchy.TryGetProperty("sibling", out _);
                     static int Level(string name) => name switch
                     {
@@ -2109,6 +2116,7 @@ internal static class NativeComparison
                         reparent ? "58510 reparent" :
                         syncedPair ? "58510 synchronized machine pair" :
                         triple ? "58510 fixed machine triples" :
+                        mixedBridge ? "58510 mixed machine transfer" :
                         machineBridge ? "58510 direct machine transfer" : directional ? "58510 directional machines" :
                         unwrap ? "58510 unwrapped machine" :
                         splitMachine ? "58510 split machine" :
@@ -15223,6 +15231,7 @@ internal static class NativeComparison
         Graphs(data.GetProperty("deferredStates"), rig, Check);
         Graphs(data.GetProperty("transferredArms"), rig, Check);
         Graphs(data.GetProperty("machineBridges"), rig, Check);
+        Graphs(data.GetProperty("mixedBridges"), rig, Check);
         Graphs(data.GetProperty("machineWrappers"), rig, Check);
         Graphs(data.GetProperty("reparents"), rig, Check);
         Graphs(data.GetProperty("reparentEntries"), rig, Check);
@@ -16456,7 +16465,7 @@ internal static class NativeComparison
         Console.WriteLine($"PE {data.GetProperty("sha256")}");
         foreach (var (key, stat) in stats)
             Console.WriteLine($"{key}: {stat.Count} comparisons, peak error {stat.Peak:G6}");
-        return stats.Count == (stock ? 1313 : 1291) && stats.All(s => s.Value.Count > 0 &&
+        return stats.Count == (stock ? 1314 : 1292) && stats.All(s => s.Value.Count > 0 &&
             s.Value.Peak < (s.Key == "composed clocks" ? 1e-5 : 2e-6)) ? 0 : 1;
     }
 

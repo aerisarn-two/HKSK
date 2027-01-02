@@ -108,6 +108,9 @@ def build_table(native, graph, deep, siblings, assign_ids=False, parallel=False,
         assert ptr(descriptors + 48 + 8) == 0x941010
     by_state = ptr(ptr(descriptors + 0x20))
     if isinstance(transfer, dict):
+        if transfer.get("mixed"):
+            assert count == 2 and struct.unpack("<4i", u.mem_read(by_state, 16)) == (-1, 1, 1, -1)
+            return
         assert struct.unpack("<4i", u.mem_read(by_state, 16)) == (-1, 1, 1 if transfer["reverse"] else 2, -1)
         assert ptr(descriptors+96) == GRAND
         return
@@ -1181,8 +1184,12 @@ def install(native, graph, states, spec, tracks):
         put(0x138558+128, "Q", direct)
         put(0x138558+256, "Q", child)
         put(0x139f20+52, "i", 1)
+        if mixed:
+            put(descriptor+128+68, "f", 0)
+            put(0x13bd00+72, "B", bridge["reentry"])
+            put(0x13bd00+80, "f", bridge["duration"])
         if bridge["reverse"]:
-            put(descriptor+48, "Q", GRAND)
+            put(descriptor+48, "Q", states[3] if mixed else GRAND)
             put(descriptor+128+48, "Q", CHILD)
     if "deferState" in spec:
         # Delay the state ID, not the activation of the target generator.
@@ -2555,6 +2562,28 @@ def machine_bridges(native):
         if timer == "drive":
             assert sum(4 in row[5] and row[0] == 2 for row in test["rows"]) == 2
         yield test
+
+
+def mixed_bridges(native):
+    """Direct machine -> fixed machine and clip in either order -> same machine."""
+    for reverse, mode, dt, (seconds, duration, reentry), fade in itertools.product(
+            (False, True), (1, 2, 3), (1/30, .0625), ((0, 0, 0), (.1875, 0, 3),
+            (.1875, .1875, 0), (.1875, .1875, 3)), (False, True)):
+        if not seconds and (mode != 1 or fade):
+            continue
+        tree = dict(groups=[[1, 3]], states=[0, -1, 2, 3, 4, 5], blendFlags=0, initial=[0])
+        bridge = dict(timer=False, reverse=reverse, bound=False, mixed=True, duration=duration, reentry=reentry)
+        config = dict(master=-1, event=16, fade=False, masks=[.25, .75], bridge=bridge, mixed=True, world=1)
+        spec = dict(target=-1, guard=-1, event=4, seconds=seconds, childFade=fade,
+                    wrapper=None, timers=None, arm=True, parallel=config,
+                    machineWords=dict(fields=["isActive", "currentStateId"], mode=0))
+        shapes = [(d, r, [(0, .125), (1, d*.675)]) for d, r in (
+            (1, 1), (1.2, .75), (1.375, 1.3), (2, 1), (.875, 1.1), (1.5, .9))]
+        events = {1: [1], 9: [2], 11: [4], 13: [2], 24: [3], 25: [2]}
+        frames = [(events.get(i, []), dt, []) for i in range(36)]
+        yield graph_steps(native, [(.35, 40), (.5, 50), (.625, 85)], frames, [0, .125, .2, .25, .3, 0],
+                          seconds=seconds, mode=mode, flags=[0]*4, sync=shapes, nested=spec, tree=tree,
+                          trace_modes=True)
 
 
 def transferred_arms(native):

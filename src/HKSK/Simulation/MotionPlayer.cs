@@ -1163,8 +1163,12 @@ public sealed class MotionPlayer
     internal void Transition(BlenderPlayer tree, Fade? fade, int targetState, StateModifiers? modifiers = null,
         MotionPlayer? carried = null)
     {
+        // A newly activated blender doesn't restart its already live arm,
+        // even with a zero-duration Blend effect on the incoming edge.
+        bool mixedBlend = fade is { Timing: Timing.Independent, StartFraction: 0, Live: null, Reentry: Reentry.Blend }
+            && ActiveGenerators.MixedMachinePair(tree.SavedRoot);
         if (tree.TookMachine && fade is { Timing: not Timing.Independent } ||
-            layers[^1].TransferredOut && !CanTransfer(fade))
+            layers[^1].TransferredOut && !CanTransfer(fade) && !mixedBlend)
             throw new NotSupportedException("A shared machine requires an independent stance transition.");
         if (tree.Rig != Rig || tree.ActiveClips.Any(c => IsActive(c) && !OwnsArm(c)) ||
             tree.Machines.Any(m => m.Player.ActiveLeaves.Any(IsActive)))

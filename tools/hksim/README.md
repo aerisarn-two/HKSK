@@ -231,6 +231,9 @@ The upper and lower body arms share one `MT_StandingBehavior` instance.
 With these supplied inputs the one active control is `NetchTurnRight180`,
 including during both fades. The plan completes 42 runs, 39 with both
 immediate transitions (6,459 frames, 9,687 clocks and 388 queued deliveries).
+Both SphereCenturion runs now reach frame 62. `Unfold_Blend` keeps the
+running locomotion machine alongside `Unfold` from frame 3. The next
+operation reaches a selector with machine alternatives in `Weap_Equip_Blend`.
 
 | Scope | Evidence | What a pass does not establish |
 |---|---|---|
@@ -710,6 +713,14 @@ leaf calls. The fixture includes cuts, independently timed effects with
 fixed or bound durations, all three event masks, both descriptor orders
 and 104 timer-driven transitions. Forced entries, changing membership
 and interruptions of the parent fade are outside this transfer case.
+
+`mixedBridges` pairs the retained machine with a clip in either order.
+The new blender activates the clip without restarting the machine, even
+when the incoming effect requests Blend with zero duration. The return
+to the direct machine uses a cut or default re-entry. Across 76 schedules
+the fixture checks 2,736 generated frames, 4,522 clocks and movement
+entries, 4,740 clip updates, 6,580 deliveries and 10,944 ordered machine
+writes. Native records show two references in 420 overlapping frames.
 
 `machineWrappers` follows a machine across a direct path and a path
 through an enabled or disabled `BSIsActiveModifier`. `AF14B1` retains

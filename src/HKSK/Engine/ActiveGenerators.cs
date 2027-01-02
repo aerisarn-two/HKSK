@@ -85,6 +85,13 @@ public static class ActiveGenerators
         node is hkbBlenderGenerator { m_flags: (short)BlenderFlags.None } pair && FixedPair(pair) &&
         pair.m_children.All(c => c.m_variableBindingSet is null or { m_bindings: [{ m_memberPath: "boneWeights" }] });
 
+    internal static bool MixedMachinePair(hkbGenerator? node) =>
+        node is hkbBlenderGenerator pair && IndependentPair(pair) &&
+        pair.m_children.All(c => c.m_variableBindingSet == null) &&
+        pair.m_children.Count(c => c.m_generator is hkbStateMachine) == 1 &&
+        pair.m_children.Any(c => c.m_generator is hkbClipGenerator { m_variableBindingSet: null } clip &&
+            (ClipMode)clip.m_mode is ClipMode.SinglePlay or ClipMode.Looping);
+
     // Independent descriptor edges preserve their own step, mask and
     // world weight. A nested state lookup visits them in saved order.
     private static bool IndependentSlots(hkbBlenderGenerator b) =>
@@ -122,7 +129,8 @@ public static class ActiveGenerators
     // The same attack contributes directly and as the first child of a
     // masked pair. The second child supplies independent locomotion.
     internal static hkbGenerator? SplitBasis(hkbGenerator? node) =>
-        node is hkbBlenderGenerator { m_flags: 17, m_indexOfSyncMasterChild: -1, m_subtractLastChild: false,
+        node is hkbBlenderGenerator { m_flags: (short)(BlenderFlags.Synchronize | BlenderFlags.Parametric),
+            m_indexOfSyncMasterChild: -1, m_subtractLastChild: false,
             m_children: [{ m_generator: var attack, m_variableBindingSet: null },
                 { m_generator: hkbBlenderGenerator pair, m_variableBindingSet: null }] } &&
         attack is hkbClipGenerator or hkbStateMachine &&
@@ -142,10 +150,12 @@ public static class ActiveGenerators
     // directional machines. Their output bindings can alias the same word.
     internal static hkbStateMachine? DirectionalTarget(hkbGenerator? node)
     {
-        if (node is not hkbBlenderGenerator { m_flags: 17, m_indexOfSyncMasterChild: -1,
+        const short ladder = (short)(BlenderFlags.Synchronize | BlenderFlags.Parametric);
+        const short compass = ladder | (short)BlenderFlags.Cyclic;
+        if (node is not hkbBlenderGenerator { m_flags: ladder, m_indexOfSyncMasterChild: -1,
                 m_subtractLastChild: false, m_children: [
                     { m_generator: hkbStateMachine standing, m_variableBindingSet: null },
-                    { m_generator: hkbBlenderGenerator { m_flags: 49, m_indexOfSyncMasterChild: -1,
+                    { m_generator: hkbBlenderGenerator { m_flags: compass, m_indexOfSyncMasterChild: -1,
                         m_subtractLastChild: false } directions, m_variableBindingSet: null }] } ||
             directions.m_children.Count < 2) return null;
         static bool Direct(hkbStateMachine m) => m.m_wildcardTransitions?.m_transitions.Count is null or 0 &&

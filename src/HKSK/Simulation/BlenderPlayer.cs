@@ -552,7 +552,8 @@ public sealed partial class BlenderPlayer
 
     internal NestedMachine? ReleaseMachine(hkbStateMachine next)
     {
-        if (!IndependentMachinePair || liveArms.Length != 2 ||
+        if (!(IndependentMachinePair && liveArms.Length == 2 ||
+              ActiveGenerators.MixedMachinePair(SavedRoot) && liveArms.Length == 1) ||
             Array.Find(liveArms, a => a.Saved == next) is not { } arm) return null;
         var child = arm.Release();
         RefreshMachines();
@@ -809,8 +810,8 @@ public sealed partial class BlenderPlayer
                     arm.TakeOver(source);
             old.RefreshMachines();
         }
-        else if (owner != null && entry == null && ActiveGenerators.IndependentPair(root) &&
-            ActiveGenerators.ParallelMachines(root))
+        else if (owner != null && entry == null && (ActiveGenerators.IndependentPair(root) &&
+            ActiveGenerators.ParallelMachines(root) || ActiveGenerators.MixedMachinePair(root)))
         {
             foreach (var arm in machines)
                 if (owner.ReleaseMachine(arm.Saved) is { } direct) arm.TakeOver(direct);
