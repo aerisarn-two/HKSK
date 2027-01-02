@@ -1,6 +1,7 @@
 """Replay NIF float/point streams and controller visits through Skyrim's NiAnimation routines."""
 import argparse
 from collections import Counter
+from contextlib import ExitStack
 import json
 import math
 from pathlib import Path
@@ -177,14 +178,14 @@ def run(exe, rows):
     print(json.dumps(dict(scenes=len(paths), counts=counts, modes=modes)))
 
 
-def replay(exe, report):
+def replay(native, load, report, cleanup):
     """Supply the open/sample/stop stream; visit real blend slots after each frame."""
     targets = report.get("boolTargets", [])
     shaders = report.get("shaderTargets", [])
-    native, load = fixture(exe, bool(targets), bool(shaders))
     u, base, put = native.u, native.base, native.movement.put
     arena = 0x1900000
     u.mem_map(arena, 0x1000000)
+    cleanup.callback(u.mem_unmap, arena, 0x1000000)
     manager, output, mod = arena, arena+256, arena+272
     put(base+0x17c8e58, "Q", mod)
     put(mod, "B", 0xc3)
@@ -193,7 +194,7 @@ def replay(exe, report):
         a, b = (struct.unpack("<f", struct.pack("<I", uc.reg_read(reg) & 0xffffffff))[0]
                 for reg in (x.UC_X86_REG_XMM0, x.UC_X86_REG_XMM1))
         uc.reg_write(x.UC_X86_REG_XMM0, bits(math.fmod(a, b)))
-    u.hook_add(UC_HOOK_CODE, modulo, begin=mod, end=mod)
+    cleanup.callback(u.hook_del, u.hook_add(UC_HOOK_CODE, modulo, begin=mod, end=mod))
     ptr = arena+4096
 
     def alloc(size):
@@ -238,32 +239,35 @@ def replay(exe, report):
             put(blocks+32*i, "Q8xQBB", sources[block], blends[target], 255, row["priority"])
 
     counts = Counter()
-    visit = target_visits(native, alloc, blends, targets) if targets else None
-    shade = shader_visits(native, alloc, blends, shaders) if shaders else None
+    visit = target_visits(native, alloc, blends, targets, cleanup) if targets else None
+    shade = shader_visits(native, alloc, blends, shaders, cleanup) if shaders else None
     if shade:
         assert len(report["shaderTrace"]) == len(report["trace"])
     if visit:
         assert len(report["targetTrace"]) == len(report["trace"])
     for step, expected in zip(report["trace"], report["blendTrace"], strict=True):
         frame = step["frame"]
-        assert frame == expected["frame"]
+        assert frame == expected["frame"] == counts["frames"]
+        counts["frames"] += 1
         for call in step["calls"]:
             op = call["operation"]
             if op == "Missing":
+                assert call["sequence"].upper() not in names
+                counts[op] += 1
                 continue
             c = names[call["sequence"].upper()]
             if op == "Open":
                 put(native.stack+40, "f4xQB", 0, 0, 0)
-                native.call(0xf57d50, c, 0, 1, xmm3=1)
+                native.call(0xf57d50, c, 0, 1, xmm3=1, limit=500000)
                 put(c+108, "f", -call["time"])
             elif op == "Sample":
                 put(c+48, "f", call["weight"])
-                native.call(0xf573e0, c, r8=1, xmm1=call["time"])
+                native.call(0xf573e0, c, r8=1, xmm1=call["time"], limit=500000)
                 clock = struct.unpack("<3f", u.mem_read(c+80, 12))
                 assert clock == tuple(f32(call["clock"][k]) for k in ("time", "accumulated", "local"))
             else:
                 assert op == "Stop"
-                native.call(0xf57ed0, c)
+                native.call(0xf57ed0, c, limit=500000)
             counts[op] += 1
         seen = {key: u.mem_read(b+26, 1)[0] for key, b in blends.items()}
         assert {k: v for k, v in seen.items() if v} == {v["block"]: v["inputs"] for v in expected["values"]}
@@ -290,18 +294,48 @@ def replay(exe, report):
         if shade:
             assert report["shaderTrace"][frame]["frame"] == frame
             shade(report["shaderTrace"][frame], counts)
-    assert counts["blends"]
-    print(json.dumps(counts))
+    assert counts["frames"]
+    return counts
+
+
+def compare_controllers(exe, rows):
+    native, load = fixture(exe, True, True)
+    counts, excluded = Counter(), {}
+    seen = set()
+    for line in rows:
+        row = json.loads(line)
+        path, report = row["path"], row["report"]
+        assert path not in seen
+        seen.add(path)
+        if row["error"]:
+            assert report is None
+            excluded[path] = row["error"]
+            continue
+        try:
+            with ExitStack() as cleanup:
+                scene = replay(native, load, report, cleanup)
+        except Exception as exc:
+            raise RuntimeError(path) from exc
+        counts.update(scene)
+        counts["scenes"] += 1
+        counts["withBlends"] += bool(scene["blends"])
+    assert counts["scenes"] and counts["blends"]
+    print(json.dumps(dict(comparisons=counts, excluded=excluded)))
 
 
 if __name__ == "__main__":
     parser = argparse.ArgumentParser(description=__doc__)
     parser.add_argument("exe", type=Path)
-    parser.add_argument("--replay", action="store_true", help="read a --play-nif report with controller blending enabled")
+    mode = parser.add_mutually_exclusive_group()
+    mode.add_argument("--replay", action="store_true", help="read a --play-nif report with controller blending enabled")
+    mode.add_argument("--controllers", action="store_true", help="read --sample-nif-controllers JSON Lines")
     if not __debug__:
         raise RuntimeError("Run without -O: comparison assertions are required.")
     args = parser.parse_args()
-    if args.replay:
-        replay(args.exe, json.load(sys.stdin))
+    if args.controllers:
+        compare_controllers(args.exe, sys.stdin)
+    elif args.replay:
+        with ExitStack() as cleanup:
+            print(json.dumps(replay(*fixture(args.exe, True, True), json.load(sys.stdin), cleanup)))
     else:
         run(args.exe, sys.stdin)

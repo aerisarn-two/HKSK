@@ -192,6 +192,30 @@ internal sealed record NifScene(string Project, int? Manager, NifScene.Entry[] C
         }
     }
 
+    // Stream one independent scene at a time; large managers can have hundreds
+    // of controllers and a single failing asset must not erase the other rows.
+    internal static IEnumerable<object> ControllerProbes(string meshes, string directory)
+    {
+        var plan = new SequenceReplay.Plan(30, WriteBools: true, WriteShaders: true);
+        foreach (var (relative, bytes) in Scenes(directory))
+        {
+            object? report = null;
+            string? error = null;
+            try
+            {
+                using var stream = new MemoryStream(bytes, writable: false);
+                var scene = Read(NifModel.Load(stream, Schema.Value), writes: true, shaders: true);
+                report = scene.Play(meshes, plan);
+            }
+            catch (Exception ex) when (ex is IOException or InvalidOperationException or NotSupportedException
+                or ArgumentException or InvalidDataException)
+            {
+                error = ex.Message;
+            }
+            yield return new { path = relative, report, error };
+        }
+    }
+
     internal static object Probe(string meshes, string directory, bool isolate)
     {
         const int frames = 30;

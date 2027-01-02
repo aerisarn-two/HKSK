@@ -28,6 +28,7 @@ if (args.Length != 3 && args is not ["--measure-skin" or "--check-bank" or "--pr
     Console.Error.WriteLine("hksim --play-nif <extracted meshes> <model.nif> < plan.json > sequences.json");
     Console.Error.WriteLine("hksim --probe-nifs <extracted meshes> <model directory> > scenes.json");
     Console.Error.WriteLine("hksim --sample-nifs <extracted meshes> <model directory> > samples.json");
+    Console.Error.WriteLine("hksim --sample-nif-controllers <extracted meshes> <model directory> > controllers.jsonl");
     Console.Error.WriteLine("hksim --sample-nif-floats <model directory> > floats.jsonl");
     Console.Error.WriteLine("hksim --sample-nif-bools <model directory> > bools.jsonl");
     Console.Error.WriteLine("hksim --sample-nif-points <model directory> > points.jsonl");
@@ -49,6 +50,12 @@ try
             _ => NifScene.FloatProbes(models)
         };
         foreach (var row in probes)
+            Console.WriteLine(JsonSerializer.Serialize(row, json));
+        return 0;
+    }
+    if (args is ["--sample-nif-controllers", var controllerMeshes, var controllerDirectory])
+    {
+        foreach (var row in NifScene.ControllerProbes(controllerMeshes, controllerDirectory))
             Console.WriteLine(JsonSerializer.Serialize(row, json));
         return 0;
     }

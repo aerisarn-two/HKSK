@@ -51,7 +51,7 @@ def destination(prop, field, bank):
     return material+offsets[field], "f"
 
 
-def shader_visits(native, alloc, blends, targets):
+def shader_visits(native, alloc, blends, targets, cleanup):
     base, u, put = native.base, native.u, native.movement.put
     context, stub = alloc(32), alloc(16)
     put(stub, "B", 0xc3)
@@ -62,7 +62,7 @@ def shader_visits(native, alloc, blends, targets):
     def cosine(uc, address, size, unused):
         arg, = struct.unpack("<f", struct.pack("<I", uc.reg_read(x.UC_X86_REG_XMM0) & 0xffffffff))
         uc.reg_write(x.UC_X86_REG_XMM0, bits(cosf(arg)))
-    u.hook_add(UC_HOOK_CODE, cosine, begin=stub, end=stub)
+    cleanup.callback(u.hook_del, u.hook_add(UC_HOOK_CODE, cosine, begin=stub, end=stub))
     properties, controllers, touched = {}, {}, []
     for t in targets:
         ident = t["property"]
@@ -85,7 +85,8 @@ def shader_visits(native, alloc, blends, targets):
     def written(uc, access, address, size, value, unused):
         touched.extend(range(address, address+size))
     if properties:
-        u.hook_add(UC_HOOK_MEM_WRITE, written, begin=min(properties.values()), end=max(properties.values())+527)
+        cleanup.callback(u.hook_del, u.hook_add(UC_HOOK_MEM_WRITE, written,
+                         begin=min(properties.values()), end=max(properties.values())+527))
 
     def visit(step, counts):
         frame = step["frame"]

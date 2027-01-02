@@ -18,7 +18,7 @@ def map_targets(native, pe):
         u.mem_write(base+page, pe.d[off:off+4096])
 
 
-def target_visits(native, alloc, blends, targets):
+def target_visits(native, alloc, blends, targets, cleanup):
     base, u, put = native.base, native.u, native.movement.put
     objects, modifiers, controllers, symbols = {}, {}, {}, {}
     context, cast = alloc(32), alloc(16)
@@ -72,7 +72,7 @@ def target_visits(native, alloc, blends, targets):
 
     def setter(uc, address, size, unused):
         setters.append(uc.reg_read(x.UC_X86_REG_RCX))
-    u.hook_add(UC_HOOK_CODE, setter, begin=base+0xf9d7b0, end=base+0xf9d7b0)
+    cleanup.callback(u.hook_del, u.hook_add(UC_HOOK_CODE, setter, begin=base+0xf9d7b0, end=base+0xf9d7b0))
 
     def visit(step, counts):
         put(context, "fI", step["frame"], 0)

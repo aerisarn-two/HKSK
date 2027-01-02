@@ -611,6 +611,22 @@ startup cases together exercise all 24 installed selector combinations
 in 10,200 writes. The Skull of Corruption destruction scene also
 exercises negative alpha and nonzero falloff angles.
 
+To check simultaneous controller inputs across an extracted corpus,
+stream one 30-frame schedule per scene. A load failure is an explicit
+excluded row; a native mismatch stops the comparison at that scene.
+
+```sh
+dotnet "$sim" --sample-nif-controllers "$meshes" "$models" > controllers.jsonl
+python3 tools/hksim/native_nif_float.py "$exe" --controllers < controllers.jsonl
+```
+
+The comparison supplies graph calls and checks controller clocks, slot
+membership, blend values and target changes against the executable.
+`withBlends` counts only scenes with at least one active scalar, point
+or boolean blend. A scene can exercise clocks or inactive targets
+without exercising any blend. Missing sequence lookups are counted
+separately from failed scene loads.
+
 The manager links sequences in storage order (`F4F46B`). `F501F0`
 rejects an already owned pointer. `F52F63` replaces the name lookup
 when another object has the same fixed name. `native_sequence.lookups`
