@@ -53,7 +53,8 @@ try
     {
         var playback = JsonSerializer.Deserialize<SequenceReplay.Plan>(Console.OpenStandardInput(), json)
             ?? throw new InvalidDataException("Expected a sequence playback plan.");
-        Console.WriteLine(JsonSerializer.Serialize(NifScene.Load(modelPath, playback.SampleFloats || playback.BlendFloats, playback.BlendBools)
+        Console.WriteLine(JsonSerializer.Serialize(NifScene.Load(modelPath, playback.SampleFloats || playback.BlendFloats,
+            playback.BlendBools, playback.WriteBools)
             .Play(hkxMeshes, playback), json));
         return 0;
     }

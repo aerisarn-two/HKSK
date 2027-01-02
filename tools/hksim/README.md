@@ -439,7 +439,8 @@ the single footer root, its `BSBehaviorGraphExtraData` project path and
 the first `NiControllerManager` in its controller chain. `sceneSource`
 lists the manager and sequence block indices, names, clock intervals,
 frequencies, loop flags and raw text keys. It accepts Skyrim streams
-83 and 100. Target writes, particles and rendering are excluded.
+83 and 100. Boolean target writes are opt-in. Particle simulation and
+rendering are excluded.
 
 Add `"sampleFloats": true` to a `--play-nif` plan to inspect the raw
 `NiFloatInterpolator` contributions at each active sequence's local
@@ -530,6 +531,31 @@ The 96 mixed slot schedules compare another 2,496 boolean results.
 Rune lightning, Eye of Magnus, Imperial fishing and the 180-frame
 `dlc01/effects/dlc1eclipseburstfx01.nif` startup matched 8,200 boolean
 results, including 534 unset and 3,600 with two sources.
+
+`"writeBools": true` includes `blendBools` and visits each distinct
+manager-controlled `NiVisController` and `NiPSysModifierActiveCtlr` in
+first controlled-block order after each wrapper step. `boolTargets`
+describes the links and `targetTrace` records the resulting object
+flags, modifier activity, setter calls and cumulative update flags.
+This is a supplied visit schedule, independent of the renderer's
+scene traversal. Emitter and lightning booleans remain blend outputs.
+
+The replay executes the `EE064F` flag normalization tail, `F8A340`
+visibility update, `FA0E70` modifier lookup and `FC1790` active update.
+The fixture supplies particle system RTTI and interned name identities.
+`F8A426` changes only the application cull bit. A hidden-to-visible
+edge ORs `0x1000` into the visit context. `FB57D0` calls slot 40
+(`F9D7B0` for drag and bomb modifiers) only on an actual change.
+Invalid blends preserve previous state.
+
+The saved blocks include 820 visibility targets and 1,530 modifier
+targets across 459 scenes. Six native replays matched 36,750 visibility
+visits, 10,140 modifier visits and 88 setter calls. Use `writeBools`
+with the Eye and lightning cases above, `cases/nif-soul.json` with
+`effects/fxalduinsoulescape.nif`, and 180 frames at 30 Hz for
+`water/dlc2oceanwavecurveouter.nif`, `effects/fxtg09nocturnalbirds.nif`
+and `dlc01/effects/dlc1eclipseburstfx01.nif`. The last scene hides nine
+objects on frame 0 and reveals them on frame 7.
 
 The manager links sequences in storage order (`F4F46B`). `F501F0`
 rejects an already owned pointer. `F52F63` replaces the name lookup

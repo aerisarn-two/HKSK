@@ -1,5 +1,5 @@
 {
   "frames": 150,
   "blendFloats": true,
-  "blendBools": true
+  "writeBools": true
 }

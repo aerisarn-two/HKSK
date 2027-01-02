@@ -7,6 +7,7 @@ using NIFSharp;
 /// <summary>Bind the project and controller manager attached to one SE scene root.</summary>
 internal sealed record NifScene(string Project, int? Manager, NifScene.Entry[] Controllers)
 {
+    internal NifBoolTarget[] BoolTargets { get; init; } = [];
     internal sealed record Entry(int Block, string Name, SequenceReplay.Controller Data)
     {
         internal NifFloat[] Floats { get; init; } = [];
@@ -15,10 +16,10 @@ internal sealed record NifScene(string Project, int? Manager, NifScene.Entry[] C
     private static readonly Lazy<NifXmlDatabase> Schema = new(NifXmlDatabase.LoadEmbedded);
     private enum Cycle : uint { Loop, Reverse, Clamp }
 
-    internal static NifScene Load(string path, bool floats = false, bool bools = false) =>
-        Read(NifModel.Load(path, Schema.Value), floats, bools);
+    internal static NifScene Load(string path, bool floats = false, bool bools = false, bool writes = false) =>
+        Read(NifModel.Load(path, Schema.Value), floats, bools, writes);
 
-    private static NifScene Read(NifModel model, bool floats = false, bool bools = false)
+    private static NifScene Read(NifModel model, bool floats = false, bool bools = false, bool writes = false)
     {
         if (model.Version != 0x14020007 || model.BSVersion is not (83 or 100))
             throw new NotSupportedException($"Expected a Skyrim NIF, got {model.Version:X8}/{model.BSVersion}.");
@@ -55,9 +56,12 @@ internal sealed record NifScene(string Project, int? Manager, NifScene.Entry[] C
             controllers.Add(new(model.IndexOf(sequence), model.GetName(sequence),
                 new(Number(sequence, "Stop Time"), Number(sequence, "Start Time"),
                     Number(sequence, "Frequency"), cycle == Cycle.Loop, text))
-                { Floats = floats ? NifFloat.Read(model, sequence) : [], Bools = bools ? NifBool.Read(model, sequence) : [] });
+                { Floats = floats ? NifFloat.Read(model, sequence) : [], Bools = bools || writes ? NifBool.Read(model, sequence) : [] });
         }
-        return new(project, model.IndexOf(manager), [.. controllers]);
+        return new(project, model.IndexOf(manager), [.. controllers])
+        {
+            BoolTargets = writes ? NifBoolTarget.Read(model, controllers.SelectMany(c => c.Bools)).ToArray() : []
+        };
     }
 
     internal object Play(string meshes, SequenceReplay.Plan plan, SequenceReplay.Summary? summary = null)

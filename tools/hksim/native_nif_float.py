@@ -10,6 +10,7 @@ import sys
 from unicorn import UC_HOOK_CODE, UC_PROT_EXEC, UC_PROT_READ, x86_const as x
 from native_check import Native, PE, bits
 from native_movement import f32
+from native_nif_targets import map_targets, target_visits
 
 
 def controller_ids(native):
@@ -46,9 +47,11 @@ def controller_ids(native):
                 assert u.reg_read(x.UC_X86_REG_RAX) == text+i+1
 
 
-def fixture(exe):
+def fixture(exe, writes=False):
     pe, native = PE(exe), Native(exe)
     u, base, put = native.u, native.base, native.movement.put
+    if writes:
+        map_targets(native, pe)
     for name, table, slot, method in (("NiBoolData", 0x1a56de8, 24, 0xf74e40),
                                       ("NiBoolInterpolator", 0x1a56fe0, 42, 0xf75b20),
                                       ("NiBoolTimelineInterpolator", 0x1a57288, 42, 0xf76330),
@@ -155,7 +158,8 @@ def run(exe, rows):
 
 def replay(exe, report):
     """Supply the open/sample/stop stream; visit real blend slots after each frame."""
-    native, load = fixture(exe)
+    targets = report.get("boolTargets", [])
+    native, load = fixture(exe, bool(targets))
     u, base, put = native.u, native.base, native.movement.put
     arena = 0x1900000
     u.mem_map(arena, 0x1000000)
@@ -208,6 +212,9 @@ def replay(exe, report):
             put(blocks+32*i, "Q8xQBB", sources[block], blends[target], 255, row["priority"])
 
     counts = Counter()
+    visit = target_visits(native, alloc, blends, targets) if targets else None
+    if visit:
+        assert len(report["targetTrace"]) == len(report["trace"])
     for step, expected in zip(report["trace"], report["blendTrace"], strict=True):
         frame = step["frame"]
         assert frame == expected["frame"]
@@ -244,6 +251,9 @@ def replay(exe, report):
                 counts["true" if item["value"] else "false" if valid else "unset"] += 1
             counts["blends"] += 1
             counts["multiple"] += item["inputs"] > 1
+        if visit:
+            assert report["targetTrace"][frame]["frame"] == frame
+            visit(report["targetTrace"][frame], counts)
     assert counts["blends"]
     print(json.dumps(counts))
 
@@ -251,7 +261,7 @@ def replay(exe, report):
 if __name__ == "__main__":
     parser = argparse.ArgumentParser(description=__doc__)
     parser.add_argument("exe", type=Path)
-    parser.add_argument("--replay", action="store_true", help="read a --play-nif report with blendFloats or blendBools")
+    parser.add_argument("--replay", action="store_true", help="read a --play-nif report with blendFloats, blendBools or writeBools")
     if not __debug__:
         raise RuntimeError("Run without -O: comparison assertions are required.")
     args = parser.parse_args()
