@@ -1150,6 +1150,31 @@ The installed probe gained 11 systems and matched 304 live atlas rows
 and 198 draws. Without `sceneSeed`, systems needing the stream report
 the missing dependency in `particleExclusions`.
 
+### Particle gravity
+
+```sh
+dotnet "$sim" --sample-particle-gravity |
+  python3 tools/hksim/native_particles.py "$exe"
+```
+
+`NiPSysGravityModifier` (`F9C7E0`) resolves the origin from the two
+current world transforms. World-aligned direction uses the gravity
+object's live **local** orientation. Strength is scaled by 1.6. Decay
+uses absolute projected distance for planar forces and radial distance
+for spherical forces. With both spherical decay and turbulence, `F9CFC2`
+uses the modifier axis for acceleration. Turbulence consumes three CRT
+draws per active row even for zero elapsed time, in the same stream as
+births. The native harness supplies the host `expf` import.
+
+The control compared all eight combinations of type, decay and
+turbulence with one to three fields, different transforms and modifier
+orders. 67,996 active rows and 125,295 turbulence draws matched.
+The installed comparison gained 112 systems (95 single, 15 double and
+two triple gravity chains) in 75 scenes. These systems produced 2,214
+births and 8,196 active rows; the 1,458 gravity visits used saved
+strengths. A live strength override is supported by the binding but
+was not exercised by these visits.
+
 The manager links sequences in storage order (`F4F46B`). `F501F0`
 rejects an already owned pointer. `F52F63` replaces the name lookup
 when another object has the same fixed name. `native_sequence.lookups`

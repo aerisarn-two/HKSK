@@ -4,6 +4,14 @@ using NIFSharp;
 using static ParticleProbe;
 using Field = HKSK.Simulation.SequenceScalarField;
 
+/// <summary>One CRT stream shared by initializers and update modifiers in scene order.</summary>
+internal sealed class NifParticleDraws(int[] values)
+{
+    internal int Cursor { get; private set; }
+    internal int Draw() => Cursor < values.Length ? values[Cursor++] : throw new InvalidDataException("Exhausted volumeDraws.");
+    internal int[] Since(int first) => values[first..Cursor];
+}
+
 /// <summary>Volume births with an optional persistent particle system.</summary>
 internal sealed class NifVolumes
 {
@@ -12,11 +20,10 @@ internal sealed class NifVolumes
     private readonly Dictionary<int, Slot> slots = [];
     private readonly NifWorld worlds;
     private readonly NifParticleLife? life;
-    private readonly int[] draws;
-    private int cursor;
+    private readonly NifParticleDraws draws;
     internal List<object> Source { get; } = [];
 
-    internal NifVolumes(NifScene scene, NifWorld world, int[] volumeDraws, NifParticleLife? particleLife)
+    internal NifVolumes(NifScene scene, NifWorld world, NifParticleDraws volumeDraws, NifParticleLife? particleLife)
     {
         life = particleLife;
         worlds = world;
@@ -76,9 +83,6 @@ internal sealed class NifVolumes
         }
     }
 
-    private int Draw() => cursor < draws.Length ? draws[cursor++] :
-        throw new InvalidDataException("Exhausted volumeDraws.");
-
     internal object? Visit(NifEmitter target, NifScalarWrites scalars, List<SequenceEmission> requests)
     {
         if (!slots.TryGetValue(target.Controller, out var slot)) return null;
@@ -93,14 +97,14 @@ internal sealed class NifVolumes
             PlanarAngle = Read(Field.PlanarAngle, s.PlanarAngle), Radius = Read(Field.InitialRadius, s.Radius),
             LifeSpan = Read(Field.LifeSpan, s.LifeSpan)
         };
-        int first = cursor;
+        int first = draws.Cursor;
         List<object> particles = [];
         int count, start;
         if (life?.BeforeEmission(target.Object, scalars) is { } system)
         {
             int previous = system.Pending.Length;
             foreach (var request in requests)
-                system.Emit(slot.Emitter, request, settings, volume, life.Budget, Draw);
+                system.Emit(slot.Emitter, request, settings, volume, life.Budget, draws.Draw);
             foreach (var p in system.Pending[previous..]) particles.Add(Record(p));
             count = system.Pending.Length;
             start = system.First;
@@ -108,11 +112,11 @@ internal sealed class NifVolumes
         else
         {
             foreach (var request in requests)
-                slot.Emitter.Emit(request, settings, volume, slot.Batch, 1, 1, Draw, p => particles.Add(Record(p)));
+                slot.Emitter.Emit(request, settings, volume, slot.Batch, 1, 1, draws.Draw, p => particles.Add(Record(p)));
             count = slot.Batch.Count;
             start = slot.Batch.First;
         }
-        return new { count, first = start, slot.Emitter.Remainder, draws = draws[first..cursor],
+        return new { count, first = start, slot.Emitter.Remainder, draws = draws.Since(first),
             relative = NifTransformWrites.Raw(relative), settings = Settings(settings), particles };
     }
 }

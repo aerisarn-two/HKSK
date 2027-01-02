@@ -89,7 +89,7 @@ internal sealed class NifParticleUpdates
         float? lifetime = ((NifControllerFlags)t.Flags & NifControllerFlags.CycleMask) == NifControllerFlags.Loop
             ? scalars.Current(t.Selected, SequenceScalarField.LifeSpan, t.LifeSpan) : null;
         bool published = clock.Advance(time, lifetime);
-        var simulation = life?.Update(t.Object, clock.ScaledTime, published);
+        var simulation = life?.Update(t.Object, clock.ScaledTime, published, scalars);
         visits.Add(new { controller, clock.StartTime, clock.LastTime, clock.Accumulated, clock.ScaledTime, published, simulation });
     }
 

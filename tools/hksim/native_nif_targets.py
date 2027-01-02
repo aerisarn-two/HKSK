@@ -246,7 +246,7 @@ def emitter_visits(native, alloc, blends, emitters, cleanup, modifiers, owner, l
     volume = None
     chains, calls = {}, []
     if volumes:
-        volume, chains = volume_visits(native, alloc, cleanup, volumes, targets, owner)
+        volume, chains, update_draws = volume_visits(native, alloc, cleanup, volumes, targets, owner)
         pc = base+0xfa03b0
         cleanup.callback(u.hook_del, u.hook_add(UC_HOOK_CODE, receive, begin=pc, end=pc))
     if chains:
@@ -321,9 +321,13 @@ def emitter_visits(native, alloc, blends, emitters, cleanup, modifiers, owner, l
                 ctl = nodes[clocks[index]]
                 published.clear()
                 calls.clear()
-                yield ctl, 0xfa27f0
                 assert (update.get("simulation") is not None) == (index in chains)
                 if index in chains:
+                    force = update_draws(update["simulation"], counts)
+                    next(force)
+                yield ctl, 0xfa27f0
+                if index in chains:
+                    assert next(force, None) is None
                     chains[index].verify(update["simulation"], calls, counts, (step["frame"], index))
                 words = struct.pack("<4f", update["startTime"], update["lastTime"], update["accumulated"], update["scaledTime"])
                 assert u.mem_read(ctl+36, 16) == words, (step["frame"], update, struct.unpack("<4f", u.mem_read(ctl+36, 16)))

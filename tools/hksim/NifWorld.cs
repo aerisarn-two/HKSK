@@ -13,6 +13,7 @@ internal sealed class NifWorld
     private readonly NifTransformWrites? transforms;
     internal List<object> Source { get; } = [];
     internal SceneLocal Current(int id) => slots[id].World.Current;
+    internal SceneLocal Local(int id) => transforms?.Resolve(id, slots[id].Local) ?? slots[id].Local;
     private readonly List<object> visits = [];
 
     internal NifWorld(NifModel model, NifHierarchy hierarchy, NifTransformWrites? transforms)
@@ -40,7 +41,7 @@ internal sealed class NifWorld
     internal void Update(SequenceObject node, SequenceObject? parent, SequenceUpdateFlags flags, uint counter)
     {
         var slot = slots[node.Id];
-        var local = transforms?.Resolve(node.Id, slot.Local) ?? slot.Local;
+        var local = Local(node.Id);
         var world = slot.World;
         world.Update(local, parent == null ? null : slots[parent.Id].World.Current, node.Visibility.Flags,
             flags, counter, slot.Mode);

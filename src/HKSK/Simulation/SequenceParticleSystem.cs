@@ -2,7 +2,10 @@ using System.Numerics;
 
 namespace HKSK.Simulation;
 
-public enum SequenceParticleModifier { AgeDeath, Lod, Emitter, Spawn, Position, BoundUpdate, SimpleColor, Scale, Rotation, SubTexture }
+public enum SequenceParticleModifier
+{
+    AgeDeath, Lod, Emitter, Spawn, Position, BoundUpdate, SimpleColor, Scale, Rotation, SubTexture, Gravity
+}
 public readonly record struct SequenceParticleLod(float Begin, float End, float Emission, float Radius);
 public readonly record struct SequenceParticleView(float Distance, bool IgnoreDistance);
 
@@ -56,7 +59,8 @@ public sealed class SequenceParticleSystem
     // F99510 admits pending rows before checking the reset flag. A false
     // modifier result ends traversal even when later modifiers are active.
     public int Update(float time, ReadOnlySpan<SequenceParticleModifier> modifiers, SequenceParticleBudget budget,
-        SequenceParticleView? view = null, bool reset = false, Action? resetControllers = null)
+        SequenceParticleView? view = null, bool reset = false, Action? resetControllers = null,
+        ReadOnlySpan<SequenceGravityField> gravity = default, Func<int>? draw = null)
     {
         batch.Commit();
         bool hadRadius = BitConverter.SingleToInt32Bits(Bound.Radius) != 0;
@@ -69,7 +73,7 @@ public sealed class SequenceParticleSystem
         }
         if (Time == float.MinValue) Time = time;
         Bound = default;
-        int visited = 0;
+        int visited = 0, field = 0;
         foreach (var modifier in modifiers)
         {
             visited++;
@@ -83,6 +87,10 @@ public sealed class SequenceParticleSystem
                     if (batch.Active == 0) goto Done;
                     break;
                 case SequenceParticleModifier.Spawn: break; // FB9810, no death callback attached
+                case SequenceParticleModifier.Gravity:
+                    if (field == gravity.Length) throw new InvalidOperationException("Missing gravity field.");
+                    gravity[field++].Apply(records.AsSpan(0, batch.Active), time, draw);
+                    break;
                 case SequenceParticleModifier.SubTexture:
                     if (batch.Active != 0 && batch.Channels.HasFlag(SequenceParticleChannels.Image))
                     {

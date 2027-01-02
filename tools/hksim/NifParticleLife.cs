@@ -5,9 +5,11 @@ using Kind = HKSK.Simulation.SequenceParticleModifier;
 
 /// <summary>Bind only complete modifier lists. Each unbound system keeps
 /// its previous probe boundary and reports the missing operation.</summary>
-internal sealed class NifParticleLife(NifHierarchy hierarchy, NifBounds bounds, SceneRandom? random)
+internal sealed class NifParticleLife(NifHierarchy hierarchy, NifBounds bounds, NifWorld world,
+    NifParticleDraws draws, SceneRandom? random)
 {
-    private sealed record Slot(SequenceParticleSystem System, Kind[] Modifiers, int? RotationBlock);
+    private sealed record Gravity(int Block, int Origin, uint Flags, SequenceParticleGravity Settings);
+    private sealed record Slot(SequenceParticleSystem System, Kind[] Modifiers, int? RotationBlock, Gravity[] Fields);
     private readonly Dictionary<int, Slot> slots = [];
     internal SequenceParticleBudget Budget { get; } = new();
     internal List<object> Excluded { get; } = [];
@@ -34,6 +36,7 @@ internal sealed class NifParticleLife(NifHierarchy hierarchy, NifBounds bounds, 
         if (data.Name != "NiPSysData" || batch.Active != 0) return Exclude(data.Name + " or initial occupancy");
         Dictionary<Kind, NifItem> byKind = [];
         List<Kind> order = [];
+        List<Gravity> fields = [];
         foreach (var m in target.Items)
         {
             Kind? kind = m.Type switch
@@ -46,14 +49,29 @@ internal sealed class NifParticleLife(NifHierarchy hierarchy, NifBounds bounds, 
                 "BSPSysScaleModifier" => Kind.Scale,
                 "NiPSysRotationModifier" => Kind.Rotation,
                 "BSPSysSubTexModifier" => Kind.SubTexture,
+                "NiPSysGravityModifier" => Kind.Gravity,
                 "NiPSysPositionModifier" => Kind.Position,
                 "NiPSysBoundUpdateModifier" => Kind.BoundUpdate,
                 _ => null
             };
             if (kind == null) return Exclude(m.Type);
             var item = model.Blocks[m.Block];
-            if (model.GetUInt(item, "Active") == 0 || !byKind.TryAdd(kind.Value, item))
+            if (model.GetUInt(item, "Active") == 0 || (kind != Kind.Gravity && !byKind.TryAdd(kind.Value, item)))
                 return Exclude($"Inactive or repeated {m.Type}");
+            if (kind == Kind.Gravity)
+            {
+                var origin = model.GetRef(item, "Gravity Object");
+                if (origin == null || !hierarchy.AvObjects.Contains(model.IndexOf(origin)))
+                    return Exclude("Missing gravity object");
+                var type = (SequenceGravityType)model.GetUInt(item, "Force Type");
+                if (!Enum.IsDefined(type)) return Exclude($"Gravity force {type}");
+                NifItem Field(string key) => model.FindItem(item, key) ?? throw new InvalidDataException($"Missing gravity {key}.");
+                float Value(string key) => Field(key).Value.ToFloat();
+                var axis = Field("Gravity Axis").Value.Get<NifVector3>().ToNumerics();
+                fields.Add(new(m.Block, model.IndexOf(origin), model.GetUInt(origin, "Flags"),
+                    new(axis, Value("Decay"), Value("Strength"), type, Value("Turbulence"),
+                        Value("Turbulence Scale"), model.GetUInt(item, "World Aligned") != 0)));
+            }
             if (kind == Kind.AgeDeath && model.GetUInt(item, "Spawn on Death") != 0)
                 return Exclude("Spawn on Death");
             order.Add(kind.Value);
@@ -100,24 +118,34 @@ internal sealed class NifParticleLife(NifHierarchy hierarchy, NifBounds bounds, 
             Lod = settings, ColorCurve = curve, SizeCurve = scales == null ? null : new(scales), Rotation = rotation,
             Atlas = atlas, Random = random
         };
-        slots.Add(target.Object, new(system, [.. order], rotationBlock));
+        slots.Add(target.Object, new(system, [.. order], rotationBlock, [.. fields]));
         return new { skip, order, lod = Words(settings.Begin, settings.End, settings.Emission, settings.Radius),
+            gravity = fields.Select(f => new { f.Block, f.Origin, f.Flags, settings = GravitySettings(f.Settings) }),
             rotation = RotationSettings(rotation, channels), atlas = AtlasSettings(atlas),
             colors = curve is { } c ? NifParticleAppearance.Raw(c) : null, scales = scales == null ? null : Words(scales) };
     }
 
-    internal object? Update(int id, float time, bool published)
+    internal object? Update(int id, float time, bool published, NifScalarWrites scalars)
     {
         if (!slots.TryGetValue(id, out var slot)) return null;
         var system = slot.System;
-        int visited = 0;
+        int visited = 0, first = draws.Cursor;
         if (published)
         {
-            visited = system.Update(time, slot.Modifiers, Budget, new(0, true));
+            var gravity = Array.ConvertAll(slot.Fields, f =>
+            {
+                var g = f.Settings with
+                {
+                    Strength = scalars.Current(f.Block, SequenceScalarField.GravityStrength, f.Settings.Strength)
+                };
+                return g.Resolve(world.Current(id), world.Current(f.Origin), world.Local(f.Origin));
+            });
+            visited = system.Update(time, slot.Modifiers, Budget, new(0, true), gravity: gravity, draw: draws.Draw);
             bounds.SetParticleModel(id, system.Bound);
             if (system.BoundPresenceChanged) hierarchy.MarkParticleBoundTransition(id);
         }
         return new { visited, system.First, pending = system.Pending.Length, bound = NifBounds.Raw(system.Bound),
+            draws = draws.Since(first),
             sceneDraws = system.Atlas == null ? null : random?.Draws,
             dataBound = NifBounds.Raw(system.DataBound), system.UpdateSkip, system.Cursor,
             history = system.History.ToArray().Select(NifBounds.Raw).ToArray(),

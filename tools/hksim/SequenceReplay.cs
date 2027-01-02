@@ -193,9 +193,10 @@ internal static class SequenceReplay
         var shaders = plan.WriteShaders ? new NifShaderWrites(sceneSource!.ShaderTargets) : null;
         var scalars = plan.WriteScalars ? new NifScalarWrites(sceneSource!.ScalarTargets) : null;
         List<object> scalarTrace = [];
-        var life = plan.ParticleLife ? new NifParticleLife(sceneSource!.Hierarchy!, bounds!,
+        var draws = plan.VolumeDraws == null ? null : new NifParticleDraws(plan.VolumeDraws);
+        var life = plan.ParticleLife ? new NifParticleLife(sceneSource!.Hierarchy!, bounds!, world!, draws!,
             plan.SceneSeed is uint seed ? new SceneRandom(seed) : null) : null;
-        var volumes = plan.VolumeDraws == null ? null : new NifVolumes(sceneSource!, world!, plan.VolumeDraws, life);
+        var volumes = draws == null ? null : new NifVolumes(sceneSource!, world!, draws, life);
         var updates = plan.ParticleUpdates ? new NifParticleUpdates(sceneSource!, life) : null;
         List<object> updateTrace = [];
         var emitters = plan.ParticleFrames == null ? null : new NifEmitterVisits(sceneSource!.Emitters, sources, boolSources, volumes, updates);

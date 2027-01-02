@@ -19,6 +19,10 @@ internal static class ParticleProbe
     internal static int[]? AtlasSettings(SequenceParticleAtlas? atlas) => atlas is { } a
         ? Words(a.Start, a.StartVariation, a.End, a.LoopStart, a.LoopVariation, a.Count, a.CountVariation) : null;
 
+    internal static object GravitySettings(SequenceParticleGravity g) =>
+        new { type = (int)g.Type, g.WorldAligned, values = Words(g.Axis.X, g.Axis.Y, g.Axis.Z,
+            g.Decay, g.Strength, g.Turbulence, g.TurbulenceScale) };
+
     internal static int[] Settings(SequenceBirthSettings s) =>
         Words(s.Speed, s.SpeedVariation, s.Declination, s.DeclinationVariation, s.PlanarAngle,
             s.PlanarVariation, s.Color.X, s.Color.Y, s.Color.Z, s.Color.W,
@@ -41,7 +45,7 @@ internal static class ParticleProbe
             radius = p.Radius is float r ? BitConverter.SingleToInt32Bits(r) : (int?)null, p.Size, p.Image };
     }
 
-    internal enum Schedule { Life, Feedback, Rotation, Atlas }
+    internal enum Schedule { Life, Feedback, Rotation, Atlas, Gravity }
 
     internal static IEnumerable<object> Life(Schedule schedule)
     {
@@ -101,9 +105,38 @@ internal static class ParticleProbe
                 modifiers = [.. modifiers[..at], Rotation, .. modifiers[at..]];
             }
             if (atlas != null) modifiers = [.. modifiers, SubTexture];
+            var identity = new SceneLocal(Matrix4x4.Identity, 1);
+            var system = identity;
+            List<SequenceGravityField> gravity = [];
+            List<object> sources = [];
+            if (schedule == Schedule.Gravity)
+            {
+                static SceneLocal Transform(float a, float scale)
+                {
+                    var m = Matrix4x4.CreateFromYawPitchRoll(a, -.73f * a, .31f * a);
+                    m.Translation = new(3.1f * a, 2.4f, -7.5f * a);
+                    return new(m, scale);
+                }
+                system = Transform(.08f * i, i % 2 == 0 ? 1 : .79f);
+                int at = Array.IndexOf(modifiers, Position) + (i % 7 == 0 ? 1 : 0);
+                for (int j = 0; j <= i % 3; j++)
+                {
+                    var world = Transform(1.7f + .2f * j, 1.03f);
+                    var local = Transform(-.25f * j, .54f);
+                    int mode = i + j;
+                    var g = new SequenceParticleGravity(mode % 11 == 0 ? Vector3.Zero : new(.3f, -.71f, 1.2f),
+                        (mode & 2) != 0 ? .013f : 0, j == 1 ? -37.65f : 13.15f,
+                        (mode & 1) != 0 ? SequenceGravityType.Spherical : SequenceGravityType.Planar,
+                        (mode & 4) != 0 ? .13f : 0, .9f, (mode & 8) != 0);
+                    gravity.Add(g.Resolve(system, world, local));
+                    sources.Add(new { world = Raw(world), local = Raw(local), settings = GravitySettings(g) });
+                    modifiers = [.. modifiers[..at], Gravity, .. modifiers[at..]];
+                    at++;
+                }
+            }
+            var fields = gravity.ToArray();
             var settings = new SequenceBirthSettings(7, 3, 1.57f, 1, 0, 3, new(.5f, 1, .84f, 1),
                 .9f, i % 3 == 2 ? 1.3f : .45f, .51f, .57f);
-            var identity = new SceneLocal(Matrix4x4.Identity, 1);
             var volume = new SequenceEmissionVolume(shape, new(3, 4, .45f), identity);
             List<object> visits = [];
             for (int frame = 0; frame < 38; frame++)
@@ -132,9 +165,11 @@ internal static class ParticleProbe
                 int count = particles.Pending.Length;
                 bool enabled = frame != 6, force = frame == 12 || frame == 23;
                 bool published = !clocked || controller.Advance(time, loop ? settings.LifeSpan : null, enabled, force);
-                int visited = published ? particles.Update(clocked ? controller.ScaledTime : time, modifiers, budget, view, reset) : 0;
+                int birthDraws = draws.Count;
+                int visited = published ? particles.Update(clocked ? controller.ScaledTime : time, modifiers, budget,
+                    view, reset, gravity: fields, draw: Draw) : 0;
                 visits.Add(new { time = clock, ages, draws, first, count, particles = pending,
-                    emitter.Remainder, limit, factor, update = new { time, reset, view, visited, particles.First,
+                    emitter.Remainder, limit, factor, birthDraws, update = new { time, reset, view, visited, particles.First,
                         enabled, force, published, pending = particles.Pending.Length, systemTime = particles.Time,
                         sceneDraws = random?.Draws,
                         clock = Words(controller.StartTime, controller.LastTime, controller.Accumulated, controller.ScaledTime),
@@ -148,7 +183,8 @@ internal static class ParticleProbe
                 rotation = RotationSettings(rotation, channels),
                 atlas = AtlasSettings(atlas), sceneSeed = random?.Seed,
                 channels = (int)channels, capacity, active = 0, imageCount,
-                restored = false, radiusScale = 1, system = Raw(identity), relative = Raw(identity), node = (int?)null,
+                restored = false, radiusScale = 1, system = Raw(system), relative = Raw(identity), node = (int?)null,
+                gravity = sources,
                 lod = Words(lod.Begin, lod.End, lod.Emission, lod.Radius), dimensions = Words(3, 4, .45f),
                 settings = Settings(settings), visits };
         }

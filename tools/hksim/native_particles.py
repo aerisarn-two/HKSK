@@ -1,12 +1,13 @@
 """Replay volume births, global pressure and pending reservations through NiParticle."""
 from collections import Counter
+import ctypes
 import json
 from pathlib import Path
 import struct
 import sys
 
 from unicorn import UC_HOOK_CODE, UC_PROT_EXEC, UC_PROT_READ, UC_PROT_WRITE, x86_const as x
-from native_check import PE, TLS
+from native_check import PE, TLS, bits
 
 METHODS = {"Box": 0xfa96e0, "Sphere": 0xfb9e30, "Cylinder": 0xf9f770}
 CONSTRUCTORS = {"Box": 0xfa96a0, "Sphere": 0xfb9e00, "Cylinder": 0xf9f740}
@@ -37,6 +38,24 @@ def bind_rotation(put, ptr, data, settings, storage):
     put(ptr+48, "7iBB", *settings["values"], settings["randomAxis"], settings["randomSign"])
     put(data+0x50, "QQ", angle if settings["spin"] else 0, axis if settings["axis"] else 0)
     put(data+0x98, "Q", speed if settings["spin"] else 0)
+
+
+def bind_gravity(put, ptr, origin, settings):
+    values = settings["values"]
+    put(ptr+48, "Q5iI2iB", origin, *values[:5], settings["type"], *values[5:], settings["worldAligned"])
+
+
+def bind_expf(native, stub):
+    put = native.movement.put
+    put(native.base+0x17c8e30, "Q", stub)
+    put(stub, "B", 0xc3)
+    expf = ctypes.CDLL(None).expf
+    expf.argtypes, expf.restype = [ctypes.c_float], ctypes.c_float
+
+    def exponential(uc, address, size, unused):
+        arg, = struct.unpack("<f", struct.pack("<I", uc.reg_read(x.UC_X86_REG_XMM0) & 0xffffffff))
+        uc.reg_write(x.UC_X86_REG_XMM0, bits(expf(arg)))
+    return native.u.hook_add(UC_HOOK_CODE, exponential, begin=stub, end=stub)
 
 
 def check_rotation(u, storage, p, key):
@@ -98,8 +117,10 @@ def volume_visits(native, alloc, cleanup, volumes, targets, owner):
         put(data+0x7c, "H2xQ8xQ", row["active"], image if flags & 8 else 0, info)
         slots[index] = row, obj, emitter, data, arrays
         if row.get("simulation"):
-            chains[index] = SceneLife(native, alloc, obj, data, emitter, arrays, row["simulation"])
+            chains[index] = SceneLife(native, alloc, obj, data, emitter, arrays, row["simulation"], owner)
 
+    if chains:
+        cleanup.callback(u.hook_del, bind_expf(native, alloc(16)))
     rand = alloc(16)
     put(base+0x17c9280, "Q", rand)
     put(rand, "B", 0xc3)
@@ -157,7 +178,15 @@ def volume_visits(native, alloc, cleanup, volumes, targets, owner):
         counts["volumeChanged"] += row["settings"] != current["settings"]
         counts["spinBirths"] += sum(p.get("spin") is not None for p in current["particles"])
         counts[shape] += published
-    return check, chains
+
+    def update(step, counts):
+        nonlocal current, consumed
+        current, consumed = step, 0
+        yield
+        assert consumed == len(step.get("draws", [])), key
+        counts["forceDraws"] += consumed
+
+    return check, chains, update
 
 
 def map_appearance(native, pe):
@@ -235,7 +264,8 @@ MODIFIERS = {
     "SimpleColor": ("BSPSysSimpleColorModifier", 0x1b4ddb8, 0x157d420),
     "Scale": ("BSPSysScaleModifier", 0x1a73438, 0x1003bd0),
     "Rotation": ("NiPSysRotationModifier", 0x1a66a20, 0xfb8c80),
-    "SubTexture": ("BSPSysSubTexModifier", 0x1a731c8, 0x1003440)
+    "SubTexture": ("BSPSysSubTexModifier", 0x1a731c8, 0x1003440),
+    "Gravity": ("NiPSysGravityModifier", 0x1a5f2e8, 0xf9c7e0)
 }
 
 
@@ -287,7 +317,7 @@ def map_life(native, pe):
     map_appearance(native, pe)
     map_scene_random(native, pe)
     for page in (0xf14000, 0xf15000, 0xfab000, 0xfa6000, 0xfb7000, 0xfa8000,
-                 0x157e000, 0x14e7000, 0x1b2e000, 0x1b4e000, 0x1b4000, 0xfb8000):
+                 0x157e000, 0x14e7000, 0x1b2e000, 0x1b4e000, 0x1b4000, 0xfb8000, 0x2b6000):
         if not any(a <= base+page <= b for a, b, _ in u.mem_regions()):
             u.mem_map(base+page, 4096, UC_PROT_READ | UC_PROT_EXEC)
             off = pe.va2off(base+page)
@@ -295,12 +325,13 @@ def map_life(native, pe):
     assert pe.qword(base+0x1a628d8+42*8) == base+0xfab490
     assert pe.qword(base+0x1a628d8+39*8) == base+0xfab3c0
     assert pe.qword(base+0x1a66a20+38*8) == base+0xfb8d60
+    assert pe.cstr(base+pe.qword(base+0x17c8e30)+2) == "expf"
     for name, table, method in MODIFIERS.values():
         assert base+table in pe.rtti_vftables(name) and pe.qword(base+table+37*8) == base+method
 
 
 class SceneLife:
-    def __init__(self, native, alloc, obj, data, emitter, arrays, source):
+    def __init__(self, native, alloc, obj, data, emitter, arrays, source, owner):
         base, u, put = native.base, native.u, native.movement.put
         self.native, self.obj, self.data, self.arrays = native, obj, data, arrays
         self.table, self.view = alloc(512), alloc(384)
@@ -308,6 +339,8 @@ class SceneLife:
         put(obj+0x180, "3f", 1, 1, 1)
         self.nodes = []
         self.rotation = (0, 0, 0)
+        self.gravity = {}
+        fields = iter(source.get("gravity", []))
         link = obj+0x168
         for kind in source["order"]:
             link, = struct.unpack("<Q", u.mem_read(link, 8))
@@ -334,6 +367,11 @@ class SceneLife:
                 bind_rotation(put, ptr, data, source["rotation"], self.rotation)
             elif kind == "SubTexture":
                 put(ptr+48, "7i", *source["atlas"])
+            elif kind == "Gravity":
+                field = next(fields)
+                origin = owner({"object": field["origin"], "objectFlags": field["flags"]})
+                bind_gravity(put, ptr, origin, field["settings"])
+                self.gravity[ptr] = field["settings"]["values"][4]
             elif kind == "Scale":
                 samples = source["scales"]
                 scale, values = alloc(32), alloc(4*len(samples))
@@ -341,6 +379,7 @@ class SceneLife:
                 put(scale+16, "QI", values, len(samples))
                 put(values, f"{len(samples)}i", *samples)
         assert not any(u.mem_read(link, 8))
+        assert next(fields, None) is None
 
     def bind(self):
         # EE0930 uses the per-family thunk table. Override only slot 57
@@ -359,6 +398,10 @@ class SceneLife:
         u, data = self.native.u, self.data
         check_scene_cursor(self.native, step, key)
         assert calls == self.nodes[:step["visited"]], (key, calls)
+        for ptr in calls:
+            if ptr in self.gravity:
+                counts["gravityVisits"] += 1
+                counts["gravityChanged"] += u.mem_read(ptr+72, 4) != struct.pack("<i", self.gravity[ptr])
         assert u.mem_read(self.obj+0x110, 16) == struct.pack("<4i", *step["bound"]), key
         assert u.mem_read(data+0x14, 16) == struct.pack("<4i", *step["dataBound"]), key
         skip, cursor, cache = struct.unpack("<hH4xQ", u.mem_read(self.bound+48, 16))
@@ -386,6 +429,7 @@ class Life:
         self.rotation = tuple(arena+i*4096 for i in (3, 4, 5))
         base, u, put = native.base, native.u, native.movement.put
         map_life(native, pe)
+        bind_expf(native, arena+0x1900)
         self.parent, self.prop, self.view = arena+0x1000, arena+0x1200, arena+0x1300
         self.rate, self.controller, self.context = arena+0x1500, arena+0x1600, arena+0x1700
         put(obj, "Q", pe.rtti_vftables("NiParticleSystem")[0])
@@ -435,6 +479,7 @@ class Life:
             put(obj+24, "Q", 0)
         n.u.mem_write(self.arena, bytes(0x1000))
         link = obj+0x168
+        fields = iter(row.get("gravity", []))
         for i, kind in enumerate(row["modifiers"]):
             node = self.arena+i*256
             ptr = self.emitter if kind == "Emitter" else node+32
@@ -450,6 +495,11 @@ class Life:
                 bind_rotation(put, ptr, self.data, row["rotation"], self.rotation)
             elif kind == "SubTexture":
                 put(ptr+48, "7i", *row["atlas"])
+            elif kind == "Gravity":
+                field = next(fields)
+                origin = self.arena+0x2000+i*256
+                put(origin+0x48, "26i", *field["local"], *field["world"])
+                bind_gravity(put, ptr, origin, field["settings"])
             put(link, "Q", node)
             put(node+16, "Q", ptr)
             link = node
@@ -600,7 +650,7 @@ def run(exe, rows):
             key = shape, row["i"], step["time"]
             assert u.mem_read(emitter+48, 4) == struct.pack("<f", step["remainder"]), key
             assert u.mem_read(data+0xa0, 4) == struct.pack("<HH", step["count"], step["first"]), key
-            assert consumed == step.get("consumed", len(step["draws"])), (key, consumed)
+            assert consumed == step.get("birthDraws", step.get("consumed", len(step["draws"]))), (key, consumed)
             assert indices == [p["index"] for p in step["particles"]], key
             counts["visits"] += 1
             counts["draws"] += consumed
@@ -611,7 +661,10 @@ def run(exe, rows):
                     check_rotation(u, life.rotation, p, key)
                 counts[shape] += 1
             if life:
+                before = consumed
                 life.update(step["update"], (positions, info, color, radius, size, image), key)
+                assert consumed == len(step["draws"]), (key, consumed)
+                counts["forceDraws"] += consumed - before
     assert counts["placements"] == sum(counts[shape] for shape in METHODS) and all(counts[k] for k in METHODS)
     print(json.dumps(counts))
 
