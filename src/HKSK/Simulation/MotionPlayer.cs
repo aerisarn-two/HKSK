@@ -1473,9 +1473,12 @@ public sealed class MotionPlayer
             sharedDestinationStep = zeroGraphStep ? 0 : peer.MapBorrowedStep(step);
     }
 
-    internal void RetainArm()
+    // The parent synchronizes with the surviving layers on descent.
+    // B2A21E deactivates the detached sources later, in old record order
+    // relative to whole siblings that disappeared on this same update.
+    internal Action? RetainArm()
     {
-        if (armRetirement is not { } work) return;
+        if (armRetirement is not { } work) return null;
         armRetirement = null;
         if (outgoingBorrower is { } peer)
         {
@@ -1485,39 +1488,55 @@ public sealed class MotionPlayer
                 layers[0].TransferTo(peer.layers[0]);
             outgoingBorrower = null;
         }
-        Retire(work.Count, work.Shared);
-        work.Shared?.Publish(ActivationChanged);
+        var retiring = layers.GetRange(0, work.Count);
+        RemovePrefix(work.Count);
         RefreshSync(work.Steps);
+        return () =>
+        {
+            Deactivate(retiring, retiring.Count, work.Shared);
+            work.Shared?.Publish(ActivationChanged);
+        };
     }
 
-    private void Deactivate(int count, BlenderPlayer.SharedLeaves? shared = null)
+    private void Deactivate(int count, BlenderPlayer.SharedLeaves? shared = null) =>
+        Deactivate(layers, count, shared);
+
+    private void Deactivate(List<Layer> records, int count, BlenderPlayer.SharedLeaves? shared)
     {
         for (int i = count - 1; i >= 0; i--)
         {
-            if (layers[i].Nested is { } child)
+            var layer = records[i];
+            if (layer.Nested is { } child)
             {
-                if (!layers[i].Borrowed) child.Deactivate();
+                if (!layer.Borrowed) child.Deactivate();
             }
-            else if (layers[i].Tree is { } tree)
+            else if (layer.Tree is { } tree)
             {
-                var peer = layers[i].ClipPeer;
+                var peer = layer.ClipPeer;
                 if (peer != null)
                 {
-                    if (RequireControl(peer) != layers[i])
+                    // This source may already be detached from the new
+                    // layer list. Validate its own control, not a rescan.
+                    if (peer.ClipOwner != this || tree.SelectedControl(peer.Clip) != peer.Clock)
                         throw new NotSupportedException("Expected a single surviving direct clip.");
                     if (shared != null) shared.SiblingControl = peer.Clip;
                     peer.ClipOwner = null;
                 }
                 tree.Deactivate(shared, ActivationChanged, peer?.Leaf);
             }
-            else if (!layers[i].Borrowed && !layers[i].RepeatedClip && layers[i].UnwrappedBy == null) ActivationChanged?.Invoke(layers[i].Clip, false);
-            layers[i].OwnModifiers?.Run(ModifierPass.Deactivate);
+            else if (!layer.Borrowed && !layer.RepeatedClip && layer.UnwrappedBy == null) ActivationChanged?.Invoke(layer.Clip, false);
+            layer.OwnModifiers?.Run(ModifierPass.Deactivate);
         }
     }
 
     private void Retire(int count, BlenderPlayer.SharedLeaves? shared = null)
     {
         Deactivate(count, shared);
+        RemovePrefix(count);
+    }
+
+    private void RemovePrefix(int count)
+    {
         layers.RemoveRange(0, count);
         foreach (var layer in layers)
             if (layer.Nested?.Player is { previousParent: { } source } next && !layers.Contains(source))
@@ -1957,10 +1976,9 @@ public sealed class MotionPlayer
             if (work.Owner.FinishHandoff(frameTime ?? (float)dt, work.Order, work.Events, shared, ActivationChanged))
                 continue;
             var current = work.Owner.Finish(frameTime ?? (float)dt, work.Order, work.Events, shared, activation: ActivationChanged);
-            if (work.Owner.Directional)
-                foreach (var (clip, seconds) in work.Owner.MachineSeeks) Seeked?.Invoke(clip, seconds);
-            else if (old != work.Owner.Machines)
+            if (!work.Owner.Directional && old != work.Owner.Machines)
                 foreach (var arm in work.Owner.EnteringMachines) NotifyInitial(arm.Player.layers[^1]);
+            foreach (var (clip, seconds) in work.Owner.MachineSeeks) Seeked?.Invoke(clip, seconds);
             if (shared == null && !work.Owner.MachineLast)
                 foreach (int j in current.Activated) ActivationChanged?.Invoke(work.Owner.ClipAt(j), true);
             foreach (var seek in current.Seeks) Seeked?.Invoke(work.Owner.ClipAt(seek.Child), seek.Seconds);

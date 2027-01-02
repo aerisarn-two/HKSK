@@ -143,6 +143,10 @@ def build_table(native, graph, deep, siblings, assign_ids=False, parallel=False,
             assert struct.unpack("<2i", u.mem_read(ptr(ptr(descriptors+48*i+32)), 8)) == (2, -1)
         assert struct.unpack("<ii", u.mem_read(descriptors+96+40, 8)) == (1, 0)
         return
+    if parallel and reverse:
+        assert [ptr(descriptors+48*i) for i in range(count)] == [SM, GRAND, CHILD]
+        assert struct.unpack("<4i", u.mem_read(ptr(ptr(descriptors+32)), 16)) == (-1, 2, -1, -1)
+        return
     assert count == 2 + (deep or siblings or parallel) and ptr(descriptors) == SM and ptr(descriptors + 48) == CHILD
     if ptr(graph + 0xb8):
         # A missing hkbBehaviorGraph class lookup silently assigns the
@@ -1056,7 +1060,7 @@ def install(native, graph, states, spec, tracks):
                         put(0x13ac20+384+128*j+48, "Q8xff", node, config["directions"][j], 1)
                 elif "machineKey" in config:
                     put(child+0x50, "ff", 0, 1)
-                    for j, generator in enumerate((CHILD, states[3])):
+                    for j, generator in enumerate((CHILD, other)):
                         slot = j ^ config["machineKey"]
                         put(descriptor+128*slot+48, "Q8xff", generator, slot*.5, 1)
                 elif config.get("split"):
@@ -1090,7 +1094,7 @@ def install(native, graph, states, spec, tracks):
                     machine(native, COMMON, [states[5]]*2, 96, 17, 68, False)
                     for j, node in enumerate((CHILD, GRAND, COMMON)):
                         put(descriptor+128*j+48, "Q8xff", node, config["triple"][j], 1)
-                elif not mixed:
+                elif not mixed and "machineKey" not in config:
                     put(descriptor+128+48, "Q", GRAND)
                 elif "latch" in config:
                     from native_modifiers import arm_latches, Probe as Outputs
@@ -1410,7 +1414,8 @@ def install(native, graph, states, spec, tracks):
         if modifier.direct_arm:
             common = "directArm"
     build_table(native, graph, deep, bool(sibling), "wild" in spec, two, common,
-                deep and spec["grand"].get("reverse", False), third, extra_arm,
+                deep and spec["grand"].get("reverse", False) or two and spec.get("parallel", {}).get("machineKey") == 1,
+                third, extra_arm,
                 bridge or spec.get("parallel", {}).get("transfer") or "unwrap" in spec.get("parallel", {}) or rewrap and not deep,
                 deep and (rewrap or spec["grand"].get("pairs", False)), directions, spec.get("parallel", {}).get("choices"), triple)
     if parallel:
@@ -1423,6 +1428,7 @@ def install(native, graph, states, spec, tracks):
         modifier = NotificationProbe(native, spec["payloads"])
         modifier.install(CHILD)
     probe = Probe(native, modifier, deep or bool(sibling) or two)
+    probe.visit_order = two and "machineKey" in spec.get("parallel", {})
     if "slotGuard" in spec.get("parallel", {}):
         def guarded_child(u, address, size, data):
             assert u.reg_read(x.UC_X86_REG_RAX) == GRAND
@@ -2352,6 +2358,26 @@ def weighted_machines(native):
                           seconds=duration, mode=mode, flags=[0]*4, sync=shapes, nested=spec, tree=tree)
 
 
+def changing_arms(native):
+    """Two distinct machine arms can appear, disappear and overlap on update."""
+    for slot, flags, master, first, dt, markers, duration, mode in itertools.product(
+            (0, 1), (16, 17), (-1, 0, 1), (0, 1), (.0625, 1/30), (0, 2), (0, .1875), (1, 2, 3)):
+        if not duration and mode != 1:
+            continue
+        tree = dict(groups=[[1, 3]], states=[0, -1, 2, 3, 4, 5], blendFlags=flags, initial=[0])
+        config = dict(master=master, event=16, fade=bool(duration), machineKey=slot, masks=[.25, .75])
+        spec = dict(target=-1, guard=-1, event=4, seconds=duration, childFade=bool(duration),
+                    wrapper=None, timers=None, arm=True, parallel=config,
+                    machineWords=dict(fields=["isActive", "currentStateId"], mode=0))
+        shapes = [(d, r, [(0, .125), (1, d*.675)][:markers]) for d, r in (
+            (1, 1), (1.2, .75), (1.375, 1.3), (2, 1), (.875, 1.1), (1.5, .9))]
+        events = {1: [1], 3: [2, 16], 7: [16], 14: [2, 16], 20: [4]}
+        keys = [0, 0, .125, .375, .5, 0, .25, .5, .125, 0, .25, .5, 0, .375, .25]
+        frames = [(events.get(i, []), dt, [.5-keys[i//2] if first else keys[i//2]]) for i in range(30)]
+        yield graph_steps(native, [(0, 5), (.175, 10)], frames, [0, .125, .2, .25, .3, 0],
+                          seconds=duration, mode=mode, flags=[0]*4, sync=shapes, nested=spec, tree=tree)
+
+
 def split_machines(native, unwrap=False):
     """Keep the live machine when its direct synchronized edge drops out."""
     for dt, markers, seconds, mode, fade, target, phase in itertools.product(
@@ -3119,3 +3145,17 @@ def synchronized(native):
         # Two rebuilds before update vs. two edges in the same rebuild.
         yield replay([[], [1, 2]] + wait if early else enter + wait + [[2, 4]] + wait)
         yield replay(active + [[2]] + wait, event=2)
+
+
+if __name__ == "__main__":
+    import json
+    import sys
+    from pathlib import Path
+    from native_check import Native
+    from native_machine import allocator
+
+    if not __debug__ or len(sys.argv) != 3 or sys.argv[2] != "--changing-arms":
+        raise SystemExit("python3 native_nested.py SkyrimSE.exe.unpacked.exe --changing-arms")
+    engine = Native(Path(sys.argv[1]))
+    allocator(engine)
+    json.dump(list(changing_arms(engine)), sys.stdout, separators=(",", ":"), allow_nan=False)

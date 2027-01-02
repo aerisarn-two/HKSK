@@ -2381,6 +2381,31 @@ only the prefix of a bone mask covered by the pose. `longMasks` compares
 weights from Wisp's `CombatStateBlend` on a 52-bone input. The comparison
 includes single-child, additive, subtraction and reference-threshold cases.
 
+Two machines can enter and leave a parametric blender independently.
+`AF10B0` activates the first **live** edge, which need not be slot zero.
+An inactive slot contributes no entry notification. A zero-weight explicit
+master still updates and supplies timing, even when the movement visitor
+skips it. An entering arm can be sought during a later synchronization
+pass. When a child fade completes while an earlier sibling disappears,
+the new clock is already available for synchronization, but `B2A21E`
+retires the sibling before the child's detached sources.
+
+```sh
+python3 tools/hksim/native_nested.py "$exe" --changing-arms | dotnet "$sim" --verify-graphs
+```
+
+`changingArms` exercises both descriptor orders, independent and synchronized
+timing, either master or none, masks, markers, cuts and overlapping fades.
+The fixture pauses `ADAE70` at `ADAF01` after the first event pass, calls
+`C436B0` and records `BE1C00` visits independently of `AE8210` updates.
+The visitor and update lists differ on 1,648 of 11,520 frames. Across
+384 schedules it checks 21,080 pre-update and 19,512 post-dispatch visits,
+23,216 clip updates, 21,488 clocks, 490 seeks, 42,048 event deliveries,
+3,648 machine lifetime changes and 58,112 ordered output writes. The
+one-bone masked pose has peak translation error 4.77e−7. These machines
+have disjoint clip controls; shared ownership across changing arms is
+a separate case.
+
 A direct machine, optionally under a timer, can move into either slot
 of an independent pair and back. The destination owns the active record
 and movement entry. `AF175D` prefers the timer wrapper as delta parent,

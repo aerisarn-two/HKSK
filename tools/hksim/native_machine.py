@@ -752,6 +752,32 @@ def machine_frames(native, graph, clips, frames, starts, seconds, words, tracks,
             log.append(slot(u.reg_read(x.UC_X86_REG_RCX)))
     hooks = [u.hook_add(UC_HOOK_CODE, observe, begin=native.base+a, end=native.base+a)
              for a in (0xacd4b0, 0xacfc70 if linked else 0xaf2940, 0xae7b20, 0xae85b0, 0xae8210, 0xb1b7c0, 0xae90a0)]
+    checkpoint = None
+    if getattr(probe, "visit_order", False):
+        # A zero-weight master still updates. Observe the actual visitor
+        # after the first dispatch, independently of AE8210 and the pose.
+        visits = []
+        def visitor(u, address, size, data):
+            visits.append(slot(u.reg_read(x.UC_X86_REG_R9)))
+        at = native.base + 0xbe1c00
+        hooks.append(u.hook_add(UC_HOOK_CODE, visitor, begin=at, end=at))
+        def pause(u, address, size, data):
+            if probe.before is None:
+                u.emu_stop()
+        at = native.base + 0xadaf01
+        hooks.append(u.hook_add(UC_HOOK_CODE, pause, begin=at, end=at))
+        def before_update():
+            saved = bytes(u.mem_read(OUTPUT, 512))
+            previous = bytes(u.mem_read(CONTEXT+8, 8))
+            put(CONTEXT+8, "Q", graph)
+            visits.clear()
+            n = tracks.visit(SM, 0, 0x133000)
+            assert n == len(visits)
+            probe.before = visits.copy()
+            visits.clear()
+            u.mem_write(CONTEXT+8, previous)
+            u.mem_write(OUTPUT, saved)
+        checkpoint = (0xadaf01, before_update)
     if horizons:
         from native_cadence import ActiveDeadlines
         scan = ActiveDeadlines(native, graph, clips)
@@ -777,7 +803,9 @@ def machine_frames(native, graph, clips, frames, starts, seconds, words, tracks,
             tail = word(QUEUE + 16) % 128
             put(QUEUE + 64 + tail*24, "i20x", event)
             put(QUEUE + 16, "II", tail+1, word(QUEUE + 20)+1)
-        native.call(0xadae70, rdx=CONTEXT, r8=CHARACTER, xmm0=dt, limit=300000)
+        if checkpoint:
+            probe.before = None
+        native.call(0xadae70, rdx=CONTEXT, r8=CHARACTER, xmm0=dt, limit=300000, checkpoint=checkpoint)
         head, count = word(QUEUE+12), word(QUEUE+20)
         queue = [word(QUEUE + 64 + ((head+i) % 128)*24) for i in range(count)]
         # Inspect the rebuilt active list, not the state's target pointer.
@@ -822,6 +850,9 @@ def machine_frames(native, graph, clips, frames, starts, seconds, words, tracks,
             row.append([struct.unpack("<fff", u.mem_read(data + 16*j, 12)) for j in range(count)])
         if probe:
             row.append(probe.snapshot())
+            if checkpoint:
+                assert len(visits) == n
+                row[-1].append([probe.before, visits.copy()])
             if strings:
                 # Generation (look-at) can append after both FIFO passes.
                 row[-1].append(strings.snapshot())

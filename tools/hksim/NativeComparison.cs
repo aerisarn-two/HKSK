@@ -548,6 +548,26 @@ internal static class NativeComparison
         }
     }
 
+    public static int VerifyGraphs()
+    {
+        var rig = new Skeleton { Name = "clock", Bones = [new Bone("root", -1, BoneTransform.Identity)] };
+        using var data = JsonDocument.Parse(Console.OpenStandardInput());
+        int checks = 0;
+        double peak = 0;
+        Graphs(data.RootElement, rig, (name, value, expected, period) =>
+        {
+            double error = Math.Abs(value - expected);
+            if (period > 0) error = Math.Min(error, Math.Abs(error - period));
+            if (!double.IsFinite(error) || error >= 2e-6 || name.StartsWith("65237 ") && error != 0)
+                throw new InvalidDataException($"{name}: {value} vs {expected}");
+            peak = Math.Max(peak, error);
+            checks++;
+        });
+        if (checks == 0) throw new InvalidDataException("Expected native graph samples.");
+        Console.WriteLine($"{data.RootElement.GetArrayLength()} graphs, {checks} comparisons, peak error {peak:G6}.");
+        return 0;
+    }
+
     private static void Graphs(JsonElement cases, Skeleton rig, Action<string, double, double, double> check,
         SpeedProjectBlock? speedBlock = null)
     {
@@ -683,7 +703,8 @@ internal static class NativeComparison
             bool blendLatch = mixedBlend && hierarchy.GetProperty("parallel").TryGetProperty("latch", out _);
             bool wrapperAlias = blendLatch && hierarchy.GetProperty("parallel").TryGetProperty("alias", out _);
             bool splitMachine = mixedBlend && hierarchy.GetProperty("parallel").TryGetProperty("split", out _);
-            bool weightedMachine = mixedBlend && hierarchy.GetProperty("parallel").TryGetProperty("machineKey", out _);
+            bool weightedMachine = parallel && hierarchy.GetProperty("parallel").TryGetProperty("machineKey", out _);
+            bool changingArms = weightedMachine && !mixedBlend;
             bool unwrap = splitMachine && hierarchy.GetProperty("parallel").TryGetProperty("unwrap", out _);
             bool directional = parallel && hierarchy.GetProperty("parallel").TryGetProperty("directions", out _);
             string? transfer = blendLatch && hierarchy.GetProperty("parallel").TryGetProperty("transfer", out var path)
@@ -1484,12 +1505,15 @@ internal static class NativeComparison
                             var blend = (hkbBlenderGenerator)states[1];
                             blend.m_variableBindingSet!.m_bindings[0].m_variableIndex = 6;
                             blend.m_maxCyclicBlendParameter = 1;
+                            blend.m_indexOfSyncMasterChild = config.GetProperty("master").GetInt16();
                             for (int j = 0; j < 2; j++)
                             {
                                 blend.m_children[j].m_weight = j * .5f;
                                 blend.m_children[j].m_worldFromModelWeight = 1;
                                 blend.m_children[j].m_generator = j == config.GetProperty("machineKey").GetInt32() ?
-                                    child : nodes[3];
+                                    child : changingArms ? other : nodes[3];
+                                if (changingArms)
+                                    blend.m_children[j].m_boneWeights = new() { m_boneWeights = [config.GetProperty("masks")[j].GetSingle()] };
                             }
                         }
                         else if (splitMachine)
@@ -2128,8 +2152,9 @@ internal static class NativeComparison
                 var entered = result.Activated.Select(int.Parse).ToArray();
                 var exited = result.Deactivated.Select(int.Parse).ToArray();
                 var updates = result.ClipUpdates.Select(e => int.Parse(e.Clip)).ToArray();
+                var preVisit = changingArms ? row[14][6][0].Deserialize<int[]>()! : updates;
                 bool order = updates.SequenceEqual(row[8].Deserialize<int[]>()!) &&
-                    updates.SequenceEqual(result.Entries.Select(e => int.Parse(e.Clip)));
+                    preVisit.SequenceEqual(result.Entries.Select(e => int.Parse(e.Clip)));
                 var deltas = result.ClipUpdates.Select(c => c.Delta).ToArray();
                 bool clipSteps = deltas.SequenceEqual(row[11].Deserialize<float[]>()!);
                 bool effectSteps = result.NestedUpdates.SelectMany(u => u.EffectSteps).Concat(result.EffectSteps)
@@ -2255,7 +2280,7 @@ internal static class NativeComparison
                                 throw new InvalidDataException($"Bridge timer step {i}: native {timer}, managed {JsonSerializer.Serialize(result.Timers)}.");
                             check("B18FA0 direct machine timer", result.Timers.Length, timer[0].GetArrayLength(), 0);
                         }
-                        if (parallel) check(triple ? "65198 fixed machine triples" :
+                        if (parallel) check(changingArms ? "65198 changing machine arms" : triple ? "65198 fixed machine triples" :
                             syncedPair ? "65198 synchronized machine pair" :
                             machineSlots ? "65198 shared machine selector pose" :
                             selectorOwner ? "65198 shared selector pose" :
@@ -2358,7 +2383,9 @@ internal static class NativeComparison
                     {
                         var live = child;
                         // State 3 is the oldest source, then 1, then 2.
-                        foreach (int level in directional ? new[] { 1, 2, 3, 4 } : triple ? new[] { 1, 2, 3 } :
+                        foreach (int level in changingArms ? (hierarchy.GetProperty("parallel").GetProperty("machineKey").GetInt32() == 0
+                                     ? new[] { 1, 2 } : new[] { 2, 1 }) :
+                                 directional ? new[] { 1, 2, 3, 4 } : triple ? new[] { 1, 2, 3 } :
                                  machineSlots ? new[] { 2, 3, 1 } : new[] { 2, 1, 3 })
                         {
                             if (observed[0][level-1].ValueKind == JsonValueKind.Null) continue;
@@ -2375,7 +2402,7 @@ internal static class NativeComparison
                                 if (!live.TryAdd(Level(n.Machine), n)) return false;
                         return Matches(live.GetValueOrDefault(3), observed[0][2]) && Matches(live.GetValueOrDefault(4), observed[0][3]);
                     }
-                    bool multiple = wrappedGlobals || directional || triple || machineSlots || choices == "nested";
+                    bool multiple = changingArms || wrappedGlobals || directional || triple || machineSlots || choices == "nested";
                     var first = siblings && child?.Machine == "sibling" ? child.Sibling : child;
                     if (outerBridge && child?.Machine == "sibling")
                         (first, second) = (child.Child, child);
@@ -2414,7 +2441,7 @@ internal static class NativeComparison
                         machineBridge ? "58510 direct machine transfer" : directional ? "58510 directional machines" :
                         unwrap ? "58510 unwrapped machine" :
                         splitMachine ? "58510 split machine" :
-                        weightedMachine ? "58510 weighted machine" :
+                        changingArms ? "58510 changing machine arms" : weightedMachine ? "58510 weighted machine" :
                         hands != null ? $"58510 machine selector {hands}" : repeatedMachine ? "58510 repeated machine" :
                         selectedOverlay ? "58510 selected switch" : mixedSwitch ? "58510 mixed switch" :
                         parallel && hierarchy.GetProperty("parallel").TryGetProperty("borrowGroup", out _) ? "58510 shared group" :
@@ -2944,6 +2971,8 @@ internal static class NativeComparison
                     if (!nested && (!wrapped || selectors != null))
                         check($"58510 {label}", clocks.Length, row[2].GetArrayLength(), 0);
                     var entries = player.Collect(.025f);
+                    if (changingArms && !entries.Select(e => int.Parse(e.Clip)).SequenceEqual(row[14][6][1].Deserialize<int[]>()!))
+                        throw new InvalidDataException($"Graph step {i}, tree {tree}: movement visitor order.");
                     if (entries.Length != row[13].GetArrayLength())
                         throw new InvalidDataException($"Graph step {i}, tree {tree}: unexpected entry count.");
                     for (int j = 0; j < entries.Length; j++)
@@ -15553,6 +15582,7 @@ internal static class NativeComparison
         Graphs(data.GetProperty("blendOverlays"), rig, Check);
         Graphs(data.GetProperty("splitMachines"), rig, Check);
         Graphs(data.GetProperty("weightedMachines"), rig, Check);
+        Graphs(data.GetProperty("changingArms"), rig, Check);
         Graphs(data.GetProperty("unwrapMachines"), rig, Check);
         Graphs(data.GetProperty("directionMachines"), rig, Check);
         Graphs(data.GetProperty("blendLatches"), rig, Check);
@@ -16823,7 +16853,7 @@ internal static class NativeComparison
         Console.WriteLine($"PE {data.GetProperty("sha256")}");
         foreach (var (key, stat) in stats)
             Console.WriteLine($"{key}: {stat.Count} comparisons, peak error {stat.Peak:G6}");
-        return stats.Count == (stock ? 1358 : 1334) && stats.All(s => s.Value.Count > 0 &&
+        return stats.Count == (stock ? 1360 : 1336) && stats.All(s => s.Value.Count > 0 &&
             (s.Key.StartsWith("65237 ", StringComparison.Ordinal) ? s.Value.Peak == 0 :
                 s.Value.Peak < (s.Key == "composed clocks" ? 1e-5 : 2e-6))) ? 0 : 1;
     }

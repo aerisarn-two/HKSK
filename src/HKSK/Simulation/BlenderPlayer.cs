@@ -199,6 +199,7 @@ public sealed partial class BlenderPlayer
         public MachineArm? Previous { get; private set; }
         public bool Retained { get; private set; }
         public Action<NestedMachine>? OnRelease;
+        public Action? RetireSources;
         public hkbStateMachine Saved => saved;
 
         public void TakeOver(NestedMachine target)
@@ -383,9 +384,6 @@ public sealed partial class BlenderPlayer
     private MachineArm[] liveArms = [];
     private Dictionary<Node, (GeneratorPose Pose, BoneTransform Delta)>? sharedOutputs;
     internal bool PublishesMachineClock { get; }
-    // Independent arms need no clock for the parent's sync pass. Retire
-    // their completed effects in the old record order with the other leaves.
-    private bool OrderedRetirement => root.Parametric && !root.Synchronized && !PublishesMachineClock;
     private bool Parallel => MachinePair && root.Selector == null;
     internal bool IndependentMachinePair => Parallel && !root.Switch && !root.Synchronized && root.Master < 0 &&
         arms is [{ Wrapper: null }, { Wrapper: null }];
@@ -406,7 +404,9 @@ public sealed partial class BlenderPlayer
     private readonly HashSet<hkbModifier> exclusive = new(ReferenceEqualityComparer.Instance);
     internal bool SharesModifiers(StateModifiers group) => exclusive.Overlaps(group.ExclusiveNodes);
     private readonly Leaf[] leaves;
-    private readonly Skeleton rig;
+    private Skeleton? resolvedRig;
+    private Skeleton rig => resolvedRig ??
+        throw new NotSupportedException("Supply the character rig before activating a generator without a live pose source.");
     private readonly BoneTransform[] reference;
     private List<Node> active = [];
     private Matrix4x4 trajectory = Matrix4x4.Identity;
@@ -939,32 +939,15 @@ public sealed partial class BlenderPlayer
             (root.Selector != null || root.Children.Any(c => c.CachedMachine != null));
         HasCyclicTransition = hasCyclic;
         VariableIndices = indices.Distinct().ToArray();
-        if (Directional || root.Selector != null && leaves.Length == 0 && arms.Length > 0)
-        {
-            // Only selected arms may draw a start state. Infer the rig from
-            // the first actual activation, which need not be the first slot.
-            List<BlenderOperation> order = [];
-            Reconcile(order, null, null);
-            rig = Machines.FirstOrDefault()?.Player.Rig ?? characterRig ??
-                throw new NotSupportedException("A clockless selector requires the character rig.");
-            reference = rig.Bones.Select(b => b.ReferencePose).ToArray();
-            Current = Publish(0, order, []);
-            return;
-        }
-        if (MachinePair || leaves.Length == 0 && arms.Length > 0)
-        {
-            arms[0].Enter();
-            // The default may have activated the override directly or under
-            // a turn wrapper. Keep that path's position in the active list.
-            if (root.Switch && arms.Length == 2) arms[1].BorrowSwitchTarget(arms[0].Live!);
-            rig = arms[0].Live!.Player.Rig;
-        }
-        else rig = leaves.FirstOrDefault()?.Clip.Rig ?? characterRig ??
-            throw new NotSupportedException("A clockless generator requires the character rig.");
+        // Only a live edge may activate a machine, draw its start state or
+        // enqueue entry events. Let descent supply a missing character rig.
+        resolvedRig = leaves.FirstOrDefault()?.Clip.Rig ?? characterRig;
         if (leaves.Any(c => c.Clip.Rig != rig) || leaves.Select(c => c.Clip).Distinct().Count() != leaves.Length)
             throw new ArgumentException("Expected distinct clips on a common rig.");
+        List<BlenderOperation> order = [];
+        Reconcile(order, owner?.SharedArms(this), null);
         reference = rig.Bones.Select(b => b.ReferencePose).ToArray();
-        Current = Finish(0, [], [], owner?.SharedArms(this));
+        Current = Publish(0, order, []);
     }
 
     public BlenderFrame Step(float dt, float? parameter = null, float[]? weights = null)
@@ -1310,8 +1293,13 @@ public sealed partial class BlenderPlayer
                     var target = group.Selector == null ? group.Children.OfType<MachineArm>().LastOrDefault()?.Live : null;
                     return new(rig, group, target, machine.Saved.m_maxSimultaneousTransitions);
                 }
+                // A switch's default may already own the override directly
+                // or under a turn wrapper. Keep that path's active position.
+                if (root.Switch && arms.Length == 2 && machine == arms[1] && arms[0].Live is { } owner)
+                    machine.BorrowSwitchTarget(owner);
                 machine.Enter(Parallel && machine == arms[1] ? arms[0].Live : null,
                     root is { Synchronized: false, Master: -1 } && next.Count > 0 ? Reuse : null);
+                resolvedRig ??= machine.Live!.Player.Rig;
             }
             else
             {
@@ -1333,7 +1321,7 @@ public sealed partial class BlenderPlayer
                 live.Live.Runtime.Nested = next.Contains(first) ? first.Live!.Runtime : null;
             if (live.Borrowed && root.Switch && arms[0].Live!.Player.DestinationMachine != live.Live)
                 throw new NotSupportedException($"Changing the default owner of a shared bone switch arm: {live.Name}.");
-            if (!live.Borrowed && !OrderedRetirement) live.Live!.Player.RetainArm();
+            if (!live.Borrowed) live.RetireSources = live.Live!.Player.RetainArm();
             if (PublishesMachineClock) live.Sync = live.Live!.PublishedClock;
         }
         else if (node is Branch b)
@@ -1403,11 +1391,7 @@ public sealed partial class BlenderPlayer
                             i != b.Master && child.Sync.Frequency != 0)
                         {
                             float seconds = b.Sync.MapTo(child.Sync);
-                            if (Directional) Seek(child, seconds, order, next, RecordSeek);
-                            else if (child is MachineArm arm)
-                                child.Sync = arm.Live!.Player.SeekMachine(seconds, b.Fresh ?
-                                    RecordSeek : arm.Live.Player.Seeked, false);
-                            else Seek(child, seconds, order, next);
+                            Seek(child, seconds, order, next, RecordSeek);
                         }
                     }
             }
@@ -1790,7 +1774,7 @@ public sealed partial class BlenderPlayer
     private void Reconcile(List<BlenderOperation> order, SharedLeaves? shared, Action<MotionClip, bool>? activation)
     {
         List<Node> next = [];
-        if (Directional) MachineSeeks.Clear();
+        MachineSeeks.Clear();
         Rebuild(root, next, order, shared);
         if (Directional)
         {
@@ -1814,8 +1798,11 @@ public sealed partial class BlenderPlayer
                 Retire(node, order, shared); // B2A21E, in the old record order
                 order.Add(new(BlenderAction.Deactivate, node.Index));
             }
-            else if (OrderedRetirement && node is MachineArm { Borrowed: false } arm)
-                arm.Live!.Player.RetainArm();
+            else if (node is MachineArm { RetireSources: { } retire } arm)
+            {
+                arm.RetireSources = null;
+                retire();
+            }
         active = next;
         if (switchOwner != null && !directDestination!.Active)
             throw new NotSupportedException($"Changing the selected shared switch clip {directDestination.Name}.");

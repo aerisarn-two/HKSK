@@ -1317,7 +1317,8 @@ class Native:
         from native_modifiers import member_roles
         self.modifier_roles = member_roles(self, pe)
 
-    def call(self, rva, rcx=0, rdx=0, r8=0, r9=0, xmm0=0, xmm1=0, xmm2=0, xmm3=0, limit=50000):
+    def call(self, rva, rcx=0, rdx=0, r8=0, r9=0, xmm0=0, xmm1=0, xmm2=0, xmm3=0, limit=50000,
+             checkpoint=None):
         u = self.u
         u.mem_write(STACK, struct.pack("<Q", RETURN))
         for reg, value in ((x.UC_X86_REG_RSP, STACK), (x.UC_X86_REG_RCX, rcx),
@@ -1326,7 +1327,20 @@ class Native:
                            (x.UC_X86_REG_XMM2, bits(xmm2)), (x.UC_X86_REG_XMM3, bits(xmm3))):
             u.reg_write(reg, value)
         try:
-            u.emu_start(self.base + rva, RETURN, count=limit)
+            start = self.base + rva
+            if checkpoint:
+                at, inspect = checkpoint
+                u.emu_start(start, RETURN, count=limit)
+                start = u.reg_read(x.UC_X86_REG_RIP)
+                if start != self.base + at:
+                    raise RuntimeError(f"Missed checkpoint {at:x}")
+                context = u.context_save()
+                sp = u.reg_read(x.UC_X86_REG_RSP)
+                stack = bytes(u.mem_read(sp, STACK+64-sp))
+                inspect()
+                u.mem_write(sp, stack)
+                u.context_restore(context)
+            u.emu_start(start, RETURN, count=limit)
         except UcError as e:
             raise RuntimeError(f"{rva:x}: {e} at {u.reg_read(x.UC_X86_REG_RIP)-self.base:x}") from e
         if (u.reg_read(x.UC_X86_REG_RIP) != RETURN or
@@ -1938,7 +1952,7 @@ def collect(native, args, output):
     result["siblingAssignments"] = list(sibling_assignments(native))
     result["machineOnce"] = list(once_vectors(native))
     from native_nested import (vectors as nested, parallel_arms, zero_arms, switch_clips, selected_machines, common_child, common_pairs, clip_handoffs, linked_arms,
-                               deep_globals, shared_overlays, split_machines, directional_machines, weighted_machines,
+                               deep_globals, shared_overlays, split_machines, directional_machines, weighted_machines, changing_arms,
                                selector_choices, fixed_triples, shared_selectors, shared_machine_selectors, synced_pairs)
     result["deepGlobals"] = list(deep_globals(native))
     from native_nested import (guarded_globals, competing_globals, bound_globals, nested_targets,
@@ -1972,6 +1986,7 @@ def collect(native, args, output):
     result["blendOverlays"] = list(parallel_arms(native, mixed=True))
     result["splitMachines"] = list(split_machines(native))
     result["weightedMachines"] = list(weighted_machines(native))
+    result["changingArms"] = list(changing_arms(native))
     result["unwrapMachines"] = list(split_machines(native, unwrap=True))
     result["directionMachines"] = list(directional_machines(native))
     result["blendLatches"] = list(parallel_arms(native, mixed=True, latch=True))
