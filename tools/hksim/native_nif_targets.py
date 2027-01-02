@@ -1,6 +1,19 @@
-"""Replay supplied NiVisController and NiPSysModifierActiveCtlr visits."""
+"""Replay visibility, particle modifier and float extra-data visits."""
 import struct
-from unicorn import UC_HOOK_CODE, UC_PROT_EXEC, UC_PROT_READ, x86_const as x
+from unicorn import UC_HOOK_CODE, UC_PROT_EXEC, UC_PROT_READ, UC_PROT_WRITE, x86_const as x
+
+
+# Vtable, slot 63 (or the inline extra-data store), target member offset.
+SCALARS = {
+    "NiPSysEmitterDeclinationCtlr": (0x1a63050, 0xfaded0, 0x3c),
+    "NiPSysEmitterInitialRadiusCtlr": (0x1a63550, 0xfae6d0, 0x5c),
+    "NiPSysEmitterLifeSpanCtlr": (0x1a637d0, 0xfaead0, 0x64),
+    "NiPSysEmitterPlanarAngleCtlr": (0x1a63a50, 0xfaeed0, 0x44),
+    "NiPSysEmitterSpeedCtlr": (0x1a63f50, 0xfaf6d0, 0x34),
+    "NiPSysGravityStrengthCtlr": (0x1a64b20, 0xfb1310, 0x48),
+    "NiPSysInitialRotSpeedCtlr": (0x1a65498, 0xfb26d0, 0x30),
+    "NiFloatExtraDataController": (0x1a550c0, None, 0x18)
+}
 
 
 def map_targets(native, pe):
@@ -11,19 +24,32 @@ def map_targets(native, pe):
                                       ("NiPSysDragModifier", 0x1a62ca8, 40, 0xf9d7b0),
                                       ("NiPSysBombModifier", 0x1a61d98, 40, 0xf9d7b0)):
         assert base+table in pe.rtti_vftables(name) and pe.qword(base+table+8*slot) == base+method
+    for name, (table, setter, _) in SCALARS.items():
+        assert base+table in pe.rtti_vftables(name)
+        assert pe.qword(base+table+30*8) == base+(0xfa0c60 if setter else 0xf97180)
+        assert pe.qword(base+table+39*8) == base+(0xfc0a70 if setter else 0xf691a0)
+        if setter:
+            assert pe.qword(base+table+63*8) == base+setter
+    assert pe.cstr(base+pe.qword(base+0x17c8440)+2) == "GetCurrentThreadId"
     for page in (0xee0000, 0xf8a000, 0xfc1000, 0xfb5000, 0xf9d000, 0xfa0000,
+                 0xf69000, 0xf97000, 0xeea000, 0x1a63000, 0x1a64000, 0xfad000,
+                 0xfae000, 0xfaf000, 0xfb1000, 0xfb2000, 0xfc0000,
                  0x1a5c000, 0x1a65000, 0x1a66000, 0x1a62000, 0x1a61000):
         u.mem_map(base+page, 4096, UC_PROT_READ | UC_PROT_EXEC)
         off = pe.va2off(base+page)
         u.mem_write(base+page, pe.d[off:off+4096])
 
 
-def target_visits(native, alloc, blends, targets, cleanup, context, objects):
+def target_visits(native, alloc, blends, targets, cleanup, context, objects, scalars):
     base, u, put = native.base, native.u, native.movement.put
     modifiers, controllers, symbols = {}, {}, {}
     cast = alloc(16)
     u.mem_write(cast, b"\x48\x89\xc8\xc3")  # supplied particle-system RTTI
     put(base+0x17c8a50, "Q", cast)
+    if scalars:
+        u.mem_protect(base+0x331c000, 4096, UC_PROT_READ | UC_PROT_WRITE)
+        u.mem_write(cast+8, b"\xb8\x01\x00\x00\x00\xc3")
+        put(base+0x17c8440, "Q", cast+8)
 
     def fixed(name):
         key = name.lower()
@@ -31,8 +57,8 @@ def target_visits(native, alloc, blends, targets, cleanup, context, objects):
             symbols[key] = alloc(16)
         return symbols[key]
 
-    for item in targets:
-        block, selected = item["object"], item["selected"]
+    def owner(item):
+        block = item["object"]
         if block not in objects:
             obj = objects[block] = alloc(512)
             put(obj+0xf4, "I", item["objectFlags"])
@@ -41,7 +67,28 @@ def target_visits(native, alloc, blends, targets, cleanup, context, objects):
             u.reg_write(x.UC_X86_REG_RSP, native.stack)
             u.emu_start(base+0xee064f, base+0xee066b, count=10)
             assert u.reg_read(x.UC_X86_REG_RIP) == base+0xee066b
-        obj = objects[block]
+        return objects[block]
+
+    def link_modifiers(obj, items):
+        link = obj+0x168
+        if any(u.mem_read(link, 8)):
+            return
+        for m in items:
+            key = m["block"]
+            if key not in modifiers:
+                ptr = modifiers[key] = alloc(128)
+                table = {"NiPSysDragModifier": 0x1a62ca8, "NiPSysBombModifier": 0x1a61d98}.get(m["type"])
+                if table is not None:
+                    put(ptr, "Q", base+table)
+                put(ptr+16, "Q", fixed(m["name"]))
+                put(ptr+40, "B", m.get("active", False))
+            node = alloc(24)
+            put(link, "Q", node)
+            put(node+16, "Q", modifiers[key])
+            link = node
+
+    for item in targets:
+        obj, selected = owner(item), item["selected"]
         c = alloc(128)
         put(c, "Q", base+(0x1a5c0e0 if selected is None else 0x1a65f80))
         put(c+16, "H", item["flags"])
@@ -50,23 +97,62 @@ def target_visits(native, alloc, blends, targets, cleanup, context, objects):
         controllers[item["controller"]] = (c, obj, selected)
         if selected is None:
             continue
-        link = obj+0x168
-        for m in item["modifiers"]:
-            key = m["block"]
-            if key not in modifiers:
-                ptr = modifiers[key] = alloc(64)
-                table = {"NiPSysDragModifier": 0x1a62ca8, "NiPSysBombModifier": 0x1a61d98}.get(m["type"])
-                if table is not None:
-                    put(ptr, "Q", base+table)
-                put(ptr+16, "Q", fixed(m["name"]))
-                put(ptr+40, "B", m["active"])
-            node = alloc(24)
-            put(link, "Q", node)
-            put(node+16, "Q", modifiers[key])
-            link = node
+        link_modifiers(obj, item["modifiers"])
         put(c+80, "Q", fixed(item["modifierName"]))
         native.call(0xfa0e70, c)
         assert struct.unpack("<Q", u.mem_read(c+88, 8))[0] == modifiers[selected]
+
+    scalar_nodes, extras, stores = {}, {}, []
+    for item in scalars:
+        obj, selected = owner(item), item["selected"]
+        table, setter, offset = SCALARS[item["type"]]
+        c = alloc(96)
+        put(c, "Q8xH", base+table, item["flags"])
+        put(c+56, "Q8xQQ", obj, blends[item["blend"]], fixed(item["name"]) if item["name"] else 0)
+        if setter:
+            link_modifiers(obj, item["items"])
+            native.call(0xfa0c60, c)
+            field = modifiers[selected]
+        else:
+            # EEAE90 expects pointer-sorted NiExtraData identities.
+            records = []
+            for entry in item["items"]:
+                key = entry["block"]
+                symbol = fixed(entry["name"])
+                if key not in extras:
+                    extras[key] = alloc(32)
+                    put(extras[key]+8, "I4xQ", 1, symbol)
+                records.append((symbol, extras[key]))
+            array = alloc(8*len(records))
+            for i, (_, ptr) in enumerate(sorted(records)):
+                put(array+8*i, "Q", ptr)
+            put(obj+32, "QH", array, len(records))
+            native.call(0xf97180, c)
+            field = extras.get(selected, 0)
+            assert not any(u.mem_read(base+0x331c618, 8))
+        assert u.mem_read(c+88, 8) == struct.pack("<Q", field), item
+        dest = field+offset if field else None
+        if dest:
+            put(dest, "i", item["initial"])
+        scalar_nodes[item["controller"]] = (c, 0xfc0a70 if setter else 0xf691a0, dest)
+
+    def store(uc, address, size, offset):
+        stores.append(uc.reg_read(x.UC_X86_REG_RAX)+offset)
+    for name in {s["type"] for s in scalars}:
+        _, setter, offset = SCALARS[name]
+        pc = base+(setter+4 if setter else 0xf6926b)
+        cleanup.callback(u.hook_del, u.hook_add(UC_HOOK_CODE, store, offset, begin=pc, end=pc))
+
+    def scalar_visit(step, counts):
+        for expected in step["visits"]:
+            c, method, dest = scalar_nodes[expected["controller"]]
+            stores.clear()
+            yield c, method
+            assert stores == ([dest] if expected["written"] else []), (step["frame"], expected, stores)
+            if dest:
+                assert u.mem_read(dest, 4) == struct.pack("<i", expected["value"]), (step["frame"], expected)
+            counts["scalarWrites" if stores else "scalarHolds"] += 1
+            counts["extraVisits"] += method == 0xf691a0
 
     setters = []
 
@@ -91,4 +177,5 @@ def target_visits(native, alloc, blends, targets, cleanup, context, objects):
                 counts["visibilityVisits"] += 1
                 counts["hidden"] += flags & 1
         counts["becameVisibleFrames"] += int(bool(u.mem_read(context+5, 1)[0] & 0x10))
-    return {index: info[0] for index, info in controllers.items()}, visit
+    nodes = {index: info[0] for index, info in (controllers | scalar_nodes).items()}
+    return nodes, visit if targets else None, scalar_visit if scalars else None

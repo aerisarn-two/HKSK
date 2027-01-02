@@ -193,6 +193,7 @@ def run(exe, rows):
 def replay(native, load, traversal, report, cleanup):
     """Supply the open/sample/stop stream; visit real blend slots after each frame."""
     targets = report.get("boolTargets", [])
+    scalars = report.get("scalarTargets", [])
     shaders = report.get("shaderTargets", [])
     u, base, put = native.u, native.base, native.movement.put
     arena = 0x1900000
@@ -258,11 +259,13 @@ def replay(native, load, traversal, report, cleanup):
     counts = Counter()
     context, bind = traversal
     objects = {}
-    boolean_nodes, visit = target_visits(native, alloc, blends, targets, cleanup, context, objects) if targets else ({}, None)
+    target_nodes, visit, scalar_visit = target_visits(native, alloc, blends, targets, cleanup, context, objects, scalars)
     shader_nodes, shade = shader_visits(native, alloc, blends, shaders, cleanup) if shaders else ({}, None)
     hierarchy = report.get("hierarchy")
     timed = report.get("managerTrace")
-    live = boolean_nodes | shader_nodes
+    live = target_nodes | shader_nodes
+    if scalar_visit:
+        assert hierarchy and len(report["scalarTrace"]) == len(report["trace"])
     local = None
     if transforms:
         assert hierarchy and len(report["transformTrace"]) == len(report["trace"])
@@ -304,6 +307,9 @@ def replay(native, load, traversal, report, cleanup):
         if visit:
             assert report["targetTrace"][frame]["frame"] == frame
             checks.append(visit(report["targetTrace"][frame], counts))
+        if scalar_visit:
+            assert report["scalarTrace"][frame]["frame"] == frame
+            checks.append(scalar_visit(report["scalarTrace"][frame], counts))
         if shade:
             assert report["shaderTrace"][frame]["frame"] == frame
             checks.append(shade(report["shaderTrace"][frame], counts, order))
@@ -342,7 +348,7 @@ def replay(native, load, traversal, report, cleanup):
                 counts["managerPasses"] += 1
         else:
             if visit:
-                assert list(boolean_nodes) == [r["controller"] for r in report["targetTrace"][frame]["writes"]]
+                assert list(target_nodes) == [r["controller"] for r in report["targetTrace"][frame]["writes"]]
             for check in checks:
                 put(context, "fI", frame, 0)
                 for c, method in check:

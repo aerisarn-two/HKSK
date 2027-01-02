@@ -12,6 +12,7 @@ internal sealed record NifScene(string Project, int? Manager, NifScene.Entry[] C
 {
     internal NifBoolTarget[] BoolTargets { get; init; } = [];
     internal NifShaderTarget[] ShaderTargets { get; init; } = [];
+    internal NifScalarTarget[] ScalarTargets { get; init; } = [];
     internal NifHierarchy? Hierarchy { get; init; }
     internal NifModel? TransformModel { get; init; }
     internal NifControllerFlags ManagerFlags { get; init; }
@@ -27,7 +28,7 @@ internal sealed record NifScene(string Project, int? Manager, NifScene.Entry[] C
     internal static NifScene Load(string path, SequenceReplay.Plan plan) =>
         Read(NifModel.Load(path, Schema.Value), floats: plan.SampleFloats || plan.BlendFloats,
             bools: plan.BlendBools, writes: plan.WriteBools, points: plan.BlendPoints, shaders: plan.WriteShaders,
-            visits: plan.SceneVisits, transforms: plan.WriteTransforms);
+            visits: plan.SceneVisits, transforms: plan.WriteTransforms, scalars: plan.WriteScalars);
 
     internal NifTransformWrites? CreateTransforms()
     {
@@ -48,7 +49,7 @@ internal sealed record NifScene(string Project, int? Manager, NifScene.Entry[] C
     }
 
     private static NifScene Read(NifModel model, bool floats = false, bool bools = false, bool writes = false,
-        bool points = false, bool shaders = false, bool visits = false, bool transforms = false)
+        bool points = false, bool shaders = false, bool visits = false, bool transforms = false, bool scalars = false)
     {
         if (model.Version != 0x14020007 || model.BSVersion is not (83 or 100))
             throw new NotSupportedException($"Expected a Skyrim NIF, got {model.Version:X8}/{model.BSVersion}.");
@@ -86,7 +87,7 @@ internal sealed record NifScene(string Project, int? Manager, NifScene.Entry[] C
                 new(Number(sequence, "Stop Time"), Number(sequence, "Start Time"),
                     Number(sequence, "Frequency"), cycle == Cycle.Loop, text))
                 {
-                    Floats = floats || shaders ? NifFloat.Read(model, sequence) : [],
+                    Floats = floats || shaders || scalars ? NifFloat.Read(model, sequence) : [],
                     Bools = bools || writes ? NifBool.Read(model, sequence) : [],
                     Points = points || shaders ? NifPoint.Read(model, sequence) : []
                 });
@@ -99,6 +100,8 @@ internal sealed record NifScene(string Project, int? Manager, NifScene.Entry[] C
             TransformModel = transforms ? model : null,
             ManagerFlags = (NifControllerFlags)checked((ushort)model.GetUInt(manager, "Flags")),
             BoolTargets = writes ? NifBoolTarget.Read(model, controllers.SelectMany(c => c.Bools)
+                .Where(b => scheduled == null || scheduled.Contains(b.Controller))).ToArray() : [],
+            ScalarTargets = scalars ? NifScalarTarget.Read(model, controllers.SelectMany(c => c.Floats)
                 .Where(b => scheduled == null || scheduled.Contains(b.Controller))).ToArray() : [],
             ShaderTargets = shaders ? NifShaderTarget.Read(model, controllers, scheduled).ToArray() : []
         };
@@ -252,7 +255,7 @@ internal sealed record NifScene(string Project, int? Manager, NifScene.Entry[] C
         }
     }
 
-    internal enum ProbeStage { Controllers, Managers, Locals, Worlds, Bounds }
+    internal enum ProbeStage { Controllers, Managers, Locals, Worlds, Bounds, Scalars }
 
     // Stream one independent scene at a time; large managers can have hundreds
     // of controllers and a single failing asset must not erase the other rows.
@@ -270,7 +273,8 @@ internal sealed record NifScene(string Project, int? Manager, NifScene.Entry[] C
             7 or 8 => 6u, 9 => 3u, 18 => uint.MaxValue, 19 => 1u, 20 => 0u, _ => (uint)i
         }).ToArray() : null;
         var plan = new SequenceReplay.Plan(30, WriteBools: true, WriteShaders: true, SceneVisits: true, SceneTimes: times,
-            WriteTransforms: transforms, WorldCounters: counters, WriteBounds: stage >= ProbeStage.Bounds);
+            WriteTransforms: transforms, WorldCounters: counters, WriteBounds: stage >= ProbeStage.Bounds,
+            WriteScalars: stage >= ProbeStage.Scalars);
         foreach (var (relative, bytes) in Scenes(directory))
         {
             object? report = null;
@@ -278,7 +282,8 @@ internal sealed record NifScene(string Project, int? Manager, NifScene.Entry[] C
             try
             {
                 using var stream = new MemoryStream(bytes, writable: false);
-                var scene = Read(NifModel.Load(stream, Schema.Value), writes: true, shaders: true, visits: true, transforms: transforms);
+                var scene = Read(NifModel.Load(stream, Schema.Value), writes: true, shaders: true, visits: true,
+                    transforms: transforms, scalars: plan.WriteScalars);
                 report = scene.Play(meshes, plan);
             }
             catch (Exception ex) when (ex is IOException or InvalidOperationException or NotSupportedException

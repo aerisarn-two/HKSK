@@ -855,6 +855,29 @@ their bound over the 30-frame schedule. `--sample-world-history` also
 checks the inverse, sphere containment, near-coincident centers, signed
 scaling, static geometry and bit 22 against native calls.
 
+`"writeScalars": true` requires `sceneVisits` and enables particle
+modifier parameters and `NiFloatExtraData` writes:
+
+```sh
+dotnet "$sim" --sample-nif-scalars "$meshes" "$models" > scalars.jsonl
+python3 tools/hksim/native_nif_float.py "$exe" --controllers < scalars.jsonl
+```
+
+`FA0C60` links the first matching modifier in list order. `F97180`
+looks up extra data by interned name in a pointer-sorted array (`EEAE90`).
+`scalarTargets` supplies the saved field words and link candidates.
+`scalarTrace` records the resulting word and whether slot 39 actually
+wrote it, even when unchanged. `FC0A70` dispatches slot 63 for speed,
+declination, planar angle, initial radius, lifetime, gravity strength
+and initial rotation speed. `F691A0` writes float data directly.
+
+The 907-scene pass included 555 controllers across 198 scenes. Native
+linking and dispatch matched 16,080 stores (1,170 two-source) and 570
+holds, including 150 extra-data visits. The fixture supplies interned
+symbols, particle-system RTTI and a single thread ID for the lookup lock.
+This tests state publication, not particle integration or the consumer
+of `hkVis:` data.
+
 The manager links sequences in storage order (`F4F46B`). `F501F0`
 rejects an already owned pointer. `F52F63` replaces the name lookup
 when another object has the same fixed name. `native_sequence.lookups`

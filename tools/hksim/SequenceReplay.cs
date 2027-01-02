@@ -22,7 +22,7 @@ internal static class SequenceReplay
         RangeInputs? RangeCloneScratch = null, bool SampleFloats = false, bool BlendFloats = false, bool BlendBools = false,
         bool WriteBools = false, bool BlendPoints = false, bool WriteShaders = false,
         Dictionary<int, SequenceUvBank>? UvBanks = null, bool SceneVisits = false, float[]? SceneTimes = null,
-        bool WriteTransforms = false, uint[]? WorldCounters = null, bool WriteBounds = false);
+        bool WriteTransforms = false, uint[]? WorldCounters = null, bool WriteBounds = false, bool WriteScalars = false);
     private enum Operation { Open, Missing, Sample, Stop }
     private sealed record FloatSample(int Block, int Controller, string Target, int Index, float? Value);
     private sealed record Call(Operation Operation, string Sequence, float? Time = null, float? Weight = null,
@@ -53,7 +53,7 @@ internal static class SequenceReplay
             throw new NotSupportedException("Expected a state machine root.");
         List<Call> calls = [];
         bool blendBools = plan.BlendBools || plan.WriteBools;
-        bool blendFloats = plan.BlendFloats || plan.WriteShaders;
+        bool blendFloats = plan.BlendFloats || plan.WriteShaders || plan.WriteScalars;
         bool blendPoints = plan.BlendPoints || plan.WriteShaders;
         if ((plan.SampleFloats || blendFloats || blendBools || blendPoints) && sceneSource == null)
             throw new InvalidDataException("Controller interpolation requires a NIF.");
@@ -63,7 +63,10 @@ internal static class SequenceReplay
             throw new InvalidDataException("Supply writeTransforms and one world counter per frame.");
         if (plan.WriteBounds && plan.WorldCounters == null)
             throw new InvalidDataException("Scene bounds require worldCounters.");
-        if (plan.SceneVisits && (sceneSource?.Hierarchy == null || !(plan.WriteBools || plan.WriteShaders || plan.WriteTransforms)))
+        if (plan.WriteScalars && !plan.SceneVisits)
+            throw new InvalidDataException("Scalar target writes require sceneVisits.");
+        if (plan.SceneVisits && (sceneSource?.Hierarchy == null ||
+            !(plan.WriteBools || plan.WriteShaders || plan.WriteTransforms || plan.WriteScalars)))
             throw new InvalidDataException("Scene visits require a NIF with a manager and enabled target writes.");
         if (plan.SceneTimes is { } times && (!plan.SceneVisits || times.Length != plan.Frames || times.Any(t => !float.IsFinite(t))))
             throw new InvalidDataException("Supply one finite manager timestamp per scene visit.");
@@ -176,6 +179,8 @@ internal static class SequenceReplay
         List<object> transformTrace = [];
         var targets = plan.WriteBools ? new NifBoolWrites(sceneSource!.BoolTargets) : null;
         var shaders = plan.WriteShaders ? new NifShaderWrites(sceneSource!.ShaderTargets) : null;
+        var scalars = plan.WriteScalars ? new NifScalarWrites(sceneSource!.ScalarTargets) : null;
+        List<object> scalarTrace = [];
         var bank = SequenceUvBank.Second;
         List<object> targetTrace = [];
         List<object> shaderTrace = [];
@@ -245,6 +250,7 @@ internal static class SequenceReplay
                         transforms?.Apply(id);
                         targets?.Apply(owner, id, results, ref flags);
                         shaders?.Apply(id, bank, numbers, points);
+                        scalars?.Apply(id, numbers);
                     }
                     uint counter = plan.WorldCounters?[i] ?? 0;
                     var output = hierarchy.Update(SequenceUpdateFlags.Controllers, Dispatch,
@@ -267,6 +273,7 @@ internal static class SequenceReplay
                 }
                 if (targets != null) targetTrace.Add(targets.Finish(i));
                 if (shaders != null) shaderTrace.Add(shaders.Finish(i, bank));
+                if (scalars != null) scalarTrace.Add(scalars.Finish(i));
                 if (transforms != null) transformTrace.Add(transforms.Finish(i));
             }
             if (summary != null)
@@ -297,6 +304,7 @@ internal static class SequenceReplay
             return new { scope, fullGraph = false, sceneSource, bones = rig.Count, initial, trace, blendTrace,
                 boolTargets = sceneSource!.BoolTargets, targetTrace,
                 shaderTargets = sceneSource.ShaderTargets, shaderTrace,
+                scalarTargets = sceneSource.ScalarTargets, scalarTrace,
                 hierarchy = sceneSource.Hierarchy?.SourceData, sceneTrace, managerTrace,
                 transformSource = transforms?.Source, transformTrace,
                 worldSource = world?.Source, worldTrace,
