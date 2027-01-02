@@ -15,6 +15,7 @@ from native_nif_targets import map_targets, target_visits
 from native_nif_shader import map_shaders, shader_visits
 from native_nif_visits import prepare
 from native_nif_transform import map_transforms, transform_visits
+from native_particles import map_particles
 
 
 def controller_ids(native):
@@ -261,7 +262,7 @@ def replay(native, load, traversal, report, cleanup):
     context, bind = traversal
     objects = {}
     target_nodes, visit, scalar_visit, emit = target_visits(native, alloc, blends, targets, cleanup, context,
-                                                           objects, scalars, emitters, sources)
+                                                           objects, scalars, emitters, sources, report.get("volumeSource"))
     shader_nodes, shade = shader_visits(native, alloc, blends, shaders, cleanup) if shaders else ({}, None)
     hierarchy = report.get("hierarchy")
     timed = report.get("managerTrace")
@@ -434,7 +435,9 @@ def replay(native, load, traversal, report, cleanup):
 
 def compare_controllers(exe, rows):
     native, load = fixture(exe, True, True)
-    traversal = prepare(native, PE(exe))
+    pe = PE(exe)
+    traversal = prepare(native, pe)
+    particles = False
     counts, excluded = Counter(), {}
     seen = set()
     for line in rows:
@@ -447,6 +450,9 @@ def compare_controllers(exe, rows):
             excluded[path] = row["error"]
             continue
         try:
+            if report.get("volumeSource") and not particles:
+                map_particles(native, pe)
+                particles = True
             with ExitStack() as cleanup:
                 scene = replay(native, load, traversal, report, cleanup)
         except Exception as exc:
@@ -472,6 +478,11 @@ if __name__ == "__main__":
     elif args.replay:
         native, load = fixture(args.exe, True, True)
         with ExitStack() as cleanup:
-            print(json.dumps(replay(native, load, prepare(native, PE(args.exe)), json.load(sys.stdin), cleanup)))
+            pe = PE(args.exe)
+            traversal = prepare(native, pe)
+            report = json.load(sys.stdin)
+            if report.get("volumeSource"):
+                map_particles(native, pe)
+            print(json.dumps(replay(native, load, traversal, report, cleanup)))
     else:
         run(args.exe, sys.stdin)

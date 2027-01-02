@@ -950,6 +950,38 @@ worlds and parameters. The callback observes the initial record before
 modifier execution; mesh emission and simulation of surviving particles
 are separate operations.
 
+To drive these births inside the real controller traversal:
+
+```sh
+dotnet "$sim" --sample-nif-volumes "$meshes" "$models" > volumes.jsonl
+python3 tools/hksim/native_nif_float.py "$exe" --controllers < volumes.jsonl
+```
+
+In `--play-nif`, add `worldCounters`, `writeTransforms` and `volumeDraws`
+to the emitter plan. `volumeDraws` supplies 15-bit CRT results in scene
+order for volume emitters only. `volumeSource` contains their saved
+settings and array descriptions. `emitterTrace.visits[].births` records
+the consumed draws, current settings, relative transform, pending range
+and initial particle records. Mesh emitters still report requests only.
+The fixture uses the same objects as the live scalar and transform
+controllers. It reads both worlds at the emitter visit: in three systems
+the origin occurs later in the hierarchy. Capacity comes from `BS Max
+Vertices`, not `Num Vertices`. Color and texture index storage are
+optional; radius and size are allocated by `F139FB` and `F13AF9`.
+
+This probe deliberately accumulates pending births without an intervening
+`F99510` pass. The budget factor and system radius scale are one. It
+requires one volume controller per system and stops before particle
+initializers at `F999E8`. A full buffer here measures pending reservations,
+not steady-state particle occupancy.
+
+The comparison passed all 907 runnable scenes. The 473 volume emitters
+in 251 scenes received 6,221 calls with 11,336 requested ages. After
+67,716 draws, 7,456 records matched bitwise: 4,264 box, 2,346 cylinder
+and 846 sphere. Of 14,190 visits, 1,115 saw fields different from the
+saved values and 606 births used those changed settings. By the last
+pass 113 systems had filled their pending storage.
+
 The manager links sequences in storage order (`F4F46B`). `F501F0`
 rejects an already owned pointer. `F52F63` replaces the name lookup
 when another object has the same fixed name. `native_sequence.lookups`

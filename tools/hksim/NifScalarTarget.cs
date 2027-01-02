@@ -60,8 +60,8 @@ internal sealed class NifScalarWrites(NifScalarTarget[] targets)
     private readonly Dictionary<(int, Field), SequenceScalarTarget> fields = [];
     private readonly List<object> visits = [];
 
-    internal float LifeSpan(int block, float saved) =>
-        fields.TryGetValue((block, Field.LifeSpan), out var target) ? target.Value : saved;
+    internal float Current(int block, Field field, float saved) =>
+        fields.TryGetValue((block, field), out var target) ? target.Value : saved;
 
     internal void Apply(int controller, IReadOnlyDictionary<int, float?> values)
     {

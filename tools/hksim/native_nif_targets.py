@@ -2,6 +2,7 @@
 import struct
 from unicorn import UC_HOOK_CODE, UC_PROT_EXEC, UC_PROT_READ, UC_PROT_WRITE, x86_const as x
 from native_check import TLS
+from native_particles import volume_visits
 
 
 # Vtable, slot 63 (or the inline extra-data store), target member offset.
@@ -46,7 +47,7 @@ def map_targets(native, pe):
         u.mem_write(base+page, pe.d[off:off+4096])
 
 
-def target_visits(native, alloc, blends, targets, cleanup, context, objects, scalars, emitters, sources):
+def target_visits(native, alloc, blends, targets, cleanup, context, objects, scalars, emitters, sources, volumes):
     base, u, put = native.base, native.u, native.movement.put
     modifiers, controllers, symbols = {}, {}, {}
     cast = alloc(16)
@@ -82,7 +83,7 @@ def target_visits(native, alloc, blends, targets, cleanup, context, objects, sca
         for m in items:
             key = m["block"]
             if key not in modifiers:
-                ptr = modifiers[key] = alloc(128)
+                ptr = modifiers[key] = alloc(144)
                 table = {"NiPSysDragModifier": 0x1a62ca8, "NiPSysBombModifier": 0x1a61d98}.get(m["type"])
                 if table is not None:
                     put(ptr, "Q", base+table)
@@ -186,13 +187,13 @@ def target_visits(native, alloc, blends, targets, cleanup, context, objects, sca
     nodes = {index: info[0] for index, info in (controllers | scalar_nodes).items()}
     if emitters:
         emit = emitter_visits(native, alloc, blends, emitters, cleanup, modifiers,
-                              owner, link_modifiers, fixed, nodes, sources)
+                              owner, link_modifiers, fixed, nodes, sources, volumes)
     else:
         emit = None
     return nodes, visit if targets else None, scalar_visit if scalars else None, emit
 
 
-def emitter_visits(native, alloc, blends, emitters, cleanup, modifiers, owner, link, fixed, nodes, sources):
+def emitter_visits(native, alloc, blends, emitters, cleanup, modifiers, owner, link, fixed, nodes, sources, volumes):
     """Run F9AAF0 including dominant selection and F9BCF0; observe slot 42 at its boundary."""
     base, u, put = native.base, native.u, native.movement.put
     limit, = struct.unpack("<H", u.mem_read(base+0x20cf408, 2))
@@ -239,6 +240,11 @@ def emitter_visits(native, alloc, blends, emitters, cleanup, modifiers, owner, l
         ages = bytes(uc.mem_read(uc.reg_read(x.UC_X86_REG_R9), count*4))
         requests.append((uc.reg_read(x.UC_X86_REG_RCX), uc.reg_read(x.UC_X86_REG_XMM1) & 0xffffffff, ages))
     cleanup.callback(u.hook_del, u.hook_add(UC_HOOK_CODE, receive, begin=sink, end=sink))
+    volume = None
+    if volumes:
+        volume = volume_visits(native, alloc, cleanup, volumes, targets, owner)
+        pc = base+0xfa03b0
+        cleanup.callback(u.hook_del, u.hook_add(UC_HOOK_CODE, receive, begin=pc, end=pc))
 
     def visit(step, counts):
         nonlocal scratch, invalid
@@ -247,10 +253,16 @@ def emitter_visits(native, alloc, blends, emitters, cleanup, modifiers, owner, l
         for expected in step["visits"]:
             index = expected["controller"]
             c, (obj, dest) = nodes[index], targets[index]
-            put(obj+0x180, "ff4xf", system["scale"], system["previousScale"], system["time"])
+            put(obj+0x180, "ff", system["scale"], system["previousScale"])
+            put(obj+0x18c, "f", system["time"])
             requests.clear()
             invalid = False
+            if volume:
+                check = volume(index, step["frame"], expected, counts)
+                next(check)
             yield c, 0xf9aaf0
+            if volume:
+                assert next(check, None) is None
             assert invalid == expected["usedScratch"], (step["frame"], expected, invalid)
             counts["rateScratch"] += invalid
             assert u.mem_read(dest+0x64, 4) == struct.pack("<f", expected["lifeSpan"])

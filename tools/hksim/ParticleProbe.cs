@@ -4,7 +4,21 @@ using static NifTransformWrites;
 
 internal static class ParticleProbe
 {
-    private static int[] Words(params float[] values) => Array.ConvertAll(values, BitConverter.SingleToInt32Bits);
+    internal static int[] Words(params float[] values) => Array.ConvertAll(values, BitConverter.SingleToInt32Bits);
+
+    internal static int[] Settings(SequenceBirthSettings s) =>
+        Words(s.Speed, s.SpeedVariation, s.Declination, s.DeclinationVariation, s.PlanarAngle,
+            s.PlanarVariation, s.Color.X, s.Color.Y, s.Color.Z, s.Color.W,
+            s.Radius, s.RadiusVariation, s.LifeSpan, s.LifeVariation, s.RadiusScale);
+
+    internal static object Record(SequenceParticle p)
+    {
+        var v = p.Velocity;
+        return new { p.Index, position = Words(p.Position.X, p.Position.Y, p.Position.Z),
+            info = Words(v.X, v.Y, v.Z, p.Age, p.LifeSpan, p.Born),
+            color = p.Color is { } c ? Words(c.X, c.Y, c.Z, c.W) : null,
+            radius = p.Radius is float r ? BitConverter.SingleToInt32Bits(r) : (int?)null, p.Size, p.Image };
+    }
 
     internal static IEnumerable<object> Controls()
     {
@@ -30,7 +44,6 @@ internal static class ParticleProbe
                 SequenceEmissionVolume.RelativeTo(system, node));
             var settings = new SequenceBirthSettings(-.8f * i, .93f, -i * .043f, 1.35f,
                 i * .009f, .31f, new(.1f, 1.3f, .9f, .85f), 1.43f, 2.77f, i % 7 == 0 ? -.3f : .66f, .5f, .93f);
-            var s = settings;
             const float radiusScale = 1.15f;
             List<object> visits = [];
             for (int step = 0; step < 5; step++)
@@ -46,23 +59,15 @@ internal static class ParticleProbe
                 float time = .75f * step + .215f;
                 int consumed = 0;
                 List<object> particles = [];
-                emitter.Emit(new(time, ages), settings, volume, batch, factor, radiusScale, () => draws[consumed++], p =>
-                {
-                    var v = p.Velocity;
-                    particles.Add(new { p.Index, position = Words(p.Position.X, p.Position.Y, p.Position.Z),
-                        info = Words(v.X, v.Y, v.Z, p.Age, p.LifeSpan, p.Born),
-                        color = p.Color is { } c ? Words(c.X, c.Y, c.Z, c.W) : null,
-                        radius = p.Radius is float r ? BitConverter.SingleToInt32Bits(r) : (int?)null, p.Size, p.Image });
-                });
+                emitter.Emit(new(time, ages), settings, volume, batch, factor, radiusScale, () => draws[consumed++],
+                    p => particles.Add(Record(p)));
                 visits.Add(new { totals, limit, factor, draws, consumed, time, ages, emitter.Remainder,
                     batch.First, batch.Count, particles });
             }
             yield return new { shape, i, restored, channels = (int)channels, capacity, active, imageCount, radiusScale,
                 system = Raw(system), node = node is { } n ? Raw(n) : null, relative = Raw(volume.Relative),
                 dimensions = Words(volume.Dimensions.X, volume.Dimensions.Y, volume.Dimensions.Z),
-                settings = Words(s.Speed, s.SpeedVariation, s.Declination, s.DeclinationVariation, s.PlanarAngle,
-                    s.PlanarVariation, s.Color.X, s.Color.Y, s.Color.Z, s.Color.W,
-                    s.Radius, s.RadiusVariation, s.LifeSpan, s.LifeVariation, s.RadiusScale), visits };
+                settings = Settings(settings), visits };
         }
     }
 }

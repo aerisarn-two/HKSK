@@ -47,7 +47,7 @@ internal sealed record NifEmitter(int Controller, ushort Flags, int Object, uint
 }
 
 internal sealed class NifEmitterVisits(NifEmitter[] targets, Dictionary<int, SequenceFloat> sources,
-    Dictionary<int, SequenceBool> gateSources)
+    Dictionary<int, SequenceBool> gateSources, NifVolumes? volumes)
 {
     private readonly Dictionary<int, (NifEmitter Target, SequenceEmitter State)> byController =
         targets.ToDictionary(t => t.Controller, t => (t, t.Create()));
@@ -74,11 +74,12 @@ internal sealed class NifEmitterVisits(NifEmitter[] targets, Dictionary<int, Seq
     {
         if (!byController.TryGetValue(controller, out var slot)) return;
         var (t, state) = slot;
-        float lifeSpan = scalars.LifeSpan(t.Selected, t.LifeSpan);
+        float lifeSpan = scalars.Current(t.Selected, SequenceScalarField.LifeSpan, t.LifeSpan);
         List<SequenceEmission> requests = [];
         state.Update(time, ((NifControllerFlags)t.Flags & NifControllerFlags.Active) != 0, lifeSpan,
             system, rates[t.Rate], gates[t.Gate], requests.Add);
-        visits.Add(new { controller, lifeSpan, state.LastTime, state.Accumulated, state.ScaledTime,
+        var births = volumes?.Visit(t, scalars, requests);
+        visits.Add(new { controller, lifeSpan, births, state.LastTime, state.Accumulated, state.ScaledTime,
             source = state.Source == null ? (int?)null : blocks[state.Source], state.Previous,
             fraction = BitConverter.SingleToInt32Bits(state.Fraction), state.Active, state.UsedScratch,
             requests = requests.Select(r => new { time = BitConverter.SingleToInt32Bits(r.Time),

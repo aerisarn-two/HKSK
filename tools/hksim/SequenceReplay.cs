@@ -23,7 +23,7 @@ internal static class SequenceReplay
         bool WriteBools = false, bool BlendPoints = false, bool WriteShaders = false,
         Dictionary<int, SequenceUvBank>? UvBanks = null, bool SceneVisits = false, float[]? SceneTimes = null,
         bool WriteTransforms = false, uint[]? WorldCounters = null, bool WriteBounds = false, bool WriteScalars = false,
-        SequenceParticleFrame[]? ParticleFrames = null);
+        SequenceParticleFrame[]? ParticleFrames = null, int[]? VolumeDraws = null);
     private enum Operation { Open, Missing, Sample, Stop }
     private sealed record FloatSample(int Block, int Controller, string Target, int Index, float? Value);
     private sealed record Call(Operation Operation, string Sequence, float? Time = null, float? Weight = null,
@@ -64,6 +64,8 @@ internal static class SequenceReplay
             throw new InvalidDataException("Supply writeTransforms and one world counter per frame.");
         if (plan.WriteBounds && plan.WorldCounters == null)
             throw new InvalidDataException("Scene bounds require worldCounters.");
+        if (plan.VolumeDraws != null && (plan.ParticleFrames == null || plan.WorldCounters == null))
+            throw new InvalidDataException("Volume births require particleFrames and worldCounters.");
         if (plan.WriteScalars && !plan.SceneVisits)
             throw new InvalidDataException("Scalar target writes require sceneVisits.");
         if (plan.ParticleFrames is { } systems && (!plan.WriteScalars || plan.SceneTimes == null ||
@@ -186,7 +188,8 @@ internal static class SequenceReplay
         var shaders = plan.WriteShaders ? new NifShaderWrites(sceneSource!.ShaderTargets) : null;
         var scalars = plan.WriteScalars ? new NifScalarWrites(sceneSource!.ScalarTargets) : null;
         List<object> scalarTrace = [];
-        var emitters = plan.ParticleFrames == null ? null : new NifEmitterVisits(sceneSource!.Emitters, sources, boolSources);
+        var volumes = plan.VolumeDraws == null ? null : new NifVolumes(sceneSource!, world!, plan.VolumeDraws);
+        var emitters = plan.ParticleFrames == null ? null : new NifEmitterVisits(sceneSource!.Emitters, sources, boolSources, volumes);
         List<object> emitterTrace = [];
         var bank = SequenceUvBank.Second;
         List<object> targetTrace = [];
@@ -318,7 +321,7 @@ internal static class SequenceReplay
                 boolTargets = sceneSource!.BoolTargets, targetTrace,
                 shaderTargets = sceneSource.ShaderTargets, shaderTrace,
                 scalarTargets = sceneSource.ScalarTargets, scalarTrace,
-                emitters = sceneSource.Emitters, emitterTrace,
+                emitters = sceneSource.Emitters, emitterTrace, volumeSource = volumes?.Source,
                 hierarchy = sceneSource.Hierarchy?.SourceData, sceneTrace, managerTrace,
                 transformSource = transforms?.Source, transformTrace,
                 worldSource = world?.Source, worldTrace,
