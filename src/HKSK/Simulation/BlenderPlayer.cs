@@ -1037,8 +1037,11 @@ public sealed partial class BlenderPlayer
                 if (b.Children[i] is Branch child) Visit(child, pose * weight, motion * (weight * world));
                 else if (b.Children[i] is MachineArm machine)
                 {
-                    if (machine.SharedPath && !(visited ??= []).Add(machine)) continue;
-                    playing.AddRange(machine.Live!.Player.Collect(cache, offset, pose * weight, motion * (weight * world)));
+                    // A zero-weight master still owns the update record, but
+                    // BE1C00 may first reach its clip through another machine.
+                    var control = machine.ClockAlias as MachineArm ?? machine;
+                    if (!(visited ??= []).Add(control)) continue;
+                    playing.AddRange(control.Live!.Player.Collect(cache, offset, pose * weight, motion * (weight * world)));
                 }
                 else
                 {
@@ -1122,6 +1125,11 @@ public sealed partial class BlenderPlayer
         }
         else if (IndependentMachinePair && Machines.Length == 2)
             Machines[0].Player.MapSharedDestination(Machines[1].Player, arms[1].Step, zeroGraphStep);
+        // Every direct machine edge is synchronized. AF177E selects the
+        // final edge for the clip, independently of each machine's own dt.
+        foreach (var arm in liveArms)
+            if (arm.ClockAlias is MachineArm owner)
+                owner.Live!.Player.SetControlStep(arm.Step);
     }
 
     // ACDFE0 marks descendants in the reverse active list, once per record.
@@ -1171,7 +1179,8 @@ public sealed partial class BlenderPlayer
         }
         if (node is MachineArm machine && machineSeek != null)
         {
-            node.Sync = machine.Live!.Player.SeekMachine(syncTime, machineSeek, false);
+            var control = machine.ClockAlias as MachineArm ?? machine;
+            node.Sync = control.Live!.Player.SeekMachine(syncTime, machineSeek, false);
             return;
         }
         if (node is MachineArm)
@@ -1293,7 +1302,6 @@ public sealed partial class BlenderPlayer
                 machine.Enter(Parallel && machine == arms[1] ? arms[0].Live : null,
                     root is { Synchronized: false, Master: -1 } && next.Count > 0 ? Reuse : null);
                 resolvedRig ??= machine.Live!.Player.Rig;
-                if (!machine.Borrowed && !machine.Retained) TransferActiveClip(machine, next);
             }
             else
             {
@@ -1323,7 +1331,8 @@ public sealed partial class BlenderPlayer
             if (live.Borrowed && root.Switch && arms[0].Live!.Player.DestinationMachine != live.Live)
                 throw new NotSupportedException($"Changing the default owner of a shared bone switch arm: {live.Name}.");
             if (!live.Borrowed) live.RetireSources = live.Live!.Player.RetainArm();
-            if (PublishesMachineClock) live.Sync = live.Live!.PublishedClock;
+            if (!live.Borrowed && live.Previous == null) BindActiveClip(live, next);
+            if (PublishesMachineClock && live.ClockAlias == null) live.Sync = live.Live!.PublishedClock;
         }
         else if (node is Branch b)
         {

@@ -707,6 +707,7 @@ internal static class NativeComparison
             bool weightedMachine = parallel && hierarchy.GetProperty("parallel").TryGetProperty("machineKey", out _);
             bool changingArms = weightedMachine && !mixedBlend;
             bool armEntries = changingArms && hierarchy.GetProperty("parallel").TryGetProperty("seed", out _);
+            bool sharedControl = changingArms && hierarchy.GetProperty("parallel").TryGetProperty("sharedControl", out _);
             bool unwrap = splitMachine && hierarchy.GetProperty("parallel").TryGetProperty("unwrap", out _);
             bool directional = parallel && hierarchy.GetProperty("parallel").TryGetProperty("directions", out _);
             string? transfer = blendLatch && hierarchy.GetProperty("parallel").TryGetProperty("transfer", out var path)
@@ -1283,6 +1284,7 @@ internal static class NativeComparison
                         var other = Inner("sibling", 97, 64, config.GetProperty("event").GetInt32(),
                             config.GetProperty("fade").GetBoolean(), nodes[3], nodes[4]);
                         other.m_variableBindingSet = Outputs(4, ["isActive", "currentStateId"]);
+                        if (sharedControl) other.m_states[0].m_generator = nodes[1];
                         if (outerBridge) outerParent = other;
                         if (switchClip)
                         {
@@ -2458,6 +2460,7 @@ internal static class NativeComparison
                         machineBridge ? "58510 direct machine transfer" : directional ? "58510 directional machines" :
                         unwrap ? "58510 unwrapped machine" :
                         splitMachine ? "58510 split machine" :
+                        sharedControl ? "58510 shared arm control" :
                         changingArms ? "58510 changing machine arms" : weightedMachine ? "58510 weighted machine" :
                         hands != null ? $"58510 machine selector {hands}" : repeatedMachine ? "58510 repeated machine" :
                         selectedOverlay ? "58510 selected switch" : mixedSwitch ? "58510 mixed switch" :
@@ -15602,6 +15605,7 @@ internal static class NativeComparison
         Graphs(data.GetProperty("changingArms"), rig, Check);
         Graphs(data.GetProperty("armEntries"), rig, Check);
         Graphs(data.GetProperty("nestedSlots"), rig, Check);
+        Graphs(data.GetProperty("sharedControls"), rig, Check);
         Graphs(data.GetProperty("unwrapMachines"), rig, Check);
         Graphs(data.GetProperty("directionMachines"), rig, Check);
         Graphs(data.GetProperty("blendLatches"), rig, Check);
@@ -16872,7 +16876,7 @@ internal static class NativeComparison
         Console.WriteLine($"PE {data.GetProperty("sha256")}");
         foreach (var (key, stat) in stats)
             Console.WriteLine($"{key}: {stat.Count} comparisons, peak error {stat.Peak:G6}");
-        return stats.Count == (stock ? 1362 : 1338) && stats.All(s => s.Value.Count > 0 &&
+        return stats.Count == (stock ? 1363 : 1339) && stats.All(s => s.Value.Count > 0 &&
             (s.Key.StartsWith("65237 ", StringComparison.Ordinal) ? s.Value.Peak == 0 :
                 s.Value.Peak < (s.Key == "composed clocks" ? 1e-5 : 2e-6))) ? 0 : 1;
     }

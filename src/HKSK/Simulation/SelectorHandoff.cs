@@ -24,21 +24,27 @@ public sealed partial class BlenderPlayer
     // AF14B1 looks up the control in the old active list. The departing
     // machine need not be a direct child of the incoming edge's parent.
     // Repeated dormant descriptors do not imply simultaneous ownership.
-    private void TransferActiveClip(MachineArm incoming, List<Node> next)
+    private void BindActiveClip(MachineArm incoming, List<Node> next)
     {
         var target = incoming.Live!.Player;
-        if (target.Destination is not { } clip) return;
+        if (target.DirectClip is not { } clip) return;
+        foreach (var node in next)
+        {
+            if (node is not MachineArm { Borrowed: false, Live: { } first } owner ||
+                first.Player.DirectClip != clip || first.Player.Borrowed) continue;
+            target.FollowControl(first.Player);
+            incoming.ClockAlias = owner;
+            return;
+        }
+        if (!incoming.Fresh && !target.Borrowed) return;
         foreach (var node in liveArms)
         {
-            if (node.Live is not { } source || source.Player.Destination != clip || node.Borrowed ||
+            if (node == incoming || node.Live is not { } source || source.Player.Destination != clip ||
                 source.Player.Borrowed || next.Contains(node)) continue;
-            if (source.Player.ActiveTransitions != 0)
-                throw new NotSupportedException($"Expected an exclusive machine handoff of {clip.Name}.");
-            Dictionary<MotionClip, CarriedControl> previous = [];
-            source.Player.SaveSelectorControls(previous);
-            target.RestoreSelectorControls(previous);
-            source.Player.ActivationChanged = null;
-            incoming.RetainControl();
+            if (source.Player.DirectClip != clip)
+                throw new NotSupportedException($"Expected a direct machine handoff of {clip.Name}.");
+            target.TakeControl(source.Player);
+            if (incoming.Fresh) incoming.RetainControl();
             return;
         }
     }

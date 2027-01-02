@@ -2426,6 +2426,23 @@ and 172 using a retired ID. The comparison covers 24,652 deliveries,
 24,440 output writes, 5,652 clocks and 806 seeks. The RNG, entry indices
 and clocks match exactly. These fixtures use in-place nodes.
 
+```sh
+python3 tools/hksim/native_nested.py "$exe" --shared-controls | dotnet "$sim" --verify-graphs
+```
+
+`sharedControls` uses the same direct clip in both machines. `AF14B1`
+keeps one control even when the first path changes. The first active
+path owns the update slot, the last direct machine supplies both parent
+indices, and the first path reached by `BE1C00` supplies both visitor
+weights. An explicit master at zero weight can own the update but be
+skipped by the visitor. The native job checks parent pointers, reference
+count, suppression and a single generation per leaf. The 384 schedules
+cover 11,520 steps including 5,200 with both machines active, 784 seeks,
+14,112 clip updates, 13,536 published clocks, 20,816 machine deliveries
+and 58,112 output writes. The shared clip enters and leaves exactly once
+per schedule. These cases change membership during parent effects with
+independent and synchronized arms; neither child changes its own state.
+
 A direct machine, optionally under a timer, can move into either slot
 of an independent pair and back. The destination owns the active record
 and movement entry. `AF175D` prefers the timer wrapper as delta parent,

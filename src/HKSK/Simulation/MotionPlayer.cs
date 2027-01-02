@@ -331,6 +331,7 @@ public sealed class MotionPlayer
     private BlenderPlayer? NestedMixedTree =>
         NestedTree is { } tree && ActiveGenerators.MixedMachinePair(tree.SavedRoot) ? tree : null;
     internal bool Borrowed => layers[^1].Borrowed;
+    internal MotionClip? DirectClip => layers is [{ Leaf: { } clip, Inputs: null, Modifiers: null }] ? clip : null;
     internal BlenderPlayer.Node? SharedGroup => layers[^1].SharedGroup;
     private ClipClock? SingleControl(MotionClip clip)
     {
@@ -349,6 +350,30 @@ public sealed class MotionPlayer
         layer.Clock = clock;
         layer.Time = clock.Local;
     }
+
+    // Both endpoints are single, unwrapped paths to the same saved clip.
+    // Move the update slot with the first visit, not with the machine's age.
+    internal void FollowControl(MotionPlayer owner)
+    {
+        var source = owner.layers[0];
+        var layer = layers[0];
+        layer.ClipOwner = owner;
+        layer.Clock = source.Clock;
+        layer.Time = source.Clock!.Local;
+        layer.Rate = source.Rate;
+        layer.Speed = source.Speed;
+        layer.SeekClocks = null;
+        LastDelta = owner.LastDelta;
+    }
+
+    internal void TakeControl(MotionPlayer previous)
+    {
+        FollowControl(previous);
+        layers[0].ClipOwner = null;
+        previous.FollowControl(this);
+    }
+
+    internal void SetControlStep(float step) => sharedDestinationStep = step;
 
     private MotionPlayer SwitchPath()
     {

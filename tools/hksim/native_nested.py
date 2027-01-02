@@ -558,6 +558,7 @@ class ParallelJob(MachineWords):
         self.selector_owner = config.get("selectorOwner")
         self.direct_sibling = config.get("directSibling", False)
         self.clip_sibling = config.get("clipSibling")
+        self.shared_control = config.get("sharedControl")
         self.switch_clip = config.get("switchClip")
         self.ladder_exit = config.get("ladderExit")
         self.common_pair = config.get("common") == "pair"
@@ -626,7 +627,8 @@ class ParallelJob(MachineWords):
                 put(desc+16, "Q", table+256)
                 put(table+272, "QIIiB", table+320, 1, 1, -1, 0)
                 put(table+336, "iiiibBBBB", 0x41, 0, 0, 7, -1, 0, 11, 4, 0)
-        self.pose = (BridgePoseJob if self.bridge or self.selector_owner or self.switch_clip else IndexedPoseJob)(native, graph, tracks)
+        unique = self.bridge or self.selector_owner or self.switch_clip or self.shared_control
+        self.pose = (BridgePoseJob if unique else IndexedPoseJob)(native, graph, tracks)
         if self.split:
             blend = 0x13b800
         if self.transfer:
@@ -657,7 +659,7 @@ class ParallelJob(MachineWords):
         self.turns.clear()
         before = len(self.writes)
         self.pose.generate()
-        if self.turns or self.direct_sibling or self.clip_sibling or self.common_pair or self.ladder_exit or self.selector_owner or self.switch_clip:
+        if self.shared_control or self.turns or self.direct_sibling or self.clip_sibling or self.common_pair or self.ladder_exit or self.selector_owner or self.switch_clip:
             # AF175D chooses a single delta parent even when two paths
             # consume the machine. Check the actual record, not just its dt.
             read = self.native.u.mem_read
@@ -666,7 +668,17 @@ class ParallelJob(MachineWords):
             start, count = struct.unpack("<QI", read(ptr(self.graph+0x98), 12))
             records = [start+i*0x90 for i in range(count)]
             nodes = [ptr(r+0x58) for r in records]
-            if self.switch_clip:
+            if self.shared_control:
+                shared = ptr(CHILD+0x258)
+                parents = [n for n in nodes if n in (CHILD, GRAND) and read(n+0x80, 1)[0] == 22]
+                assert nodes.count(shared) == bool(parents)
+                if parents:
+                    record = records[nodes.index(shared)]
+                    refs, delta, event = struct.unpack("<i8xii", read(record+0x6c, 20))
+                    assert refs == len(parents)
+                    assert nodes[delta] == nodes[event] == parents[-1]
+                    assert read(record+0x84, 1) == read(records[event]+0x84, 1)
+            elif self.switch_clip:
                 shared = ptr(COMMON+0x258)
                 assert nodes.count(shared) == int(self.blend in nodes)
                 if self.blend in nodes:
@@ -1063,6 +1075,8 @@ def install(native, graph, states, spec, tracks):
                         put(0x13ac20+384+128*j+48, "Q8xff", node, config["directions"][j], 1)
                 elif "machineKey" in config:
                     put(child+0x50, "ff", 0, 1)
+                    if config.get("sharedControl"):
+                        put(GRAND+0x258, "Q", clip)
                     if "seed" in config:
                         put(graph+0x78, "Q", graph+0x560)
                         put(graph+0x560, "II", config["seed"], config["seed"])
@@ -2428,6 +2442,26 @@ def changing_arms(native):
                           seconds=duration, mode=mode, flags=[0]*4, sync=shapes, nested=spec, tree=tree)
 
 
+def shared_controls(native):
+    """Two live parents may appear in either order around one clip record."""
+    for slot, flags, master, first, dt, markers, duration, mode in itertools.product(
+            (0, 1), (16, 17), (-1, 0, 1), (0, 1), (.0625, 1/30), (0, 2), (0, .1875), (1, 2, 3)):
+        if not duration and mode != 1:
+            continue
+        tree = dict(groups=[[1, 3]], states=[0, -1, 2, 3, 4, 5], blendFlags=flags, initial=[0])
+        config = dict(master=master, event=16, fade=False, machineKey=slot, masks=[.25, .75], sharedControl=True)
+        spec = dict(target=-1, guard=-1, event=4, seconds=duration, childFade=False,
+                    wrapper=None, timers=None, arm=True, parallel=config,
+                    machineWords=dict(fields=["isActive", "currentStateId"], mode=0))
+        shapes = [(d, r, [(0, .125), (1, d*.675)][:markers]) for d, r in (
+            (1, 1), (1.2, .75), (1.375, 1.3), (2, 1), (.875, 1.1), (1.5, .9))]
+        events = {1: [1], 20: [4]}
+        keys = [0, 0, .125, .375, .5, 0, .25, .5, .125, 0, .25, .5, 0, .375, .25]
+        frames = [(events.get(i, []), dt, [.5-keys[i//2] if first else keys[i//2]]) for i in range(30)]
+        yield graph_steps(native, [(0, 5), (.175, 10)], frames, [0, .125, .2, .25, .3, 0],
+                          seconds=duration, mode=mode, flags=[0]*4, sync=shapes, nested=spec, tree=tree)
+
+
 def arm_entries(native):
     """Slot one owns the nested target even when it has not activated."""
     for slot, flags, seed, first, target, guard in itertools.product(
@@ -3224,7 +3258,8 @@ if __name__ == "__main__":
     from native_check import Native
     from native_machine import allocator
 
-    suites = {"--changing-arms": changing_arms, "--arm-entries": arm_entries, "--nested-slots": nested_slots}
+    suites = {"--changing-arms": changing_arms, "--arm-entries": arm_entries, "--nested-slots": nested_slots,
+              "--shared-controls": shared_controls}
     if not __debug__ or len(sys.argv) != 3 or sys.argv[2] not in suites:
         raise SystemExit("python3 native_nested.py SkyrimSE.exe.unpacked.exe " + "|".join(suites))
     engine = Native(Path(sys.argv[1]))
