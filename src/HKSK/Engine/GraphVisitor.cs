@@ -9,6 +9,8 @@ internal abstract class GraphVisitor<TNode, TPath, TResult>(bool reuse = true)
     private readonly Dictionary<TNode, (bool Complete, TResult? Result)> records =
         new(ReferenceEqualityComparer.Instance);
 
+    public bool Published(TNode node) => records.TryGetValue(node, out var record) && record.Complete;
+
     public TResult? Visit(TNode? node, TPath path)
     {
         if (node == null) return null;

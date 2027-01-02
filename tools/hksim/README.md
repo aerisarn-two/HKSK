@@ -2125,7 +2125,8 @@ Skyrim has two callers with different work to do, but both ask the node
 for its children. [NodeChildren](../../src/HKSK/Engine/NodeChildren.cs)
 implements that contract. [GraphVisitor](../../src/HKSK/Engine/GraphVisitor.cs)
 owns the ordered recursion, identity table and return from each edge.
-Descriptor discovery, active blender records and weighted SpeedData paths
+Descriptor discovery, [saved blender compilation](../../src/HKSK/Simulation/BlenderCompilation.cs),
+active blender records and weighted SpeedData paths
 supply their own inputs and callbacks. Weighted paths consume each pose
 contribution; active records reuse a completed node on a repeated edge.
 
@@ -2137,6 +2138,16 @@ contribution; active records reuse a completed node on a repeated edge.
 | `AF151C` counts an edge after its child returns. `AF1593` appends the parent, `AF1671` indexes it, `AF1732/AF173D` assign suppression and event parent, `AF175D/AF177E` choose the delta parent, `AF17C0` synchronizes. | `Connect`, `Finish`, then `Publish`. `IndexParents` visits the emitted edges in order. Later parent writes cannot change an earlier seek. |
 | `B01BB0` reads the active descriptor bytes; `B03600` reads the selected slot. `B03BB0` emits the generator before its optional modifier. `BB1130` and `BB5530` exclude the private clip on active visits. | Membership uses resolved weights, keep-active and the master. An explicit master and a synchronized edge are distinct from a selector clock alias. |
 | `B1B7F0` emits destination before source, collapsing equal pointers. `B1CAE0` emits source/transition/destination, transition/destination or destination/transition by stage. `AF154A` combines the fourth edge byte across incoming paths; `AD0F92` uses it to force a zero step. | `ChildEdge` carries the four independent bytes: suppression, reset, synchronization and zero delta. `ChildSelection.ResetDestination` is the resolved one-shot request. |
+
+`SavedVisit` compiles each saved generator once per tree, including
+pose-matching candidates. `Connect` attaches the result to **every**
+incoming slot. `B21E36`–`B21EDC` and `B2275A`–`B2277C` load bone weights
+from the selected descriptor at `+38`, not from its generator. A shared
+clip can therefore have complementary masks, one clock and one movement
+visit. The isolated matcher regression supplies distinct query keys to
+force a crossfade between those two slots. `B0453C`–`B045EC` separately
+prepare each candidate in a temporary graph. Character property copies
+apply to live output, not to the temporary candidate poses.
 
 The blender visitor emits distinct records for modifier generators and
 their children. Direct machine-state layers still manage wrapper stacks

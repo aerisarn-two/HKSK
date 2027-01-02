@@ -301,6 +301,42 @@ public sealed class PoseMatchingTests
     }
 
     [Fact]
+    public void RepeatedCandidateKeepsOneControlAndEachSlotsMask()
+    {
+        var node = Node();
+        node.m_children[1].m_generator = node.m_children[0].m_generator;
+        node.m_children[0].m_boneWeights = new() { m_boneWeights = [1, 0] };
+        node.m_children[1].m_boneWeights = new() { m_boneWeights = [0, 1] };
+        var rig = new Skeleton { Name = "test", Bones = [
+            new Bone("root", -1, BoneTransform.Identity), new Bone("tip", 0, BoneTransform.Identity)] };
+        var t = BoneTransform.Identity with { Translation = Vector3.UnitX };
+        int loads = 0;
+        MotionClip Resolve(hkbClipGenerator clip)
+        {
+            loads++;
+            return new(clip.m_name, rig, new()
+            {
+                Duration = 1, TrackCount = 2, FrameCount = 2, FrameDuration = 1, Transforms = [t, t, t, t]
+            }, loop: false);
+        }
+        // Supply distinct query keys to exercise both incoming slots.
+        var player = BlenderPlayer.FromPoseMatching(node, Resolve, Vector3.UnitZ, [A, B], A);
+        Assert.Equal(1, loads);
+        Assert.Equal([true, false], player.Current.Pose.Valid);
+        player.StepMatching(.25f, B, default, []);
+        var crossed = player.StepMatching(.25f, B, default, []);
+        Assert.Equal([.75f, .25f], player.Matcher!.Weights.ToArray());
+        Assert.Equal(1f, Assert.Single(crossed.Weights));
+        Assert.All(crossed.Pose.Local, local => Assert.Equal(Vector3.UnitX, local.Translation));
+        Assert.Single(crossed.Updates);
+        Assert.Single(player.Collect(_ => null, 0));
+        var settled = player.StepMatching(.75f, B, default, []);
+        Assert.Equal([false, true], settled.Pose.Valid);
+        Assert.Empty(settled.Activated);
+        Assert.Empty(settled.Deactivated);
+    }
+
+    [Fact]
     public void MatchingFreezesTheNextUpdateAndSeeksOnlyTheCurrentClipWithoutRewindingElapsed()
     {
         var node = Node();
