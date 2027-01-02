@@ -1213,6 +1213,36 @@ combinations. The installed probe added 20 systems in 15 scenes, with
 169 bomb calls and 2,524 active rows. Installed cases use spherical and
 planar symmetry; cylindrical and unlinked cases are synthetic.
 
+### Inherited velocity and moving scene roots
+
+```sh
+dotnet "$sim" --sample-particle-inherit | python3 tools/hksim/native_particles.py "$exe"
+dotnet "$sim" --sample-nif-moving "$meshes" "$models" |
+  python3 tools/hksim/native_nif_float.py "$exe" --controllers
+```
+
+`BSPSysInheritVelocityModifier` caches the world translation and velocity
+at `FBFFA0`. Equal timestamps retain both; `FC0100` clears velocity and
+restores the initial time sentinel. `FC0050` uses the preceding cache at
+birth, drawing a percentage and, on success, a multiplier from the scene
+stream shared with the atlas. The synthetic schedules matched 1,368
+cache states, 10,397 births and 65,791 active records.
+
+With `worldCounters`, an optional `parentWorlds` array supplies one
+external NiNode world per frame: nine row-major NiMatrix floats, XYZ
+translation and nonzero uniform scale. The scene root is its only child.
+With `writeBounds`, `boundTrace[].parent` records the upward bound after
+the downward traversal (`EE0956` → `EE28E0` → `EE2920`).
+
+The installed stationary comparison added 53 systems across 33 scenes.
+All 1,590 inheritance observations had zero velocity. Replaying those
+same scenes with the moving probe's supplied translation, rotation and
+scale yielded 444 nonzero observations and 339 births with changed
+velocity. All matched, including 990 upward bounds. The parent schedule
+is supplied independently of the graph and controller clocks.
+
+### Sequence linking and object examples
+
 The manager links sequences in storage order (`F4F46B`). `F501F0`
 rejects an already owned pointer. `F52F63` replaces the name lookup
 when another object has the same fixed name. `native_sequence.lookups`

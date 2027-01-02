@@ -12,6 +12,14 @@ internal sealed class NifWorld
     private readonly Dictionary<int, Slot> slots = [];
     private readonly NifTransformWrites? transforms;
     internal List<object> Source { get; } = [];
+    internal SceneLocal? ParentWorld { get; set; }
+    internal static SceneLocal Parent(float[] a)
+    {
+        if (a is not { Length: 13 } || !a.All(float.IsFinite) || a[12] == 0)
+            throw new InvalidDataException("Expected 13 finite NiTransform components with nonzero scale.");
+        return new(new(a[0], a[3], a[6], 0, a[1], a[4], a[7], 0, a[2], a[5], a[8], 0,
+            a[9], a[10], a[11], 1), a[12]);
+    }
     internal SceneLocal Current(int id) => slots[id].World.Current;
     internal SceneLocal Local(int id) => transforms?.Resolve(id, slots[id].Local) ?? slots[id].Local;
     private readonly List<object> visits = [];
@@ -43,14 +51,14 @@ internal sealed class NifWorld
         var slot = slots[node.Id];
         var local = Local(node.Id);
         var world = slot.World;
-        world.Update(local, parent == null ? null : slots[parent.Id].World.Current, node.Visibility.Flags,
+        world.Update(local, parent == null ? ParentWorld : slots[parent.Id].World.Current, node.Visibility.Flags,
             flags, counter, slot.Mode);
         visits.Add(new { node.Id, world.Stamp, current = Raw(world.Current), previous = Raw(world.Previous) });
     }
 
     internal object Finish(int frame, uint counter)
     {
-        var row = new { frame, counter, visits = visits.ToArray() };
+        var row = new { frame, counter, parent = ParentWorld is { } p ? Raw(p) : null, visits = visits.ToArray() };
         visits.Clear();
         return row;
     }

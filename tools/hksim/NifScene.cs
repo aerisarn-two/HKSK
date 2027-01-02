@@ -262,7 +262,7 @@ internal sealed record NifScene(string Project, int? Manager, NifScene.Entry[] C
         }
     }
 
-    internal enum ProbeStage { Controllers, Managers, Locals, Worlds, Bounds, Scalars, Emitters, Volumes, Updates, Particles }
+    internal enum ProbeStage { Controllers, Managers, Locals, Worlds, Bounds, Scalars, Emitters, Volumes, Updates, Particles, Moving }
 
     // Stream one independent scene at a time; large managers can have hundreds
     // of controllers and a single failing asset must not erase the other rows.
@@ -283,6 +283,11 @@ internal sealed record NifScene(string Project, int? Manager, NifScene.Entry[] C
         var plan = new SequenceReplay.Plan(30, WriteBools: true, WriteShaders: true, SceneVisits: true, SceneTimes: times,
             ParticleUpdates: stage >= ProbeStage.Updates,
             ParticleLife: stage >= ProbeStage.Particles,
+            ParentWorlds: stage == ProbeStage.Moving ? Enumerable.Range(0, 30).Select(i =>
+            {
+                var (s, c) = MathF.SinCos(i * .037f);
+                return new float[] { c, -s, 0, s, c, 0, 0, 0, 1, i * .45f, i * i * -.021f, i % 4, .9f + .01f * i };
+            }).ToArray() : null,
             SceneSeed: stage >= ProbeStage.Particles ? 0x85e2a41fu : null,
             VolumeDraws: stage >= ProbeStage.Volumes ? Enumerable.Range(0, 65536).Select(_ => random.Next(32768)).ToArray() : null,
             WriteTransforms: transforms, WorldCounters: counters, WriteBounds: stage >= ProbeStage.Bounds,

@@ -40,6 +40,20 @@ def bind_rotation(put, ptr, data, settings, storage):
     put(data+0x98, "Q", speed if settings["spin"] else 0)
 
 
+def bind_inheritance(put, ptr, origin, settings):
+    # FBFEC0 starts with zero vectors and +FLT_MAX time.
+    put(ptr+48, "Q24xI3i", origin, 0x7f7fffff, *settings)
+
+
+def check_inheritance(u, ptr, step, counts, key):
+    state = step.get("inheritance")
+    assert (state is not None) == bool(ptr)
+    if ptr:
+        assert u.mem_read(ptr+56, 28) == struct.pack("<7i", *state), (key, state)
+        counts["inheritStates"] += 1
+        counts["movingSources"] += any(v & 0x7fffffff for v in state[3:6])
+
+
 def bind_force(put, ptr, origin, kind, settings):
     if kind == "Bomb":
         put(ptr+48, "Q5i2I", origin, *settings["values"], settings["decay"], settings["symmetry"])
@@ -131,10 +145,11 @@ def volume_visits(native, alloc, cleanup, volumes, targets, owner):
     rand = alloc(16)
     put(base+0x17c9280, "Q", rand)
     put(rand, "B", 0xc3)
-    current = None
+    current = velocity = None
+    changed = 0
 
     def observe(uc, address, length, unused):
-        nonlocal consumed, placed, published
+        nonlocal consumed, placed, published, velocity, changed
         if address == rand:
             uc.reg_write(x.UC_X86_REG_EAX, current["draws"][consumed])
             consumed += 1
@@ -143,15 +158,19 @@ def volume_visits(native, alloc, cleanup, volumes, targets, owner):
             assert uc.reg_read(x.UC_X86_REG_RDI) == storage[0]
             particle = current["particles"][published]
             assert uc.reg_read(x.UC_X86_REG_ESI) == particle["index"]
-            check_particle(uc, storage, particle, key)
+            velocity = bytes(uc.mem_read(storage[1]+32*particle["index"], 12))
             published += 1
             # F999C0's epilogue is after the modifier loop; bypass that
             # loop only, retaining the actual caller and allocation state.
             if key[1] not in chains:
                 uc.reg_write(x.UC_X86_REG_RBX, 0)
         elif address == base+0xf99a13:
+            particle = current["particles"][published-1]
+            check_particle(uc, storage, particle, key)
             if key[1] in chains:
-                check_rotation(uc, chains[key[1]].rotation, current["particles"][published-1], key)
+                check_rotation(uc, chains[key[1]].rotation, particle, key)
+                if chains[key[1]].inheritance:
+                    changed += velocity != struct.pack("<3i", *particle["info"][:3])
         else:
             assert address == base+METHODS[shape]
             assert uc.mem_read(uc.reg_read(x.UC_X86_REG_RDX), 52) == struct.pack("<13i", *current["relative"]), key
@@ -163,7 +182,7 @@ def volume_visits(native, alloc, cleanup, volumes, targets, owner):
     system = storage = key = shape = None
 
     def check(index, frame, expected, counts):
-        nonlocal current, consumed, placed, published, system, storage, key, shape
+        nonlocal current, consumed, placed, published, system, storage, key, shape, changed
         current = expected.get("births")
         assert (current is not None) == (index in slots)
         if current is None:
@@ -172,7 +191,7 @@ def volume_visits(native, alloc, cleanup, volumes, targets, owner):
         row, system, emitter, data, storage = slots[index]
         shape = row["shape"]
         key = frame, index, shape
-        consumed = placed = published = 0
+        consumed = placed = published = changed = 0
         yield
         assert u.mem_read(emitter+52, 60) == struct.pack("<15i", *current["settings"]), key
         assert u.mem_read(emitter+48, 4) == struct.pack("<f", current["remainder"]), key
@@ -184,6 +203,7 @@ def volume_visits(native, alloc, cleanup, volumes, targets, owner):
         counts["volumeRequests"] += sum(len(r["ages"]) for r in expected["requests"])
         counts["volumeChanged"] += row["settings"] != current["settings"]
         counts["spinBirths"] += sum(p.get("spin") is not None for p in current["particles"])
+        counts["inheritedBirths"] += changed
         counts[shape] += published
 
     def update(step, counts):
@@ -274,7 +294,8 @@ MODIFIERS = {
     "SubTexture": ("BSPSysSubTexModifier", 0x1a731c8, 0x1003440),
     "Gravity": ("NiPSysGravityModifier", 0x1a5f2e8, 0xf9c7e0),
     "Drag": ("NiPSysDragModifier", 0x1a62ca8, 0xfacbf0),
-    "Bomb": ("NiPSysBombModifier", 0x1a61d98, 0xfa71b0)
+    "Bomb": ("NiPSysBombModifier", 0x1a61d98, 0xfa71b0),
+    "InheritVelocity": ("BSPSysInheritVelocityModifier", 0x1a679c8, 0xfbffa0)
 }
 
 
@@ -326,7 +347,8 @@ def map_life(native, pe):
     map_appearance(native, pe)
     map_scene_random(native, pe)
     for page in (0xf14000, 0xf15000, 0xfab000, 0xfa6000, 0xfb7000, 0xfa8000,
-                 0x157e000, 0x14e7000, 0x1b2e000, 0x1b4e000, 0x1b4000, 0xfb8000, 0x2b6000, 0xfac000, 0xfa7000):
+                 0x157e000, 0x14e7000, 0x1b2e000, 0x1b4e000, 0x1b4000, 0xfb8000, 0x2b6000, 0xfac000,
+                 0xfa7000, 0xfbf000, 0x1a67000):
         if not any(a <= base+page <= b for a, b, _ in u.mem_regions()):
             u.mem_map(base+page, 4096, UC_PROT_READ | UC_PROT_EXEC)
             off = pe.va2off(base+page)
@@ -334,6 +356,8 @@ def map_life(native, pe):
     assert pe.qword(base+0x1a628d8+42*8) == base+0xfab490
     assert pe.qword(base+0x1a628d8+39*8) == base+0xfab3c0
     assert pe.qword(base+0x1a66a20+38*8) == base+0xfb8d60
+    assert pe.qword(base+0x1a679c8+38*8) == base+0xfc0050
+    assert pe.qword(base+0x1a679c8+39*8) == base+0xfc0100
     assert pe.cstr(base+pe.qword(base+0x17c8e30)+2) == "expf"
     for name, table, method in MODIFIERS.values():
         assert base+table in pe.rtti_vftables(name) and pe.qword(base+table+37*8) == base+method
@@ -348,6 +372,7 @@ class SceneLife:
         put(obj+0x180, "3f", 1, 1, 1)
         self.nodes = []
         self.rotation = (0, 0, 0)
+        self.inheritance = None
         self.gravity = {}
         self.drag = set()
         self.bomb = set()
@@ -378,6 +403,11 @@ class SceneLife:
                 bind_rotation(put, ptr, data, source["rotation"], self.rotation)
             elif kind == "SubTexture":
                 put(ptr+48, "7i", *source["atlas"])
+            elif kind == "InheritVelocity":
+                self.inheritance = ptr
+                origin = 0 if source["inheritObject"] is None else owner(
+                    {"object": source["inheritObject"], "objectFlags": source["inheritFlags"]})
+                bind_inheritance(put, ptr, origin, source["inheritance"])
             elif kind in ("Gravity", "Drag", "Bomb"):
                 field = next(fields)
                 origin = 0 if field["origin"] < 0 else owner({"object": field["origin"], "objectFlags": field["flags"]})
@@ -414,6 +444,7 @@ class SceneLife:
     def verify(self, step, calls, counts, key):
         u, data = self.native.u, self.data
         check_scene_cursor(self.native, step, key)
+        check_inheritance(u, self.inheritance, step, counts, key)
         skipped = step.get("skipped", [])
         if calls:
             assert skipped == [i for i, p in enumerate(self.nodes) if not u.mem_read(p+40, 1)[0]], key
@@ -483,6 +514,7 @@ class Life:
         n, obj = self.native, self.obj
         put = n.movement.put
         self.nodes = []
+        self.inheritance = None
         put(n.base+0x331d858, "I", 0)
         put(obj+0x180, "3fI", 1, 1, 1, 0xff7fffff)
         put(obj+0x110, "16x")
@@ -519,6 +551,10 @@ class Life:
                 bind_rotation(put, ptr, self.data, row["rotation"], self.rotation)
             elif kind == "SubTexture":
                 put(ptr+48, "7i", *row["atlas"])
+            elif kind == "InheritVelocity":
+                self.inheritance = ptr
+                self.source = self.arena+0x1a00 if row["linked"] else 0
+                bind_inheritance(put, ptr, self.source, row["inheritance"])
             elif kind in ("Gravity", "Drag", "Bomb"):
                 field = next(fields)
                 origin = 0
@@ -535,6 +571,8 @@ class Life:
         n, obj, data, counts = self.native, self.obj, self.data, self.counts
         u, put = n.u, n.movement.put
         view = step["view"]
+        if self.inheritance and self.source:
+            put(self.source+0xa0, "3i", *step["source"])
         put(obj+0x128, "Q", self.prop if view else 0)
         if view:
             put(self.view+0xf4, "I", int(view["ignoreDistance"]) << 15)
@@ -554,6 +592,7 @@ class Life:
             n.call(0xf99510, obj, xmm1=step["time"], limit=500000)
         assert self.calls == self.nodes[:step["visited"]], (key, self.calls)
         check_scene_cursor(n, step, key)
+        check_inheritance(u, self.inheritance, step, counts, key)
         assert u.mem_read(obj+0x180, 17) == struct.pack("<3ifB", *step["scales"], step["systemTime"],
                                                      step["reset"] and not step["published"]), key
         changed = step["changed"]

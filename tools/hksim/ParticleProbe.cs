@@ -29,6 +29,12 @@ internal static class ParticleProbe
     internal static object BombSettings(SequenceParticleBomb b) => new { decay = (int)b.DecayType,
         symmetry = (int)b.Symmetry, values = Words(b.Axis.X, b.Axis.Y, b.Axis.Z, b.Decay, b.DeltaV) };
 
+    internal static int[]? InheritSettings(SequenceInheritedVelocity? v) =>
+        v == null ? null : Words(v.Chance, v.Multiplier, v.Variation);
+
+    internal static int[]? InheritState(SequenceInheritedVelocity? v) => v == null ? null :
+        Words(v.Position.X, v.Position.Y, v.Position.Z, v.Velocity.X, v.Velocity.Y, v.Velocity.Z, v.Time);
+
     internal static int[] Settings(SequenceBirthSettings s) =>
         Words(s.Speed, s.SpeedVariation, s.Declination, s.DeclinationVariation, s.PlanarAngle,
             s.PlanarVariation, s.Color.X, s.Color.Y, s.Color.Z, s.Color.W,
@@ -51,15 +57,15 @@ internal static class ParticleProbe
             radius = p.Radius is float r ? BitConverter.SingleToInt32Bits(r) : (int?)null, p.Size, p.Image };
     }
 
-    internal enum Schedule { Life, Feedback, Rotation, Atlas, Gravity, Drag, Bomb }
+    internal enum Schedule { Life, Feedback, Rotation, Atlas, Gravity, Drag, Bomb, Inherit }
 
     internal static IEnumerable<object> Life(Schedule schedule)
     {
-        bool clocked = schedule != Schedule.Life;
-        bool rotate = schedule is Schedule.Rotation or Schedule.Atlas;
+        bool rotate = schedule is Schedule.Rotation or Schedule.Atlas or Schedule.Inherit;
         var rng = new Random(0x1217);
         for (int i = 0; i < 36; i++)
         {
+            bool clocked = schedule != Schedule.Life && (schedule != Schedule.Inherit || i % 4 != 0);
             var shape = (SequenceVolume)(i % 3);
             var channels = SequenceParticleChannels.Radius | SequenceParticleChannels.Size;
             if ((i & 1) != 0) channels |= SequenceParticleChannels.Color;
@@ -85,15 +91,18 @@ internal static class ParticleProbe
             }
             SequenceParticleAtlas? atlas = null;
             SceneRandom? random = null;
-            if (schedule == Schedule.Atlas)
+            if (schedule is Schedule.Atlas or Schedule.Inherit)
             {
                 if (i % 7 != 0) channels |= SequenceParticleChannels.Image;
                 random = new SceneRandom((uint)i * 0x70b1321u);
                 atlas = new(1, i % 2 == 0 ? 0 : 6, 6, .75f, i % 3 == 0 ? 0 : 3.125f,
                     new float[] { 0, 8, 63, 40000 }[i % 4], i % 5 == 0 ? 0 : 14);
             }
+            SequenceInheritedVelocity? inheritance = schedule == Schedule.Inherit
+                ? new(new float[] { 0, .5f, 27, 100, 101 }[i % 5], .25f + i / 37f, i % 3 * .71f) : null;
+            bool linked = inheritance != null && i % 11 != 0;
             var particles = new SequenceParticleSystem(capacity, channels, imageCount, skip)
-                { Lod = lod, Rotation = rotation, Atlas = atlas, Random = random };
+                { Lod = lod, Rotation = rotation, Atlas = atlas, Random = random, Inheritance = inheritance };
             float frequency = new float[] { 1, .73f, 0, -.5f }[(i / 3) % 4];
             float phase = (i % 5) * .083f;
             bool loop = i % 2 == 0;
@@ -111,6 +120,11 @@ internal static class ParticleProbe
                 modifiers = [.. modifiers[..at], Rotation, .. modifiers[at..]];
             }
             if (atlas != null) modifiers = [.. modifiers, SubTexture];
+            if (inheritance != null)
+            {
+                int at = i % 2 == 0 ? 0 : Array.IndexOf(modifiers, Rotation);
+                modifiers = [.. modifiers[..at], InheritVelocity, .. modifiers[at..]];
+            }
             var identity = new SceneLocal(Matrix4x4.Identity, 1);
             var system = identity;
             List<ISequenceParticleForce> forces = [];
@@ -192,12 +206,14 @@ internal static class ParticleProbe
                 bool enabled = frame != 6, force = frame == 12 || frame == 23;
                 bool published = !clocked || controller.Advance(time, loop ? settings.LifeSpan : null, enabled, force);
                 int birthDraws = draws.Count;
+                Vector3? source = linked ? new Vector3(frame * .37f, i - frame * frame * .006f, frame % 3) : null;
                 int visited = published ? particles.Update(clocked ? controller.ScaledTime : time, modifiers, budget,
-                    view, reset, forces: fields, draw: Draw) : 0;
+                    view, reset, forces: fields, draw: Draw, inheritPosition: source) : 0;
                 visits.Add(new { time = clock, ages, draws, first, count, particles = pending,
                     emitter.Remainder, limit, factor, birthDraws, update = new { time, reset, view, visited, particles.First,
                         enabled, force, published, pending = particles.Pending.Length, systemTime = particles.Time,
                         sceneDraws = random?.Draws,
+                        inheritance = InheritState(inheritance), source = source is { } pos ? Words(pos.X, pos.Y, pos.Z) : null,
                         clock = Words(controller.StartTime, controller.LastTime, controller.Accumulated, controller.ScaledTime),
                         changed = published && particles.BoundPresenceChanged,
                         particles.Cursor, particles.UpdateSkip, bound = NifBounds.Raw(particles.Bound),
@@ -208,6 +224,7 @@ internal static class ParticleProbe
             yield return new { i, shape, skip, modifiers, clocked, frequency, phase, loop,
                 rotation = RotationSettings(rotation, channels),
                 atlas = AtlasSettings(atlas), sceneSeed = random?.Seed,
+                inheritance = InheritSettings(inheritance), linked,
                 channels = (int)channels, capacity, active = 0, imageCount,
                 restored = false, radiusScale = 1, system = Raw(system), relative = Raw(identity), node = (int?)null,
                 forces = sources,

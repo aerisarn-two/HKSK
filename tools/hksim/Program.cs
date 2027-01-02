@@ -15,7 +15,8 @@ if (args is ["--sample-scene-random"])
     return 0;
 }
 if (args is ["--sample-particle-life" or "--sample-particle-feedback" or "--sample-particle-rotation"
-    or "--sample-particle-atlas" or "--sample-particle-gravity" or "--sample-particle-drag" or "--sample-particle-bomb"])
+    or "--sample-particle-atlas" or "--sample-particle-gravity" or "--sample-particle-drag" or "--sample-particle-bomb"
+    or "--sample-particle-inherit"])
 {
     var schedule = Enum.Parse<ParticleProbe.Schedule>(args[0]["--sample-particle-".Length..], ignoreCase: true);
     foreach (var row in ParticleProbe.Life(schedule))
@@ -62,6 +63,7 @@ if (args.Length != 3 && args is not ["--measure-skin" or "--check-bank" or "--pr
     Console.Error.WriteLine("hksim --sample-nif-volumes <extracted meshes> <model directory> > volumes.jsonl");
     Console.Error.WriteLine("hksim --sample-nif-updates <extracted meshes> <model directory> > updates.jsonl");
     Console.Error.WriteLine("hksim --sample-nif-particles <extracted meshes> <model directory> > particles.jsonl");
+    Console.Error.WriteLine("hksim --sample-nif-moving <extracted meshes> <model directory> > moving.jsonl");
     Console.Error.WriteLine("hksim --sample-nif-appearance <model directory> > appearance.jsonl");
     Console.Error.WriteLine("hksim --sample-world-history > history.jsonl");
     Console.Error.WriteLine("hksim --sample-particle-births > births.jsonl");
@@ -72,6 +74,7 @@ if (args.Length != 3 && args is not ["--measure-skin" or "--check-bank" or "--pr
     Console.Error.WriteLine("hksim --sample-particle-gravity > gravity.jsonl");
     Console.Error.WriteLine("hksim --sample-particle-drag > drag.jsonl");
     Console.Error.WriteLine("hksim --sample-particle-bomb > bomb.jsonl");
+    Console.Error.WriteLine("hksim --sample-particle-inherit > inherit.jsonl");
     Console.Error.WriteLine("hksim --sample-scene-random > random.jsonl");
     Console.Error.WriteLine("hksim --sample-nif-floats <model directory> > floats.jsonl");
     Console.Error.WriteLine("hksim --sample-nif-bools <model directory> > bools.jsonl");
@@ -106,7 +109,7 @@ try
     }
     if (args is ["--sample-nif-controllers" or "--sample-nif-managers" or "--sample-nif-locals"
         or "--sample-nif-worlds" or "--sample-nif-bounds" or "--sample-nif-scalars" or "--sample-nif-emitters"
-        or "--sample-nif-volumes" or "--sample-nif-updates" or "--sample-nif-particles",
+        or "--sample-nif-volumes" or "--sample-nif-updates" or "--sample-nif-particles" or "--sample-nif-moving",
         var controllerMeshes, var controllerDirectory])
     {
         var stage = Enum.Parse<NifScene.ProbeStage>(args[0]["--sample-nif-".Length..], ignoreCase: true);

@@ -261,7 +261,8 @@ def replay(native, load, traversal, report, cleanup):
     counts = Counter()
     context, bind = traversal
     objects = {}
-    if any((v.get("simulation") or {}).get("atlas") for v in report.get("volumeSource") or []):
+    if any((v.get("simulation") or {}).get(k) for v in report.get("volumeSource") or []
+           for k in ("atlas", "inheritance")):
         seed_scene(native, report["sceneSeed"], alloc(16))
         def draw(uc, address, size, unused):
             counts["sceneDraws"] += 1

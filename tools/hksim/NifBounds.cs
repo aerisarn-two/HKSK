@@ -12,6 +12,7 @@ internal sealed class NifBounds
     internal SequenceBound Model(int id) => models[id];
     internal void SetParticleModel(int id, SequenceBound bound) => models[id] = bound;
     private readonly List<object> visits = [];
+    private SequenceBound outer;
 
     internal static int[] Raw(SequenceBound b) =>
         [BitConverter.SingleToInt32Bits(b.Center.X), BitConverter.SingleToInt32Bits(b.Center.Y),
@@ -110,9 +111,11 @@ internal sealed class NifBounds
             unchanged = (obj.Visibility.Flags & SequenceObjectFlags.BoundUnchanged) != 0 });
     }
 
-    internal object Finish(int frame)
+    internal object Finish(int frame, SequenceObject? attachedRoot)
     {
-        var step = new { frame, visits = visits.ToArray() };
+        // EE0956 -> EE28E0 visits the external NiNode after the subtree.
+        if (attachedRoot != null) outer = outer.Collect([attachedRoot], id => current[id]);
+        var step = new { frame, parent = attachedRoot == null ? null : Raw(outer), visits = visits.ToArray() };
         visits.Clear();
         return step;
     }

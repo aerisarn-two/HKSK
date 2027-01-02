@@ -143,6 +143,8 @@ def prepare(native, pe):
         u.hook_add(UC_HOOK_CODE, dispatched, begin=base+call, end=base+call)
         u.hook_add(UC_HOOK_CODE, returned, begin=base+call+6, end=base+call+6)
     arena = start+0x9000
+    assert pe.qword(pe.rtti_vftables("NiNode")[0]+61*8) == base+0xee28e0
+    put(bound_tables["NiNode"]+61*8, "Q", base+0xee28e0)
 
     def bind(row, live, targets, worlds=None, bounds=None, alloc=None):
         objects = row["objects"]
@@ -237,6 +239,10 @@ def prepare(native, pe):
                     put(links+8*i, "Q", 0 if target is None else pointers[target]+0x7c)
                     put(bones+88*i+52, "4i", *bone["sphere"])
 
+        parent = start+0x800
+        put(parent, "Q504xQ", bound_tables["NiNode"], pointers[row["root"]])
+        put(parent+0x118, "Q2xH", parent+512, 1)
+
         def update(step, checks=(), time=None, world=None, bound=None):
             calls.clear()
             entries.clear()
@@ -245,6 +251,9 @@ def prepare(native, pe):
             skin_models.clear()
             if world:
                 put(base+0x33363f4, "I", world["counter"])
+                if world.get("parent") is not None:
+                    put(parent+0x7c, "13i", *world["parent"])
+                    put(pointers[row["root"]]+48, "Q", parent)
             put(context, "fI", time if time is not None else step.get("frame", .25), step.get("input", 1))
             for check in checks:
                 advance(check)
@@ -258,6 +267,8 @@ def prepare(native, pe):
                     assert got == (*v["current"], *v["previous"], v["stamp"]), (
                         step["frame"], by_id[v["id"]]["type"], v, got)
             if bound:
+                if bound.get("parent") is not None:
+                    assert u.mem_read(parent+0xe4, 16) == struct.pack("<4i", *bound["parent"]), step["frame"]
                 assert bound_order == [v["id"] for v in bound["visits"]], (step["frame"], bound_order)
                 for v in bound["visits"]:
                     p = pointers[v["id"]]

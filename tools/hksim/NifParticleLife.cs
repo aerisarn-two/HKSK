@@ -10,7 +10,8 @@ internal sealed class NifParticleLife(NifHierarchy hierarchy, NifBounds bounds, 
 {
     private sealed record Force(int Index, int Block, bool Active, object Source,
         Func<NifScalarWrites, ISequenceParticleForce> Resolve);
-    private sealed record Slot(SequenceParticleSystem System, Kind[] Modifiers, int? RotationBlock, Force[] Fields);
+    private sealed record Slot(SequenceParticleSystem System, Kind[] Modifiers, int? RotationBlock, Force[] Fields,
+        int? InheritObject);
     private readonly Dictionary<int, Slot> slots = [];
     internal SequenceParticleBudget Budget { get; } = new();
     internal List<object> Excluded { get; } = [];
@@ -53,6 +54,7 @@ internal sealed class NifParticleLife(NifHierarchy hierarchy, NifBounds bounds, 
                 "NiPSysGravityModifier" => Kind.Gravity,
                 "NiPSysDragModifier" => Kind.Drag,
                 "NiPSysBombModifier" => Kind.Bomb,
+                "BSPSysInheritVelocityModifier" => Kind.InheritVelocity,
                 "NiPSysPositionModifier" => Kind.Position,
                 "NiPSysBoundUpdateModifier" => Kind.BoundUpdate,
                 _ => null
@@ -114,6 +116,22 @@ internal sealed class NifParticleLife(NifHierarchy hierarchy, NifBounds bounds, 
         SequenceParticleColor? curve = byKind.TryGetValue(Kind.SimpleColor, out var colors)
             ? NifParticleAppearance.Color(model, colors) : null;
         var channels = batch.Channels;
+        SequenceInheritedVelocity? inheritance = null;
+        int? inheritObject = null;
+        uint inheritFlags = 0;
+        if (byKind.TryGetValue(Kind.InheritVelocity, out var inherit))
+        {
+            if (random == null) return Exclude("Missing sceneSeed");
+            if (model.GetRef(inherit, "Inherit Object") is { } source)
+            {
+                inheritObject = model.IndexOf(source);
+                if (!hierarchy.AvObjects.Contains(inheritObject.Value)) return Exclude("Detached inheritance source");
+                inheritFlags = model.GetUInt(source, "Flags");
+            }
+            float Value(string key) => model.FindItem(inherit, key)?.Value.ToFloat()
+                ?? throw new InvalidDataException($"Missing inheritance {key}.");
+            inheritance = new(Value("Chance To Inherit"), Value("Velocity Multiplier"), Value("Velocity Variation"));
+        }
         SequenceParticleAtlas? atlas = null;
         if (byKind.TryGetValue(Kind.SubTexture, out var texture))
         {
@@ -144,11 +162,12 @@ internal sealed class NifParticleLife(NifHierarchy hierarchy, NifBounds bounds, 
         var system = new SequenceParticleSystem(batch.Capacity, channels, batch.ImageCount, skip, bounds.Model(target.Object))
         {
             Lod = settings, ColorCurve = curve, SizeCurve = scales == null ? null : new(scales), Rotation = rotation,
-            Atlas = atlas, Random = random
+            Atlas = atlas, Random = random, Inheritance = inheritance
         };
-        slots.Add(target.Object, new(system, [.. order], rotationBlock, [.. fields]));
+        slots.Add(target.Object, new(system, [.. order], rotationBlock, [.. fields], inheritObject));
         return new { skip, order, lod = Words(settings.Begin, settings.End, settings.Emission, settings.Radius),
             forces = fields.Select(f => f.Source),
+            inheritance = InheritSettings(inheritance), inheritObject, inheritFlags,
             rotation = RotationSettings(rotation, channels), atlas = AtlasSettings(atlas),
             colors = curve is { } c ? NifParticleAppearance.Raw(c) : null, scales = scales == null ? null : Words(scales) };
     }
@@ -168,13 +187,15 @@ internal sealed class NifParticleLife(NifHierarchy hierarchy, NifBounds bounds, 
                 else skipped.Add(f.Index);
             }
             var order = skipped.Count == 0 ? slot.Modifiers : slot.Modifiers.Where((_, i) => !skipped.Contains(i)).ToArray();
-            visited = system.Update(time, order, Budget, new(0, true), forces: [.. forces], draw: draws.Draw);
+            visited = system.Update(time, order, Budget, new(0, true), forces: [.. forces], draw: draws.Draw,
+                inheritPosition: slot.InheritObject is int origin ? world.Current(origin).Rigid.Translation : null);
             bounds.SetParticleModel(id, system.Bound);
             if (system.BoundPresenceChanged) hierarchy.MarkParticleBoundTransition(id);
         }
         return new { visited, system.First, pending = system.Pending.Length, bound = NifBounds.Raw(system.Bound),
             draws = draws.Since(first), skipped,
-            sceneDraws = system.Atlas == null ? null : random?.Draws,
+            sceneDraws = system.Atlas == null && system.Inheritance == null ? null : random?.Draws,
+            inheritance = InheritState(system.Inheritance),
             dataBound = NifBounds.Raw(system.DataBound), system.UpdateSkip, system.Cursor,
             history = system.History.ToArray().Select(NifBounds.Raw).ToArray(),
             active = system.Active.ToArray().Select(Record).ToArray() };

@@ -11,6 +11,7 @@ internal sealed class NifHierarchy
     private readonly List<int> avObjects = [];
     private readonly Dictionary<int, SequenceVisibility> fadeParents = [];
     private readonly SequenceObject root;
+    internal SequenceObject Root => root;
 
     internal NifHierarchy(NifModel model)
     {

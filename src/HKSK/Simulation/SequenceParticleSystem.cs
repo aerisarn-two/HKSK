@@ -4,7 +4,8 @@ namespace HKSK.Simulation;
 
 public enum SequenceParticleModifier
 {
-    AgeDeath, Lod, Emitter, Spawn, Position, BoundUpdate, SimpleColor, Scale, Rotation, SubTexture, Gravity, Drag, Bomb
+    AgeDeath, Lod, Emitter, Spawn, Position, BoundUpdate, SimpleColor, Scale, Rotation, SubTexture, Gravity, Drag, Bomb,
+    InheritVelocity
 }
 
 /// <summary>A resolved slot-37 force. Repeated occurrences may use different
@@ -44,6 +45,7 @@ public sealed class SequenceParticleSystem
     public SequenceParticleRotation? Rotation { get; set; }
     public SequenceParticleAtlas? Atlas { get; init; }
     public SceneRandom? Random { get; init; }
+    public SequenceInheritedVelocity? Inheritance { get; init; }
 
     public SequenceParticleSystem(ushort capacity, SequenceParticleChannels channels, uint imageCount = 0,
         short updateSkip = -1, SequenceBound initialBound = default)
@@ -60,15 +62,19 @@ public sealed class SequenceParticleSystem
     public void Emit(SequenceParticleEmitter emitter, SequenceEmission request, SequenceBirthSettings settings,
         SequenceEmissionVolume volume, SequenceParticleBudget budget, Func<int> random)
     {
-        emitter.Emit(request, settings, volume, batch, budget.Factor, RadiusScale, random,
-            p => records[p.Index] = Rotation?.Initialize(p, batch.Channels, random) ?? p);
+        emitter.Emit(request, settings, volume, batch, budget.Factor, RadiusScale, random, p =>
+        {
+            if (Inheritance != null)
+                p = Inheritance.Initialize(p, Random ?? throw new InvalidOperationException("Missing scene random stream."));
+            records[p.Index] = Rotation?.Initialize(p, batch.Channels, random) ?? p;
+        });
     }
 
     // F99510 admits pending rows before checking the reset flag. A false
     // modifier result ends traversal even when later modifiers are active.
     public int Update(float time, ReadOnlySpan<SequenceParticleModifier> modifiers, SequenceParticleBudget budget,
         SequenceParticleView? view = null, bool reset = false, Action? resetControllers = null,
-        ReadOnlySpan<ISequenceParticleForce> forces = default, Func<int>? draw = null)
+        ReadOnlySpan<ISequenceParticleForce> forces = default, Func<int>? draw = null, Vector3? inheritPosition = null)
     {
         batch.Commit();
         bool hadRadius = BitConverter.SingleToInt32Bits(Bound.Radius) != 0;
@@ -77,6 +83,7 @@ public sealed class SequenceParticleSystem
             batch.Clear();
             Time = float.MinValue;
             Bound = default;
+            Inheritance?.Reset();
             resetControllers?.Invoke();
         }
         if (Time == float.MinValue) Time = time;
@@ -95,6 +102,10 @@ public sealed class SequenceParticleSystem
                     if (batch.Active == 0) goto Done;
                     break;
                 case SequenceParticleModifier.Spawn: break; // FB9810, no death callback attached
+                case SequenceParticleModifier.InheritVelocity:
+                    (Inheritance ?? throw new InvalidOperationException("Missing velocity initializer."))
+                        .Update(time, inheritPosition);
+                    break;
                 case SequenceParticleModifier.Gravity:
                 case SequenceParticleModifier.Drag:
                 case SequenceParticleModifier.Bomb:

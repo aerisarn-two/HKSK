@@ -24,7 +24,7 @@ internal static class SequenceReplay
         Dictionary<int, SequenceUvBank>? UvBanks = null, bool SceneVisits = false, float[]? SceneTimes = null,
         bool WriteTransforms = false, uint[]? WorldCounters = null, bool WriteBounds = false, bool WriteScalars = false,
         SequenceParticleFrame[]? ParticleFrames = null, int[]? VolumeDraws = null, bool ParticleUpdates = false,
-        bool ParticleLife = false, uint? SceneSeed = null);
+        bool ParticleLife = false, uint? SceneSeed = null, float[][]? ParentWorlds = null);
     private enum Operation { Open, Missing, Sample, Stop }
     private sealed record FloatSample(int Block, int Controller, string Target, int Index, float? Value);
     private sealed record Call(Operation Operation, string Sequence, float? Time = null, float? Weight = null,
@@ -63,6 +63,9 @@ internal static class SequenceReplay
             throw new InvalidDataException("Transform writes require a NIF and sceneVisits.");
         if (plan.WorldCounters is { } counters && (!plan.WriteTransforms || counters.Length != plan.Frames))
             throw new InvalidDataException("Supply writeTransforms and one world counter per frame.");
+        if (plan.ParentWorlds is { } parents && (plan.WorldCounters == null || parents.Length != plan.Frames))
+            throw new InvalidDataException("Supply worldCounters and one external parent transform per frame.");
+        var parentWorlds = plan.ParentWorlds?.Select(NifWorld.Parent).ToArray();
         if (plan.WriteBounds && plan.WorldCounters == null)
             throw new InvalidDataException("Scene bounds require worldCounters.");
         if (plan.VolumeDraws != null && (plan.ParticleFrames == null || plan.WorldCounters == null))
@@ -279,12 +282,13 @@ internal static class SequenceReplay
                         updates?.Apply(id, plan.SceneTimes![i], scalars!);
                     }
                     uint counter = plan.WorldCounters?[i] ?? 0;
+                    if (world != null) world.ParentWorld = parentWorlds?[i];
                     var output = hierarchy.Update(SequenceUpdateFlags.Controllers, Dispatch,
                         (node, hidden) => { if (hidden) culled.Add(node.Id); },
                         world == null ? null : (node, parent, flags) => world.Update(node, parent, flags, counter),
                         bounds == null ? null : bounds.Update);
                     if (world != null) worldTrace.Add(world.Finish(i, counter));
-                    if (bounds != null) boundTrace.Add(bounds.Finish(i));
+                    if (bounds != null) boundTrace.Add(bounds.Finish(i, parentWorlds == null ? null : sceneSource!.Hierarchy!.Root));
                     if (plan.SceneTimes != null && (callsInOrder.Count == 0 || callsInOrder[0] != sceneSource!.Manager))
                         throw new NotSupportedException("Timed manager must be the first root controller.");
                     sceneTrace.Add(new { frame = i, output = (uint)output, calls = callsInOrder, culled });
