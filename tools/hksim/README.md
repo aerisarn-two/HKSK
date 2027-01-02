@@ -460,6 +460,33 @@ controller consumes its lookup normally. Of the 32 incomplete scenes,
 ScorpionTrap project and ShoutImod names no character. This is a
 managed startup check; it does not certify every graph path.
 
+To test the individual sequence generators, including those outside the
+startup state, run:
+
+```sh
+dotnet "$sim" --sample-nifs "$meshes" "$models" > samples.json
+python3 tools/hksim/native_nif.py "$exe" < samples.json
+```
+
+`$exe` is the unpacked Skyrim SE 1.7.104 executable used by `native_check.py`.
+Each reachable saved sequence starts alone with a fresh manager. The
+managed run takes a 1/30 s step, then steps of 1/4, 1/2, 1/4 and 3/2 of
+the controller period (one second if absent). Where `fPercent` is bound,
+the corresponding variable receives −0.25, 0.25, 0.75, 1.25 and 0.5.
+The native run uses these deltas and copied member inputs. It builds the
+name table via `F501F0`, then executes `BAF630`, `BAF650` and `BAF930`
+with a preallocated queue. It compares lookup success, resolved keys,
+generator time, controller clock and weight, and raw events including
+payloads, before wrapper filtering. The source NIF records and graph
+event names are supplied to both sides. No target interpolators, parent
+transitions or event remapping are involved.
+
+On the 877 loadable scenes, 4,162 controllers link and 4,388 generator
+instances run. 4,012 find a controller; 376 lookups miss on both sides.
+The comparison matches 4,814 resolved keys, 21,940 updates, 20,060
+controller samples and 5,276 queue entries. The native run also checks
+retirement for each generator. `excluded` reports input failures.
+
 ### Object graph fixture coverage
 
 The stock archive has 603 sequence generators in 146 behaviors. With

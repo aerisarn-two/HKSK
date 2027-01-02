@@ -1,5 +1,7 @@
+using HKSK.Engine;
 using HKSK.Havok;
 using HKSK.Simulation;
+using HKX2;
 using NIFSharp;
 
 /// <summary>Bind the project and controller manager attached to one SE scene root.</summary>
@@ -55,14 +57,59 @@ internal sealed record NifScene(string Project, int? Manager, NifScene.Entry[] C
     internal object Play(string meshes, SequenceReplay.Plan plan, SequenceReplay.Summary? summary = null)
     {
         if (plan.Controllers != null) throw new InvalidDataException("The NIF supplies the controllers.");
+        return SequenceReplay.Run(ProjectPath(meshes), plan, this, summary);
+    }
+
+    private string ProjectPath(string meshes)
+    {
         string? path = HavokPath.Resolve(meshes, Project);
         if (path == null && HavokPath.Resolve(meshes, Path.ChangeExtension(Project, ".hkt")) != null)
             throw new NotSupportedException($"Missing {Project}; only an HKT tagfile was found.");
         if (path == null) throw new FileNotFoundException($"Missing project: {Project}.");
-        return SequenceReplay.Run(path, plan, this, summary);
+        return path;
     }
 
-    internal static object Probe(string meshes, string directory)
+    // Visit even dormant saved generators. Each starts with a fresh scene,
+    // so the native comparison needs no synthetic parent state or event pump.
+    private object Sample(string meshes)
+    {
+        var file = HavokFile.Load(ProjectPath(meshes));
+        var project = new SkyrimProject(new ProjectFile(file, file.First<hkbProjectData>()
+            ?? throw new InvalidDataException("Expected an object project.")));
+        var editor = project.Editor;
+        var names = editor.Strings.m_eventNames;
+        List<object> probes = [];
+        foreach (var node in editor.Reachable().OfType<BGSGamebryoSequenceGenerator>())
+        {
+            var scene = new SequenceScene(Controllers.Select(c => c.Data.Create(c.Name)), names);
+            var words = Variables.Of(editor.Graph);
+            SequenceBinding? binding = null;
+            var player = BlenderPlayer.FromGenerator(node, words, _ => throw new InvalidOperationException(),
+                characterRig: project.Rig, sequences: new((name, dt) => binding = scene.Open(name, dt)));
+            List<object> steps = [];
+            void Step(float delta, float percent)
+            {
+                // fPercent is the member path; the bound word has a graph-specific name.
+                foreach (int index in player.Bindings!.Indices) words.Set(index, percent);
+                var frame = player.Step(delta);
+                var state = player.Sequences.Single();
+                var clock = scene.Find(state.Name)?.Clock;
+                steps.Add(new { delta, percent = player.Inputs.Parameter, state.Time, state.Bound, clock,
+                    events = frame.Pose.Crossings.Select(c => new { id = editor.EventIndex(c.Event), c.Payload }).ToArray() });
+            }
+            Step(1f / 30, -.25f);
+            float period = binding == null ? 1 : (binding.End - binding.Start) / binding.Frequency;
+            Step(period * .25f, .25f);
+            Step(period * .5f, .75f);
+            Step(period * .25f, 1.25f);
+            Step(period * 1.5f, .5f);
+            probes.Add(new { name = node.m_pSequence, mode = node.m_eBlendModeFunction, steps,
+                resolved = binding?.Keys.Select(k => new { k.Time, id = editor.EventIndex(k.Event), k.Payload }).ToArray() ?? [] });
+        }
+        return new { names, controllers = Controllers, probes };
+    }
+
+    internal static object Probe(string meshes, string directory, bool isolate)
     {
         const int frames = 30;
         List<object> scenes = [];
@@ -74,13 +121,15 @@ internal sealed record NifScene(string Project, int? Manager, NifScene.Entry[] C
             if (bytes.AsSpan().IndexOf("BSBehaviorGraphExtraData"u8) < 0 ||
                 bytes.AsSpan().IndexOf("NiControllerManager"u8) < 0) continue;
             NifScene? scene = null;
+            object? samples = null;
             SequenceReplay.Summary summary = new();
             string? error = null;
             try
             {
                 using var stream = new MemoryStream(bytes, writable: false);
                 scene = Read(NifModel.Load(stream, Schema.Value));
-                scene.Play(meshes, new(frames), summary);
+                if (isolate) samples = scene.Sample(meshes);
+                else scene.Play(meshes, new(frames), summary);
                 complete++;
             }
             catch (Exception ex) when (ex is IOException or InvalidOperationException or NotSupportedException
@@ -88,11 +137,18 @@ internal sealed record NifScene(string Project, int? Manager, NifScene.Entry[] C
             {
                 error = ex.Message;
             }
-            scenes.Add(new { path = Path.GetRelativePath(directory, path), scene?.Project, scene?.Manager,
+            string relative = Path.GetRelativePath(directory, path);
+            if (isolate)
+            {
+                scenes.Add(new { path = relative, scene?.Project, samples, error });
+                continue;
+            }
+            scenes.Add(new { path = relative, scene?.Project, scene?.Manager,
                 controllers = scene?.Controllers.Length, keys = scene?.Controllers.Sum(c => c.Data.Keys!.Length),
                 summary, error });
         }
         if (scenes.Count == 0) throw new InvalidDataException("No NIFs with behavior and manager blocks found.");
+        if (isolate) return new { scope = "Isolated saved sequence nodes with NIF inputs", fullGraph = false, complete, scenes };
         return new { scope = "SE NIF controller clocks, text keys and object HKX startup; no target interpolation",
             fullGraph = false, nativeComparison = false, frames, hz = 30, complete, scenes };
     }

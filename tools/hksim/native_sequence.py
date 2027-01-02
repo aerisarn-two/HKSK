@@ -2,6 +2,8 @@
 import itertools
 import math
 import struct
+from contextlib import contextmanager
+from types import SimpleNamespace
 
 from unicorn import UC_HOOK_CODE, x86_const as x
 
@@ -10,12 +12,9 @@ from native_movement import bits
 from native_tracks import REFERENCE
 
 
-def lookups(native):
-    """Run 54C830 through the Ni controller chain, activation and 54CAD0.
-
-    Supply the fixed-string heap and CRT. Populate the manager through
-    F501F0; a one-bucket event table forces native collision walks.
-    """
+@contextmanager
+def scene_fixture(native):
+    """Supply fixed-string storage, CRT, manager RTTI and the Ni object chain."""
     from native_machine import STUB
     u, put, base = native.u, native.movement.put, native.base
     arena = 0x1850000
@@ -38,7 +37,9 @@ def lookups(native):
     put(tls+0x58, "Q", tls+0x100)
     put(tls+0x100, "Q", tls+0x200)
     imports = (0x17c8a48, 0x17c91e0, 0x17c91e8, 0x17c8e58)
-    saved = {base+i: bytes(u.mem_read(base+i, 8)) for i in (*imports, 0x325a808)}
+    saved = {base+i: bytes(u.mem_read(base+i, 8)) for i in (*imports, 0x325a808, 0x3266508)}
+    saved[0x121090] = bytes(u.mem_read(0x121090, 8))
+    put(0x121090, "Q", STUB+8)
     put(base+0x325a808, "Q", stub+512)  # single-threaded refcounts
     saved[STUB+32] = bytes(u.mem_read(STUB+32, 8))
     put(STUB+32, "Q", native.machine_scratch)
@@ -94,6 +95,7 @@ def lookups(native):
              (base+0xeb2af0, base+0x199fa0, base+0xeb27d0, base+0xeb1100, stub+1, stub+16, stub+17, stub+18, stub+19)]
 
     def fixed(value):
+        assert len(value.encode()) < 100 and "\0" not in value
         u.mem_write(stub+256, value.encode()+b"\0")
         native.call(0xeb0f90, stub+128, stub+256)
         return read(stub+128)[0]
@@ -106,6 +108,34 @@ def lookups(native):
             put(first+24*i, "QQQ", fixed(name), value, first+24*(i+1))
 
     try:
+        put(wrapper+0x200, "Q", events)
+        put(model+24, "Q", model+128)
+        for item in (model+128, manager):
+            put(item, "Q", stub+64)
+        put(stub+80, "Q", stub+1)
+        yield SimpleNamespace(arena=arena, graph=graph, wrapper=wrapper, model=model, manager=manager,
+                              controller=controller, node=node, events=events, keys=keys, stub=stub,
+                              read=read, fixed=fixed, text=text, table=table)
+    finally:
+        for hook in hooks:
+            u.hook_del(hook)
+        for addr, value in saved.items():
+            u.mem_write(addr, value)
+        u.reg_write(x.UC_X86_REG_GS_BASE, gs)
+        u.mem_unmap(arena, 0xa0000)
+        if own_page:
+            u.mem_unmap(page, 4096)
+        if own_sentinel:
+            u.mem_unmap(sentinel, 4096)
+
+
+def lookups(native):
+    """Run 54C830 through the Ni controller chain, activation and 54CAD0."""
+    u, put, base = native.u, native.movement.put, native.base
+    with scene_fixture(native) as s:
+        graph, wrapper, model, manager = s.graph, s.wrapper, s.model, s.manager
+        controller, node, events, keys, stub = s.controller, s.node, s.events, s.keys, s.stub
+        read, fixed, text, table = s.read, s.fixed, s.text, s.table
         names = ["Open", "SoundPlay", "SoundPlay.Full", "Done"]
         rows = [(.5, "SoundPlay.Full"), (0, "Unknown"), (.25, "dOnE"), (.125, "SoundPlay.FX.2"),
                 (.75, "open."), (.125, "SoundPlay.FX.2"), (.625, "unknown.ignored"),
@@ -124,11 +154,6 @@ def lookups(native):
         assert not u.reg_read(x.UC_X86_REG_AL) and read(manager+0x5a, "H")[0] == 3
         assert read(manager+320, "3Q") == (controller+256, controller+1536, controller)
         table(events+0xc8, events+1024, [(name, i) for i, name in enumerate(names)])
-        put(wrapper+0x200, "Q", events)
-        put(model+24, "Q", model+128)
-        for item in (model+128, manager):
-            put(item, "Q", stub+64)
-        put(stub+80, "Q", stub+1)
         put(keys+24, "I4xQ", len(rows), keys+128)
         for i, (time, value) in enumerate(rows):
             put(keys+128+16*i, "f4xQ", time, fixed(value))
@@ -199,17 +224,6 @@ def lookups(native):
                 assert u.reg_read(x.UC_X86_REG_AL)
                 result["stopped"] = read(controller+80, "fff")
             yield result
-    finally:
-        for hook in hooks:
-            u.hook_del(hook)
-        for addr, value in saved.items():
-            u.mem_write(addr, value)
-        u.reg_write(x.UC_X86_REG_GS_BASE, gs)
-        u.mem_unmap(arena, 0xa0000)
-        if own_page:
-            u.mem_unmap(page, 4096)
-        if own_sentinel:
-            u.mem_unmap(sentinel, 4096)
 
 
 class SequenceJob(IndexedPoseJob):
