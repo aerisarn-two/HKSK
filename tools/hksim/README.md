@@ -1241,6 +1241,22 @@ scale yielded 444 nonzero observations and 339 births with changed
 velocity. All matched, including 990 upward bounds. The parent schedule
 is supplied independently of the graph and controller clocks.
 
+### Particle recycling
+
+```sh
+dotnet "$sim" --sample-particle-recycle | python3 tools/hksim/native_particles.py "$exe"
+```
+
+`BSPSysRecycleBoundModifier` (`FBF350`) operates directly on particle
+positions using the linked object's world. It rotates the bound offset
+without scaling it. The inverse point and inverse translation are rounded
+separately. Each coordinate wraps with two `fmodf` calls before the
+forward transform. A null link leaves positions alone.
+
+The control matched 68,074 active rows including repeated recycling,
+rotated non-unit worlds and null links. The moving probe gained 26
+systems in 24 installed scenes, matching 540 calls and 4,939 active rows.
+
 ### Sequence linking and object examples
 
 The manager links sequences in storage order (`F4F46B`). `F501F0`

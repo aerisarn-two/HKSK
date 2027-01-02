@@ -55,6 +55,9 @@ def check_inheritance(u, ptr, step, counts, key):
 
 
 def bind_force(put, ptr, origin, kind, settings):
+    if kind == "Recycle":
+        put(ptr+48, "6iQ", *settings, origin)
+        return
     if kind == "Bomb":
         put(ptr+48, "Q5i2I", origin, *settings["values"], settings["decay"], settings["symmetry"])
         return
@@ -66,17 +69,21 @@ def bind_force(put, ptr, origin, kind, settings):
     put(ptr+48, "Q5iI2iB", origin, *values[:5], settings["type"], *values[5:], settings["worldAligned"])
 
 
-def bind_expf(native, stub):
+def bind_math(native, stub, slot, name, registers):
     put = native.movement.put
-    put(native.base+0x17c8e30, "Q", stub)
+    put(native.base+slot, "Q", stub)
     put(stub, "B", 0xc3)
-    expf = ctypes.CDLL(None).expf
-    expf.argtypes, expf.restype = [ctypes.c_float], ctypes.c_float
+    function = getattr(ctypes.CDLL(None), name)
+    function.argtypes, function.restype = [ctypes.c_float]*len(registers), ctypes.c_float
 
-    def exponential(uc, address, size, unused):
-        arg, = struct.unpack("<f", struct.pack("<I", uc.reg_read(x.UC_X86_REG_XMM0) & 0xffffffff))
-        uc.reg_write(x.UC_X86_REG_XMM0, bits(expf(arg)))
-    return native.u.hook_add(UC_HOOK_CODE, exponential, begin=stub, end=stub)
+    def invoke(uc, address, size, unused):
+        args = [struct.unpack("<f", struct.pack("<I", uc.reg_read(r) & 0xffffffff))[0] for r in registers]
+        uc.reg_write(x.UC_X86_REG_XMM0, bits(function(*args)))
+    return native.u.hook_add(UC_HOOK_CODE, invoke, begin=stub, end=stub)
+
+
+def bind_expf(native, stub):
+    return bind_math(native, stub, 0x17c8e30, "expf", (x.UC_X86_REG_XMM0,))
 
 
 def check_rotation(u, storage, p, key):
@@ -295,7 +302,8 @@ MODIFIERS = {
     "Gravity": ("NiPSysGravityModifier", 0x1a5f2e8, 0xf9c7e0),
     "Drag": ("NiPSysDragModifier", 0x1a62ca8, 0xfacbf0),
     "Bomb": ("NiPSysBombModifier", 0x1a61d98, 0xfa71b0),
-    "InheritVelocity": ("BSPSysInheritVelocityModifier", 0x1a679c8, 0xfbffa0)
+    "InheritVelocity": ("BSPSysInheritVelocityModifier", 0x1a679c8, 0xfbffa0),
+    "Recycle": ("BSPSysRecycleBoundModifier", 0x1a677f8, 0xfbf350)
 }
 
 
@@ -359,6 +367,7 @@ def map_life(native, pe):
     assert pe.qword(base+0x1a679c8+38*8) == base+0xfc0050
     assert pe.qword(base+0x1a679c8+39*8) == base+0xfc0100
     assert pe.cstr(base+pe.qword(base+0x17c8e30)+2) == "expf"
+    assert pe.cstr(base+pe.qword(base+0x17c8e58)+2) == "fmodf"
     for name, table, method in MODIFIERS.values():
         assert base+table in pe.rtti_vftables(name) and pe.qword(base+table+37*8) == base+method
 
@@ -376,6 +385,7 @@ class SceneLife:
         self.gravity = {}
         self.drag = set()
         self.bomb = set()
+        self.recycle = set()
         fields = iter(source.get("forces", source.get("gravity", [])))
         link = obj+0x168
         for kind in source["order"]:
@@ -408,7 +418,7 @@ class SceneLife:
                 origin = 0 if source["inheritObject"] is None else owner(
                     {"object": source["inheritObject"], "objectFlags": source["inheritFlags"]})
                 bind_inheritance(put, ptr, origin, source["inheritance"])
-            elif kind in ("Gravity", "Drag", "Bomb"):
+            elif kind in ("Gravity", "Drag", "Bomb", "Recycle"):
                 field = next(fields)
                 origin = 0 if field["origin"] < 0 else owner({"object": field["origin"], "objectFlags": field["flags"]})
                 put(ptr+40, "B", field.get("active", True))
@@ -417,8 +427,10 @@ class SceneLife:
                     self.gravity[ptr] = field["settings"]["values"][4]
                 elif kind == "Drag":
                     self.drag.add(ptr)
-                else:
+                elif kind == "Bomb":
                     self.bomb.add(ptr)
+                else:
+                    self.recycle.add(ptr)
             elif kind == "Scale":
                 samples = source["scales"]
                 scale, values = alloc(32), alloc(4*len(samples))
@@ -452,6 +464,7 @@ class SceneLife:
         assert calls == enabled[:step["visited"]], (key, calls, enabled)
         counts["dragVisits"] += sum(ptr in self.drag for ptr in calls)
         counts["bombVisits"] += sum(ptr in self.bomb for ptr in calls)
+        counts["recycleVisits"] += sum(ptr in self.recycle for ptr in calls)
         counts["disabledFields"] += len(skipped)
         for ptr in calls:
             if ptr in self.gravity:
@@ -485,6 +498,7 @@ class Life:
         base, u, put = native.base, native.u, native.movement.put
         map_life(native, pe)
         bind_expf(native, arena+0x1900)
+        bind_math(native, arena+0x1910, 0x17c8e58, "fmodf", (x.UC_X86_REG_XMM0, x.UC_X86_REG_XMM1))
         self.parent, self.prop, self.view = arena+0x1000, arena+0x1200, arena+0x1300
         self.rate, self.controller, self.context = arena+0x1500, arena+0x1600, arena+0x1700
         put(obj, "Q", pe.rtti_vftables("NiParticleSystem")[0])
@@ -555,7 +569,7 @@ class Life:
                 self.inheritance = ptr
                 self.source = self.arena+0x1a00 if row["linked"] else 0
                 bind_inheritance(put, ptr, self.source, row["inheritance"])
-            elif kind in ("Gravity", "Drag", "Bomb"):
+            elif kind in ("Gravity", "Drag", "Bomb", "Recycle"):
                 field = next(fields)
                 origin = 0
                 if field["world"] is not None:

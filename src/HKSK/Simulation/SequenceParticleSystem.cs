@@ -5,16 +5,17 @@ namespace HKSK.Simulation;
 public enum SequenceParticleModifier
 {
     AgeDeath, Lod, Emitter, Spawn, Position, BoundUpdate, SimpleColor, Scale, Rotation, SubTexture, Gravity, Drag, Bomb,
-    InheritVelocity
+    InheritVelocity, Recycle
 }
 
-/// <summary>A resolved slot-37 force. Repeated occurrences may use different
-/// origins and settings, and each reads the preceding modifier's velocities.</summary>
-public interface ISequenceParticleForce
+/// <summary>A resolved slot-37 field. Repeated occurrences may use different
+/// origins and settings, and each reads the preceding modifier's writes.</summary>
+public interface ISequenceParticleField
 {
     SequenceParticleModifier Kind { get; }
     void Apply(Span<SequenceParticle> active, float time, Func<int>? draw);
 }
+public interface ISequenceParticleForce : ISequenceParticleField { }
 public readonly record struct SequenceParticleLod(float Begin, float End, float Emission, float Radius);
 public readonly record struct SequenceParticleView(float Distance, bool IgnoreDistance);
 
@@ -74,7 +75,7 @@ public sealed class SequenceParticleSystem
     // modifier result ends traversal even when later modifiers are active.
     public int Update(float time, ReadOnlySpan<SequenceParticleModifier> modifiers, SequenceParticleBudget budget,
         SequenceParticleView? view = null, bool reset = false, Action? resetControllers = null,
-        ReadOnlySpan<ISequenceParticleForce> forces = default, Func<int>? draw = null, Vector3? inheritPosition = null)
+        ReadOnlySpan<ISequenceParticleField> forces = default, Func<int>? draw = null, Vector3? inheritPosition = null)
     {
         batch.Commit();
         bool hadRadius = BitConverter.SingleToInt32Bits(Bound.Radius) != 0;
@@ -109,8 +110,9 @@ public sealed class SequenceParticleSystem
                 case SequenceParticleModifier.Gravity:
                 case SequenceParticleModifier.Drag:
                 case SequenceParticleModifier.Bomb:
+                case SequenceParticleModifier.Recycle:
                     if (field == forces.Length || forces[field].Kind != modifier)
-                        throw new InvalidOperationException($"Missing {modifier} field at force slot {field}.");
+                        throw new InvalidOperationException($"Missing {modifier} field at slot {field}.");
                     forces[field++].Apply(records.AsSpan(0, batch.Active), time, draw);
                     break;
                 case SequenceParticleModifier.SubTexture:

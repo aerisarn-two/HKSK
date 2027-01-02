@@ -26,6 +26,9 @@ internal static class ParticleProbe
     internal static int[] DragSettings(SequenceParticleDrag d) =>
         Words(d.Axis.X, d.Axis.Y, d.Axis.Z, d.Percentage, d.Range, d.Falloff);
 
+    internal static int[] RecycleSettings(SequenceParticleRecycle r) =>
+        Words(r.Offset.X, r.Offset.Y, r.Offset.Z, r.Extent.X, r.Extent.Y, r.Extent.Z);
+
     internal static object BombSettings(SequenceParticleBomb b) => new { decay = (int)b.DecayType,
         symmetry = (int)b.Symmetry, values = Words(b.Axis.X, b.Axis.Y, b.Axis.Z, b.Decay, b.DeltaV) };
 
@@ -57,7 +60,7 @@ internal static class ParticleProbe
             radius = p.Radius is float r ? BitConverter.SingleToInt32Bits(r) : (int?)null, p.Size, p.Image };
     }
 
-    internal enum Schedule { Life, Feedback, Rotation, Atlas, Gravity, Drag, Bomb, Inherit }
+    internal enum Schedule { Life, Feedback, Rotation, Atlas, Gravity, Drag, Bomb, Inherit, Recycle }
 
     internal static IEnumerable<object> Life(Schedule schedule)
     {
@@ -127,9 +130,9 @@ internal static class ParticleProbe
             }
             var identity = new SceneLocal(Matrix4x4.Identity, 1);
             var system = identity;
-            List<ISequenceParticleForce> forces = [];
+            List<ISequenceParticleField> forces = [];
             List<object> sources = [];
-            if (schedule is Schedule.Gravity or Schedule.Drag or Schedule.Bomb)
+            if (schedule is Schedule.Gravity or Schedule.Drag or Schedule.Bomb or Schedule.Recycle)
             {
                 static SceneLocal Transform(float a, float scale)
                 {
@@ -138,7 +141,7 @@ internal static class ParticleProbe
                     return new(m, scale);
                 }
                 system = Transform(.08f * i, i % 2 == 0 ? 1 : .79f);
-                int at = Array.IndexOf(modifiers, Position) + (i % 7 == 0 ? 1 : 0);
+                int at = Array.IndexOf(modifiers, Position) + (schedule == Schedule.Recycle || i % 7 == 0 ? 1 : 0);
                 for (int j = 0; j <= i % 3; j++)
                 {
                     var world = Transform(1.7f + .2f * j, 1.03f);
@@ -148,8 +151,20 @@ internal static class ParticleProbe
                         (mode & 2) != 0 ? .013f : 0, j == 1 ? -37.65f : 13.15f,
                         (mode & 1) != 0 ? SequenceGravityType.Spherical : SequenceGravityType.Planar,
                         (mode & 4) != 0 ? .13f : 0, .9f, (mode & 8) != 0);
-                    var kind = schedule == Schedule.Bomb ? Bomb : schedule == Schedule.Drag && j != 1 ? Drag : Gravity;
-                    if (kind == Gravity)
+                    var kind = schedule switch
+                    {
+                        Schedule.Recycle => Recycle, Schedule.Bomb => Bomb,
+                        Schedule.Drag when j != 1 => Drag, _ => Gravity
+                    };
+                    if (kind == Recycle)
+                    {
+                        SequenceParticleRecycle recycle = new(new(-3, j, .41f), new(.21f, 4, 17.1f),
+                            i % 11 == 0 ? null : world with { Scale = i % 2 == 0 ? .7f : 1.33f });
+                        forces.Add(recycle);
+                        sources.Add(new { world = recycle.World is { } w ? Raw(w) : null,
+                            local = Raw(local), settings = RecycleSettings(recycle) });
+                    }
+                    else if (kind == Gravity)
                     {
                         forces.Add(g.Resolve(system, world, local));
                         sources.Add(new { world = Raw(world), local = Raw(local), settings = GravitySettings(g) });
