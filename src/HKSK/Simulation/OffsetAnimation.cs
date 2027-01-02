@@ -70,6 +70,8 @@ public sealed class OffsetAnimation
         }
         if (clip.FrameCount < 2 || clip.Mirrored)
             throw new NotSupportedException($"Expected an unmirrored offset with at least two keys: {clip.Name}.");
+        if (clip.TrackCount > clip.Rig.Count)
+            throw new NotSupportedException($"Wider source skeleton on private offset {clip.Name}.");
         int intervals = clip.FrameCount - 1;
         float duration = clip.AssetDuration;
         float first = duration * (1f / intervals);

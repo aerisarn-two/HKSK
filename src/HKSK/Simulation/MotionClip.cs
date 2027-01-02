@@ -157,9 +157,11 @@ public sealed class MotionClip
                 throw new InvalidDataException($"Expected parents before children in {rig.Name}.");
         // B1D750 scatters by the same binding for interleaved keys and splines.
         var map = asset.Dense?.TrackToBone ?? asset.Mapping!;
-        if (TrackCount <= 0 || TrackCount > rig.Count || map.Count != 0 && map.Count != TrackCount ||
+        if (rig.Count == 0 || TrackCount <= 0 || map.Count != 0 && map.Count != TrackCount ||
             map.Any(i => (uint)i >= rig.Count) || map.Distinct().Count() != map.Count)
             throw new InvalidDataException($"Invalid transform track binding in {name}.");
+        if (TrackCount > rig.Count && source.Mirror != null)
+            throw new NotSupportedException($"Mirroring a wider source skeleton on {name}.");
         if (TrackCount < rig.Count)
         {
             valid = new bool[rig.Count];
@@ -193,7 +195,9 @@ public sealed class MotionClip
             Spline.Sample(local, tracks);
             var mapping = asset.Mapping!;
             // AEACD4 -> B1D750 scatters the raw samples without normalizing.
-            for (int i = 0; i < tracks.Length; i++)
+            // With an implicit map B1D834 skips indices outside the pose.
+            // Keep the full asset stride (including spline block offsets).
+            for (int i = 0; i < Math.Min(tracks.Length, Rig.Count); i++)
             {
                 int bone = Destination(mapping.Length == 0 ? i : mapping[i]);
                 var value = tracks[i];
@@ -209,7 +213,7 @@ public sealed class MotionClip
         float key = local / Animation.Duration * (Animation.FrameCount - 1);
         int b = Math.Min((int)key + 1, Animation.FrameCount - 1), a = Math.Max(0, b - 1);
         float fraction = key - a;
-        for (int i = 0; i < Animation.TrackCount; i++)
+        for (int i = 0; i < Math.Min(Animation.TrackCount, Rig.Count); i++)
         {
             int bone = Destination(Animation.BoneForTrack(i));
             var first = Animation[a, i];

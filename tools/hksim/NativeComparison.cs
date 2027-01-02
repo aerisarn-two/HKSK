@@ -15783,7 +15783,7 @@ internal static class NativeComparison
             foreach (int i in op.Chain)
                 Check("60075 twist rotation", (bones[i].Rotation - Rotation(row.GetProperty("result")[j++])).Length(), 0);
         }
-        foreach (var row in data.GetProperty("clips").EnumerateArray())
+        foreach (var row in data.GetProperty("clips").EnumerateArray().Concat(data.GetProperty("wideClips").EnumerateArray()))
         {
             var mapping = row.GetProperty("mapping").Deserialize<short[]>()!;
             bool sparse = row.TryGetProperty("reference", out var rest);
@@ -15803,7 +15803,8 @@ internal static class NativeComparison
             var generated = clip.Generate(row.GetProperty("time").GetSingle(), Read(row.GetProperty("world")),
                 Read(row.GetProperty("delta")), row.GetProperty("scale").GetSingle());
             var result = row.GetProperty("result");
-            Compare(sparse ? "59257 partial interleaved" : "59257", generated, result);
+            Compare(mapping.Length > skeleton.Count ? "59257 wide interleaved" :
+                sparse ? "59257 partial interleaved" : "59257", generated, result);
             if (sparse)
                 for (int i = 0; i < skeleton.Count; i++)
                     if (generated.Has(i) && generated.Local[i] != Read(result.GetProperty("tracks")[i+2]))
@@ -16347,6 +16348,21 @@ internal static class NativeComparison
         if (stock)
         {
             StockOffsets(data.GetProperty("stockOffsets"), Check);
+            foreach (var test in data.GetProperty("wideSplines").EnumerateArray())
+            {
+                HavokFile FileFor(string key) => HavokFile.Of((hkRootLevelContainer)Util.ReadHKX(test.GetProperty(key).GetBytesFromBase64()));
+                var skeleton = AnimationRig(FileFor("rig").All<hkaSkeleton>().Single(s => s.m_bones.Count == test.GetProperty("bones").GetInt32()));
+                var clip = MotionClip.FromSpline(test.GetProperty("name").GetString()!, skeleton,
+                    FileFor("asset").All<hkaAnimationBinding>().Single(), loop: false);
+                foreach (var row in test.GetProperty("rows").EnumerateArray())
+                {
+                    var pose = clip.Generate(row[0].GetSingle(), BoneTransform.Identity, BoneTransform.Identity);
+                    if (pose.Valid != null || pose.Additive || clip.TrackCount != 19 || pose.Local.Length != skeleton.Count)
+                        throw new InvalidDataException($"Unexpected wide clip layout on {clip.Name}.");
+                    for (int i = 0; i < skeleton.Count; i++)
+                        Check("B1D834 wide spline", pose.Local[i] == Read(row[1][i]) ? 1 : 0, 1, 0);
+                }
+            }
             var cache = HKSK.Cache.AnimationDataFile.Parse(archive.GetProperty("cache").Deserialize<string[]>()!);
             foreach (var table in archive.GetProperty("projects").EnumerateArray())
             {
@@ -16648,7 +16664,7 @@ internal static class NativeComparison
         Console.WriteLine($"PE {data.GetProperty("sha256")}");
         foreach (var (key, stat) in stats)
             Console.WriteLine($"{key}: {stat.Count} comparisons, peak error {stat.Peak:G6}");
-        return stats.Count == (stock ? 1333 : 1310) && stats.All(s => s.Value.Count > 0 &&
+        return stats.Count == (stock ? 1337 : 1313) && stats.All(s => s.Value.Count > 0 &&
             s.Value.Peak < (s.Key == "composed clocks" ? 1e-5 : 2e-6)) ? 0 : 1;
     }
 

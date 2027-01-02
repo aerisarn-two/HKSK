@@ -190,6 +190,37 @@ def spline_scope(native):
         u.mem_unmap(arena, 0x110000)
 
 
+def wide_splines(native, archive):
+    """Actual 19-track source bindings on the 7- and 10-bone character rigs."""
+    cross = "meshes/dlc01/weapons/crossbow/"
+    repo = "meshes/dungeons/dwemer/animated/dwerepository/"
+    targets = [(cross+"animationsdwarven/crossbow_"+action+".hkx", cross+"character assets/skeleton.hkx", 10)
+               for action in ("release", "reload")]
+    targets.append((repo+"animations/trigger01.hkx", repo+"characterassets/skeleton.hkx", 7))
+    with archive.open("rb") as source, spline_scope(native):
+        index = dict(members(source))
+        for name, skeleton, bones in targets:
+            rig = payload(source, *index[skeleton])
+            raw = payload(source, *index[name])
+            ref = reference(rig, bones)
+            binding = relocate(native, raw, 0x1010000)
+            anim, = struct.unpack("<Q", native.u.mem_read(binding+24, 8))
+            duration, tracks = struct.unpack("<fI", native.u.mem_read(anim+20, 8))
+            assert tracks == 19 and native.u.mem_read(binding+40, 4) == bytes(4)
+            rows = []
+            for i in range(33):
+                time = f32(duration*i/32)
+                t = Tracks(native, ref)
+                t.bound_clip(binding, time)
+                native.offset(0)
+                native.call(0xae87d0, 0x138000, CONTEXT, 0, OUTPUT, limit=300000)
+                result = t.result()
+                assert result["valid"] & ((1 << (bones+1))-1) == (1 << (bones+1))-1
+                rows.append([time, result["tracks"][2:]])
+            yield dict(name=name, rig=base64.b64encode(rig).decode(), bones=bones,
+                       asset=base64.b64encode(raw).decode(), rows=rows)
+
+
 def samples(native, archive, stream):
     u, base = native.u, native.base
     out, floats, data = 0x1004000, 0x1008000, 0x1010000

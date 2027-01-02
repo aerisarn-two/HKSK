@@ -350,7 +350,14 @@ whether each name occurs in the merged object list. Each project gets
 controllers without text keys, and no external events. The first 1.7.104
 run found 408 files and completed 397. Six unlisted projects point to
 the absent `Fireball01HandEffects` character; `shoutimod.hkx` names none.
-Four more stopped on wide track bindings or zero-weight machine arms.
+Allowing wider implicit track bindings raises this to 399; two more
+stopped on zero-weight machine arms. At `B1D834` Skyrim skips destinations
+outside the output pose. The source stride stays intact. The native
+comparison includes 100 interleaved samples across five widths and 99
+samples of the actual 19-track Crossbow and Dwemer Repository splines
+on their 10- and 7-bone rigs. Explicit maps still require valid, unique
+destinations. Mirroring and private offset sampling of wider assets are
+unverified.
 The 380 non-actor AnimationData entries are not a file inventory.
 
 Pass a `SequenceService` to the graph player for `BGSGamebryoSequenceGenerator`.

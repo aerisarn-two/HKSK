@@ -97,6 +97,19 @@ def interleaved(native):
             yield dict(**args, reference=ref, result=Tracks(native, ref).clip(**args))
 
 
+def wide_clips(native):
+    """Unmapped source tracks past the output width still affect frame stride."""
+    for bones, tracks in ((7, 19), (10, 19), (31, 32), (32, 35), (33, 37)):
+        ref = [transform(.4 + i*.12, 0) for i in range(bones)]
+        keys = [transform(.013*j, .087*j, j%3, -1 if j%4 else 1) for j in range(5*tracks)]
+        for fill, additive, time in itertools.product((False, True), (False, True), (0, .137, .5, .861, 1)):
+            args = dict(keys=keys, mapping=list(range(tracks)), implicit=True, time=time,
+                        world=IDENTITY, delta=IDENTITY, scale=1, additive=additive, fill=fill)
+            result = Tracks(native, ref).clip(**args)
+            assert result["valid"] & ((1 << (bones+1))-1) == (1 << (bones+1))-1
+            yield dict(**args, reference=ref, result=result)
+
+
 def vectors(native):
     for n in (4, 33, 46):
         def tracks(k):
