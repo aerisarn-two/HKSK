@@ -251,7 +251,10 @@ public static class GeneratorBlend
 
     // 59952 receives destination first, source second. Flags 1/4 override track 0 only.
     internal static BoneTransform TransitionWorld(BoneTransform from, BoneTransform to, Fade fade, float weight) =>
-        fade.Root switch
+        TransitionWorld(from, to, fade.Root, weight);
+
+    private static BoneTransform TransitionWorld(BoneTransform from, BoneTransform to, RootSource root, float weight) =>
+        root switch
         {
             RootSource.From => from, RootSource.To => to,
             _ => BlendRoot(from, to, weight)
@@ -261,13 +264,18 @@ public static class GeneratorBlend
         float age, float remaining, float offset = 0, bool sameGenerator = false)
     {
         if (sameGenerator) return to;
+        return BlendOutputs(from, to, fade.PoseWeight(age, remaining, offset), fade.Root);
+    }
+
+    internal static GeneratorPose BlendOutputs(GeneratorPose from, GeneratorPose to, float t,
+        RootSource root = RootSource.Blend)
+    {
         if (from.Local.Length != to.Local.Length ||
             from.Valid is { } a && a.Length != from.Local.Length || to.Valid is { } b && b.Length != to.Local.Length)
             throw new ArgumentException("Transition requires two poses on one rig.");
-        float t = fade.PoseWeight(age, remaining, offset);
         var local = from.Local.ToArray();
         var valid = TransitionLocals(local, from.Valid?.ToArray(), to.Local, to.Valid, t);
-        return new(TransitionWorld(from.World, to.World, fade, t),
+        return new(TransitionWorld(from.World, to.World, root, t),
             BlendRoot(from.Extracted, to.Extracted, t), local, from.Additive && to.Additive, valid);
     }
 }

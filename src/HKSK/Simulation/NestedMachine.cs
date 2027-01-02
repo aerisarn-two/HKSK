@@ -31,7 +31,7 @@ internal sealed class NestedMachine
     internal delegate NestedMachine Factory(hkbStateMachine machine, int? entry, Published? published = null,
         ForcedEntry? below = null, Lookup? reuse = null);
     internal delegate BlenderPlayer TreeFactory(hkbGenerator group, Factory create, int? entry,
-        hkbStateMachine? target, MotionPlayer? owner = null);
+        hkbStateMachine? target, MotionPlayer? owner = null, GeneratorEffect? effect = null);
     private readonly TreeFactory tree;
     private readonly BehaviorLinks? links;
     internal GraphEvents Events { get; }
@@ -196,7 +196,7 @@ internal sealed class NestedMachine
 
     // Resolve only the saved destination. A sibling may still need the old
     // control even if this machine is the first to leave it on this event.
-    private bool Cutting => pending != null && Runtime.StartedFade == null && !sharedClock.HasValue &&
+    private bool Cutting => pending != null && Runtime.ActiveCount == 0 && !sharedClock.HasValue &&
         !SharesDirectChild && pendingBelow == null && Runtime.PlaybackState.m_stateId == pending.m_toStateId;
 
     internal hkbGenerator? MachineCut() => Cutting &&
@@ -226,6 +226,12 @@ internal sealed class NestedMachine
         var fade = Runtime.StartedFade;
         if (sharedClock.HasValue)
             throw new NotSupportedException("Cannot interrupt a shared generator before its first update.");
+        if (Runtime.StartedGenerator is { } effect)
+        {
+            if (SharesDirectChild) throw new NotSupportedException("Shared machine generator transition.");
+            Player.BeginEffect(effect, tree, create);
+            return;
+        }
         if (Player.Borrowed && fade != null && !SharesDirectChild)
             throw new NotSupportedException("A shared machine wrapper may only cut to a distinct generator.");
         var state = Runtime.PlaybackState;

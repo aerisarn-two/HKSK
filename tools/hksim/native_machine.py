@@ -293,7 +293,7 @@ def graph_steps(native, cues, frames, starts=None, loop=True, rate=1, markers=()
                 seconds=0, mode=0, fraction=0, sync=None, flags=None, capacity=3, reentry=0, tree=None,
                 modifiers=None, nested=None, direct=None, trims=None, enforced=None, ping_pong=None, overlays=None,
                 trace_modes=False, cycle=4, payloads=None, foot_writers=None, horizons=False, powered=None,
-                reference=None, sequence=None, participant=None):
+                reference=None, sequence=None, participant=None, generator_effect=None):
     """65200 -> 58510. Direct clips or trees with up to six leaves."""
     edges = [(i, (i+1) % cycle, 1, 0, 0, -1, -1, -1, -1, -1) for i in range(4)]
     if not seconds and not reference and not sequence and not participant and not (tree and tree.get("stayOnEntry")):
@@ -492,6 +492,9 @@ def graph_steps(native, cues, frames, starts=None, loop=True, rate=1, markers=()
         states = clips.copy()
         probe = participant(graph, clips, tracks)
         states[1] = probe.root
+    if generator_effect:
+        states = clips.copy()
+        probe = generator_effect(graph, states, tracks)
     for i, node in enumerate(states):
         put(0x138558 + 128*i, "Q", node)
     for index in (modifiers or {}).get("deltaClips", []):
@@ -740,7 +743,7 @@ def machine_frames(native, graph, clips, frames, starts, seconds, words, tracks,
         elif address == native.base + 0xae90a0:
             target, = struct.unpack("<f", struct.pack("<I", u.reg_read(x.UC_X86_REG_XMM1) & 0xffffffff))
             seeks.append((slot(u.reg_read(x.UC_X86_REG_RCX)), target))
-        elif address in (native.base + 0xae8210, native.base + 0xb1b7c0):
+        elif address in (native.base + 0xae8210, native.base + 0xb1b7c0, native.base + 0xb1c9b0):
             delta, = struct.unpack("<f", struct.pack("<I", u.reg_read(x.UC_X86_REG_XMM2) & 0xffffffff))
             if address == native.base + 0xae8210:
                 updates.append(slot(u.reg_read(x.UC_X86_REG_RCX)))
@@ -751,7 +754,7 @@ def machine_frames(native, graph, clips, frames, starts, seconds, words, tracks,
             log = activated if address == native.base + 0xae7b20 else deactivated
             log.append(slot(u.reg_read(x.UC_X86_REG_RCX)))
     hooks = [u.hook_add(UC_HOOK_CODE, observe, begin=native.base+a, end=native.base+a)
-             for a in (0xacd4b0, 0xacfc70 if linked else 0xaf2940, 0xae7b20, 0xae85b0, 0xae8210, 0xb1b7c0, 0xae90a0)]
+             for a in (0xacd4b0, 0xacfc70 if linked else 0xaf2940, 0xae7b20, 0xae85b0, 0xae8210, 0xb1b7c0, 0xb1c9b0, 0xae90a0)]
     checkpoint = None
     if getattr(probe, "visit_order", False):
         # A zero-weight master still updates. Observe the actual visitor
@@ -825,7 +828,8 @@ def machine_frames(native, graph, clips, frames, starts, seconds, words, tracks,
         ages, durations = [], []
         for i in range(len(targets)):
             effect, = struct.unpack("<Q", u.mem_read(0x13b000 + i*40, 8))
-            ages.append(struct.unpack("<f", u.mem_read(effect + 0x84, 4))[0])
+            age_offset = 0x78 if getattr(probe, "generator_effect", False) else 0x84
+            ages.append(struct.unpack("<f", u.mem_read(effect + age_offset, 4))[0])
             if bound_effect:
                 if bound_effect == "fraction":
                     duration, fraction, remaining = struct.unpack("<ff40xf", u.mem_read(effect + 0x50, 52))

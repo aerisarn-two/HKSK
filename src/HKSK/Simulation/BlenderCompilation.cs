@@ -20,6 +20,7 @@ public sealed partial class BlenderPlayer
     {
         public RagdollInput? Ragdoll;
         public bool SuppliedCandidates;
+        public GeneratorEffect? Effect;
         public Properties? Properties;
         public BehaviorLinks? Links;
         public NestedMachine.Factory? Create;
@@ -48,6 +49,11 @@ public sealed partial class BlenderPlayer
             // Neither dormant states nor private animation assets are controls.
             switch (node)
             {
+                case hkbGeneratorTransitionEffect when Effect is { } effect && node == effect.Saved:
+                    path.Result = new Branch(--group, node.m_name, BlenderFlags.None, -1, 0, 0,
+                        new(0, 0, [], [1, 1, 1]), null)
+                        { Saved = node, Effect = effect, Children = new Node[3] };
+                    return [new(0, effect.Source), new(1, effect.Transition), new(2, effect.Destination)];
                 case hkbClipGenerator clip:
                     path.Result = new Leaf(leaf++, resolve(clip), path.Parent, path.Slot) { Rates = Rates };
                     return [];
@@ -163,9 +169,9 @@ public sealed partial class BlenderPlayer
             var child = edge.Generator ?? throw new NotSupportedException($"Missing generator on {node.m_name}.");
             if (node is hkbPoseMatchingGenerator match) ValidateCandidate(match, edge.Slot, child);
             var inputs = (path.Result as Branch)?.Bindings;
-            if (node is hkbModifierGenerator && child is hkbClipGenerator direct)
+            if (node is hkbModifierGenerator or hkbGeneratorTransitionEffect && child is hkbClipGenerator direct)
                 inputs = new(direct, variables);
-            incoming = new(inputs, edge.Slot);
+            incoming = new(inputs, node is hkbGeneratorTransitionEffect ? 0 : edge.Slot);
             return child;
         }
 

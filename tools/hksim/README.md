@@ -2153,8 +2153,50 @@ The blender visitor emits distinct records for modifier generators and
 their children. Direct machine-state layers still manage wrapper stacks
 and effect lifetimes across separate player objects. Transfers between
 simultaneous effects have additional restrictions.
-Enumerating a generator transition's children does not implement its
-timing, pose generation or reset lifecycle.
+
+### Generator transition effects
+
+`hkbGeneratorTransitionEffect` has its own live record, shared by the
+machine and its player. The three saved inputs are source, transition
+generator and destination. `B1CAE0` visits them in that order during
+blend-in, drops the source while playing and reverses the remaining
+pair during blend-out. A repeated pointer still supplies both inputs.
+`AF154A` combines the zero-step requests from **all** incoming edges.
+The destination updates from entry, but before blend-out it receives
+zero delta unless another edge lets the same record advance.
+
+`B1CDD0` follows the transition clock alias. A changed period rescales
+age and both blend lengths. `B29EF0` shortens overlapping intervals,
+rounding the first before subtracting it from the duration. `B1C9B0`
+leaves blend-in at equality but enters blend-out only when the time
+left is strictly shorter than the exit interval. `B29E00` blends the
+first two enumerated poses through `AED200`, or copies the first while
+playing. The movement visitor instead forwards both incoming weights
+unchanged. `B1CFF0` waits for a positive age, elapsed duration **and**
+an active destination. The surviving control keeps its clock and echoes.
+
+Movement inspection matters here. `B1D080` requests a destination seek;
+if alignment is unavailable, synchronization requests re-entry instead.
+In Reset mode, the next `B1CAE0` consumes that request. A movement visit
+can consume it without restarting the control. Without the visit, the
+next active rebuild can retire and reactivate a previously live target
+in the same frame (`AF1277`, `AF131E`). Pass `null` for `predictionOffset`
+to omit pre-update collection; call `Collect` only at the desired visits.
+
+`native_generator_effect.py "$exe" | dotnet "$hksim" --verify-graphs`
+uses the native machine, cloned effect, active-list update and generation
+job with indexed one-bone clip outputs. The mandatory `generatorEffects`
+group covers 1,696 schedules, 30,912 frames, 45,312 clip updates, 43,456
+clock samples, 2,656 pre-update and 42,560 post-dispatch movement entries,
+960 echo requests and 304 seeks. Cases include delayed state publication,
+all endpoint alias patterns, signed rates, all four event and re-entry
+modes, no movement collection and a bound selector changing the period
+twice. The isolated run matched 334,664 comparisons exactly.
+
+This comparison covers unbound direct clip endpoints, a clip or selector
+as transition generator and one uninterrupted effect. Composite endpoints,
+machines inside the transition generator, bound effect fields, interruptions,
+and absolute character-world publication need separate coverage.
 
 ### Blender generation order
 

@@ -289,6 +289,7 @@ class Native:
                 raise ValueError(tag)
         for table, tag, generate, sync in (
             (0x19e2d88, "hkbBlendingTransitionEffect", 0xb1b9c0, 0xb1ba30),
+            (0x19e2fa0, "hkbGeneratorTransitionEffect", 0xb1cdb0, 0xb1cdd0),
             (0x19de110, "hkbBlenderGenerator", 0xb01df0, 0xb01e50),
             (0x19de8b0, "hkbPoseMatchingGenerator", 0xb01df0, 0xb04bb0),
             (0x19de528, "hkbManualSelectorGenerator", 0xb037f0, 0xb03820),
@@ -416,6 +417,10 @@ class Native:
                                (26, 0xadc050), (27, 0xb02500)):
             if pe.qword(base + 0x19de110 + 8 * slot) != base + function:
                 raise ValueError(("hkbBlenderGenerator", slot))
+        for slot, function in ((4, 0xb1c8a0), (5, 0xb1c9b0), (7, 0xb1cac0), (8, 0xb1cad0),
+                               (9, 0xb1cae0), (12, 0xb1cd60), (28, 0xb1cff0), (32, 0xb1d050)):
+            if pe.qword(base + 0x19e2fa0 + 8 * slot) != base + function:
+                raise ValueError(("hkbGeneratorTransitionEffect", slot))
         for slot, function in ((4, 0xb1b750), (5, 0xb1b7c0), (9, 0xb1b7f0), (0x1a, 0xadc050), (0x1c, 0xb1ba40),
                                (0x20, 0xb1baa0), (0x21, 0xb1c200), (0x22, 0xb1c300),
                                (0x24, 0xb1c330), (0x25, 0xb1c3b0)):
@@ -599,6 +604,8 @@ class Native:
                            (0xb021e5, 0xadc8d0), (0xb02206, 0xacdfe0), (0xb02371, 0xaa5f70),
                            (0xace12f, 0xadc520), (0xace143, 0xadc8d0),
                            (0xb1bad5, 0xb00220), (0xb002d0, 0xace230), (0xae92af, 0xaeb420),
+                           (0xb1c9dd, 0xb1d080), (0xb1ca13, 0xb29ef0), (0xb1ced7, 0xace230),
+                           (0xb1cf9e, 0xacdfe0), (0xb1d0d5, 0xb00220), (0xb29e92, 0xaed200),
                            (0xb03de6, 0xaeca70), (0xb03e71, 0xaeef80), (0xb137fe, 0xaeef80),
                            (0xb0a1e2, 0xace660), (0xb0a955, 0xb27890), (0xb278f6, 0xb27910), (0xafee82, 0xad2300),
                            (0xb0a6f8, 0xb0a580), (0xb0a739, 0xb27910), (0xb0a77f, 0xb27910),
@@ -1996,6 +2003,8 @@ def collect(native, args, output):
     result["controlTriples"] = list(control_triples(native))
     result["timedWrappers"] = list(timed_wrappers(native))
     result["wrapperPaths"] = list(wrapper_paths(native))
+    from native_generator_effect import vectors as generator_effects
+    result["generatorEffects"] = list(generator_effects(native))
     result["parentCuts"] = list(parent_cuts(native))
     result["parentReturns"] = list(parent_returns(native))
     result["parentExchanges"] = list(parent_exchanges(native))

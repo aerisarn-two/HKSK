@@ -48,7 +48,7 @@ public sealed partial class BlenderPlayer
         public bool Active, Fresh, SharedPath;
         public Node? DeltaParent, EventParent;
         public int References;
-        public bool SynchronizedEdge;
+        public bool SynchronizedEdge, EdgeSuppressed, ZeroDelta;
         public bool Additive => this is Leaf l ? l.Clip.Additive : this is Branch { DeltaOutput: true };
         public Node? Mirror;
         public bool Suppressed;
@@ -71,6 +71,7 @@ public sealed partial class BlenderPlayer
                 yield break;
             }
             var group = (Branch)this;
+            group.Effect?.Visit();
             if (group.Participant is { } participant) visit.Add(participant, path);
             foreach (var edge in group.Edges)
             {
@@ -319,6 +320,7 @@ public sealed partial class BlenderPlayer
         public bool Switch;
         public bool SkipSwitchUpdate;
         public CyclicBlend? Cyclic;
+        public GeneratorEffect? Effect;
         public int[] PreviousSlots = [];
         public PoseMatcher? Matcher;
         public hkbPoseMatchingGenerator? Matching;
@@ -373,16 +375,16 @@ public sealed partial class BlenderPlayer
         {
             // AF1408 reads membership on descent, after binding and
             // activation. Only the returned edges enter the new records.
-            Edges = Saved == null
+            Edges = Effect?.Children() ?? (Saved == null
                 ? NodeChildren.Blend(null, Children.Length, flags, master, Weights).ToArray()
                 : NodeChildren.Enumerate(Saved, ChildFlags.Active | ChildFlags.GeneratorsOnly, new(Selection?.Current ?? 0, Weights,
-                    Frozen: Cyclic?.Frozen)).ToArray();
+                    Frozen: Cyclic?.Frozen)).ToArray());
             Slots = Array.ConvertAll(Edges, edge => edge.Slot);
         }
 
         public void ResolveWeights()
         {
-            if (Terminal) return;
+            if (Terminal || Effect != null) return;
             if (CreateOffset != null)
             {
                 Offset ??= CreateOffset();
@@ -492,6 +494,8 @@ public sealed partial class BlenderPlayer
     internal Skeleton Rig => rig;
     internal hkbGenerator? SavedRoot { get; private init; }
     internal GraphClock Sync => root.Sync;
+    internal GeneratorEffect? Effect => root.Effect;
+    internal Action<MotionClip>? Resetting { get; init; }
     internal Node MovementRoot => root.Mirror ?? root;
     public IEnumerable<BlenderParents> ActiveParents => active.Select(node =>
         new BlenderParents(node.Index, node.References, node.DeltaParent?.Index, node.EventParent?.Index,
@@ -645,18 +649,29 @@ public sealed partial class BlenderPlayer
         Skeleton? characterRig = null, SequenceService? sequences = null, ClipRates? rates = null,
         SynchronizedService? synchronized = null, Queue<GraphEvent>? queue = null,
         Dictionary<BSSynchronizedClipGenerator, SynchronizedProgress>? inPlaceProgress = null,
-        hkbStateMachine? targetMachine = null)
+        hkbStateMachine? targetMachine = null, GeneratorEffect? effect = null, Action<MotionClip>? resetting = null)
     {
-        if (!IsTree(root))
+        if (!IsTree(root) && effect == null)
             throw new NotSupportedException($"Unsupported live tree root: {root.m_name}.");
         var visit = new SavedVisit(resolve, variables)
         {
-            Ragdoll = ragdoll, Properties = properties, Links = links, Create = create, Target = targetMachine,
+            Ragdoll = ragdoll, Properties = properties, Links = links, Create = create, Target = targetMachine, Effect = effect,
             Entry = entry, WithModifiers = modifiers != null, OffsetBinding = offsetBinding, Sequences = sequences,
             Rates = rates, Synchronized = synchronized, Queue = queue, InPlaceProgress = inPlaceProgress
         };
         var top = visit.Compile(root);
         var machines = visit.Machines;
+        if (effect != null)
+        {
+            if (owner == null || top.Children[0] is not Leaf source || source.Clip != owner.DirectClip ||
+                top.Children[2] is not Leaf || machines.Count != 0 || owner.Borrowed)
+                throw new NotSupportedException("Generator transitions require direct clip endpoints and a machine-free transition generator.");
+            source.Clock = owner.DestinationClock!;
+            source.Rate = owner.ActiveControls.Single().Rate;
+            source.Active = true;
+            source.Delta = owner.LastDelta;
+            effect.Activate(node => node == effect.Source, owner.DefaultEvents);
+        }
         if (owner is { ActiveTransitions: 0, DestinationTree: { } old } && TransfersMachine(old, root))
         {
             // Same saved machine, possibly a different descriptor index.
@@ -679,6 +694,7 @@ public sealed partial class BlenderPlayer
         return new(top, modifiers, machines.ToArray(), owner, transfer, characterRig ?? owner?.Rig)
         {
             SavedRoot = root,
+            Resetting = resetting,
             NestedArm = machines.Find(a => ReferenceEquals(a.Saved, targetMachine))
         };
     }
@@ -828,13 +844,17 @@ public sealed partial class BlenderPlayer
 
     internal void SetSuppression(bool suppressed)
     {
-        foreach (var node in active)
+        for (int i = active.Count - 1; i >= 0; i--)
         {
+            var node = active[i];
             var record = node.Mirror ?? node;
-            record.Suppressed = suppressed;
+            // Descendants follow this path's event parent, including a
+            // mirrored parent whose live record is in another tree.
+            node.Suppressed = suppressed || node.EdgeSuppressed || node.EventParent?.Suppressed == true;
+            record.Suppressed = node.Suppressed;
             // An unshared wrapper keeps its own suppression even when its
             // clip's last parent is on the other side of the effect.
-            if (record is Leaf leaf) (leaf.Alias ?? leaf).CueSuppressed = suppressed;
+            if (record is Leaf leaf) (leaf.Alias ?? leaf).CueSuppressed = record.Suppressed;
         }
     }
 
@@ -864,7 +884,7 @@ public sealed partial class BlenderPlayer
                     // B03820 aliases the clock, but B03600 doesn't mark the
                     // arm synchronized. AD0FF6 passes the selector step through.
                     // B04CAC freezes the children on the previous sync pass.
-                    child.Step = zeroGraphStep || b.Frozen ? 0 : child.SynchronizedEdge
+                    child.Step = zeroGraphStep || b.Frozen || child.ZeroDelta ? 0 : child.SynchronizedEdge
                         ? b.Sync.ChildStep(child.Sync, b.Step) : b.Step;
                 }
         }
@@ -972,7 +992,7 @@ public sealed partial class BlenderPlayer
     private void Mirror(Node node, Node owner) =>
         new ActiveVisit(this, [], [], null, copyOnly: true).Visit(node, new(null, owner));
 
-    private readonly record struct Incoming(Node? Previous, Node? Mirror);
+    private readonly record struct Incoming(Node? Previous, Node? Mirror, bool Reset = false);
 
     private sealed class ActiveVisit(BlenderPlayer tree, List<Node> next, List<BlenderOperation> order,
         SharedLeaves? shared, bool copyOnly = false) : GraphVisitor<Node, Incoming, Node>
@@ -993,6 +1013,16 @@ public sealed partial class BlenderPlayer
             }
             else
             {
+                if (path.Reset && node.Active)
+                {
+                    if (node is not Leaf leaf)
+                        throw new NotSupportedException($"Reset of a live composite generator: {node.Name}.");
+                    // AF1277 retires the previous instance before AF131E
+                    // activates it again, including during an update.
+                    tree.Resetting?.Invoke(leaf.Clip);
+                    order.Add(new(BlenderAction.Deactivate, leaf.Index));
+                    node.Active = false;
+                }
                 tree.EnterRecord(node, next, order, shared, path.Previous);
                 if (node is Branch group) group.Enumerate();
             }
@@ -1001,7 +1031,8 @@ public sealed partial class BlenderPlayer
 
         protected override Node Resolve(Node node, Incoming path, ChildEdge edge, out Incoming incoming)
         {
-            incoming = new((path.Previous as Branch)?.Children[edge.Slot], (path.Mirror as Branch)?.Children[edge.Slot]);
+            incoming = new((path.Previous as Branch)?.Children[edge.Slot], (path.Mirror as Branch)?.Children[edge.Slot],
+                path.Reset || edge.Reset);
             return ((Branch)node).Children[edge.Slot];
         }
 
@@ -1017,6 +1048,8 @@ public sealed partial class BlenderPlayer
                 node.DeltaParent = node.EventParent = null;
                 node.References = 0;
                 node.SynchronizedEdge = false;
+                node.ZeroDelta = true;
+                node.EdgeSuppressed = false;
                 next.Add(node); // AF1593, after every child
             }
             return node;
@@ -1101,6 +1134,35 @@ public sealed partial class BlenderPlayer
         }
     }
 
+    private static void Echo(GeneratorEffect effect, Node node, float seconds)
+    {
+        if (node is not Leaf { Fraction: null } leaf)
+            throw new NotSupportedException($"Expected an ordinary clip for echo: {node.Name}.");
+        effect.Echoed?.Invoke(new(leaf.Name, seconds));
+        leaf.Clock.Reenter(Reentry.Blend, seconds, leaf.Start, leaf.Rate);
+    }
+
+    private void SynchronizeEffect(Branch group, List<Node> next, List<BlenderOperation> order)
+    {
+        var effect = group.Effect!;
+        var transition = group.Children[1];
+        var target = group.Children[2];
+        if (!effect.Retired)
+            effect.Synchronize(transition.Sync, target.Sync,
+                seconds => Echo(effect, transition, seconds), seconds => Seek(target, seconds, order, next, RecordSeek));
+        group.Sync = effect.Retired ? target.Sync : transition.Sync;
+        group.Weights = new float[group.Children.Length];
+        float second = effect.Retired ? 0 : effect.SecondWeight();
+        group.Weights[group.Slots[0]] = 1 - second;
+        if (group.Slots.Length > 1) group.Weights[group.Slots[1]] = second;
+    }
+
+    internal (MotionClip Clip, ClipClock Clock, float Rate, double Speed, ClipRates? Rates) EffectDestination()
+    {
+        var leaf = (Leaf)root.Children[2];
+        return (leaf.Clip, leaf.Clock, leaf.Rate, leaf.Speed, leaf.Rates);
+    }
+
     private void SynchronizeRecord(Node node, List<Node> next, List<BlenderOperation> order)
     {
         if (node is Leaf c)
@@ -1157,7 +1219,8 @@ public sealed partial class BlenderPlayer
                         matcher.ResetConsumed();
                     }
             }
-            if (b.Wrapper != null) b.Sync = b.Children[0].Sync; // B03FA4 copies 0x50 bytes
+            if (b.Effect != null) SynchronizeEffect(b, next, order);
+            else if (b.Wrapper != null) b.Sync = b.Children[0].Sync; // B03FA4 copies 0x50 bytes
             else if (b.Cyclic != null) b.Cyclic.Synchronize(b, order, next, RecordSeek);
             else if (b.Selector != null)
             {
@@ -1335,6 +1398,14 @@ public sealed partial class BlenderPlayer
             return (new(frame.WorldFromIdentity!.Value, frame.Extracted!.Value, frame.Local, Valid: frame.Valid), player.LastDelta);
         }
         var b = (Branch)node;
+        if (b.Effect is { } effect)
+        {
+            var first = outputs[b.Children[b.Slots[0]]];
+            if (effect.Retired || effect.Stage == GeneratorEffectStage.Playing) return first;
+            var second = outputs[b.Children[b.Slots[1]]];
+            float t = effect.SecondWeight();
+            return (GeneratorBlend.BlendOutputs(first.Pose, second.Pose, t), MotionClip.Blend(first.Delta, second.Delta, t));
+        }
         if (b.Participant is { } participant)
         {
             // Finish builds diagnostic frames before the event pump can
@@ -1556,6 +1627,12 @@ public sealed partial class BlenderPlayer
             node.Copy(order);
             if (node is Branch b)
             {
+                if (b.Effect is { } effect)
+                {
+                    var target = (Leaf)b.Children[2];
+                    effect.Update(b.Step, target.Sync.Loop, seconds => Echo(effect, target, seconds));
+                    continue;
+                }
                 if (b.Participant is { } participant)
                 {
                     // BB1750 operates on the graph's actual FIFO. Keep
@@ -1665,6 +1742,8 @@ public sealed partial class BlenderPlayer
         foreach (var edge in parent.Edges)
         {
             var child = parent.Children[edge.Slot];
+            child.ZeroDelta &= edge.ZeroDelta; // AF1520–AF154A: all incoming paths must request it
+            child.EdgeSuppressed = edge.Suppressed;
             child.EventParent = parent; // AF173D
             if (!edge.Synchronized && child.DeltaParent != null) continue;
             child.DeltaParent = parent; // AF175D / AF177E

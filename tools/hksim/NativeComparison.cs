@@ -607,6 +607,8 @@ internal static class NativeComparison
                 m_toGeneratorStartTimeFraction = test.GetProperty("fraction").GetSingle()
             };
             var nodes = Enumerable.Range(0, starts?.Length ?? 4).Select(_ => new hkbClipGenerator()).ToArray();
+            bool generatorEffect = test.TryGetProperty("generator", out var generatorSpec);
+            bool preMovement = !generatorEffect || generatorSpec.TryGetProperty("before", out var pre) && pre.GetBoolean();
             if (ping) foreach (var node in nodes)
             {
                 node.m_mode = 3;
@@ -1116,7 +1118,7 @@ internal static class NativeComparison
             {
                 int index = Array.FindIndex(nodes, n => ReferenceEquals(n, node));
                 float duration = synchronized ? sync[index][0].GetSingle() : test.GetProperty("duration").GetSingle();
-                var pose = parallel || machineWrapper || reparent || sharedOverlay || syncReturn || clipReturn || referenceState || sequenceProbe != null ?
+                var pose = parallel || machineWrapper || reparent || sharedOverlay || syncReturn || clipReturn || referenceState || sequenceProbe != null || generatorEffect ?
                     new BoneTransform(index * Vector3.UnitX, Quaternion.Identity, Vector3.One) :
                     damping && trees && index % 2 == 1
                     ? new BoneTransform(Vector3.UnitX, Quaternion.Identity, Vector3.One) : BoneTransform.Identity;
@@ -1167,6 +1169,34 @@ internal static class NativeComparison
                     m_enterNotifyEvents = Notify(20 + i), m_exitNotifyEvents = Notify(30 + i)
                 }).ToArray()
             };
+            bool effectSelector = generatorEffect && generatorSpec.TryGetProperty("selector", out var selected) && selected.GetBoolean();
+            if (generatorEffect)
+            {
+                graph.m_states[1].m_generator = nodes[generatorSpec.GetProperty("destination").GetInt32()];
+                var edge = graph.m_states[0].m_transitions!.m_transitions[0];
+                if (generatorSpec.TryGetProperty("delay", out var delay) && delay.GetBoolean())
+                    edge.m_flags = (short)TransitionFlags.FLAG_DELAY_STATE_CHANGE;
+                hkbGenerator transitionGenerator = nodes[generatorSpec.GetProperty("transition").GetInt32()];
+                if (effectSelector)
+                {
+                    variables = Variables.Of(("slot", 0f));
+                    transitionGenerator = new hkbManualSelectorGenerator
+                    {
+                        m_generators = [nodes[2], nodes[3]],
+                        m_variableBindingSet = new() { m_indexOfBindingToEnable = -1,
+                            m_bindings = [new() { m_memberPath = "selectedGeneratorIndex", m_bitIndex = -1 }] }
+                    };
+                }
+                edge.m_transition = new hkbGeneratorTransitionEffect
+                {
+                    m_blendInDuration = generatorSpec.GetProperty("in").GetSingle(),
+                    m_blendOutDuration = generatorSpec.GetProperty("out").GetSingle(),
+                    m_transitionGenerator = transitionGenerator,
+                    m_syncToGeneratorStartTime = generatorSpec.GetProperty("align").GetBoolean(),
+                    m_eventMode = test.GetProperty("mode").GetSByte(),
+                    m_selfTransitionMode = test.GetProperty("reentry").GetSByte()
+                };
+            }
             if (nested)
             {
                 hkbStateMachine Inner(string name, int change, int notify, int trigger, bool fade,
@@ -2111,7 +2141,8 @@ internal static class NativeComparison
             if (deadlines) Scan();
             foreach (var frame in test.GetProperty("frames").EnumerateArray())
             {
-                if (look)
+                if (effectSelector) variables.Set(0, frame[2].GetSingle());
+                else if (look)
                 {
                     var v = frame[2][1];
                     variables.Set(0, frame[2][0].GetInt32());
@@ -2163,7 +2194,7 @@ internal static class NativeComparison
                 bool generate = look ? frame[2][4].GetSingle() == 0 :
                     damping || turn ? frame[2][3].GetSingle() == 0 :
                     parallel || sharedDrives || generateLatch || !wrappedGlobals && !wrapped;
-                var result = player.Step(frame[1].GetSingle(), frame[0].Deserialize<int[]>()!, 0,
+                var result = player.Step(frame[1].GetSingle(), frame[0].Deserialize<int[]>()!, preMovement ? 0 : null,
                     generateModifiers: generate,
                     contacts: contacts ? frame[2].EnumerateArray().Select(c =>
                         new RagdollContact(c[0].GetInt32(), c[1].GetInt32(), c[2].GetSingle())).ToArray() : null);
@@ -2171,7 +2202,7 @@ internal static class NativeComparison
                 if (deadlines) Scan();
                 bool state = player.Runtime.Current.m_stateId == row[0].GetInt32() &&
                     player.Runtime.TimeInState == row[1].GetSingle();
-                var clocks = trees || reparentTree || reparentArm ? player.ActiveClocks.Select(c => (int.Parse(c.Clip), c.Local)).ToArray() :
+                var clocks = trees || reparentTree || reparentArm || generatorEffect ? player.ActiveClocks.Select(c => (int.Parse(c.Clip), c.Local)).ToArray() :
                     result.Pose.Clocks.Reverse().Select(c => (int.Parse(c.Clip), (float)c.Local)).ToArray();
                 bool clock = clocks.SequenceEqual(row[2].EnumerateArray().Select(c => (c[0].GetInt32(), c[1].GetSingle())));
                 if (ping) check("59253 ping-pong graph", clock ? 1 : 0, 1, 0);
@@ -2200,7 +2231,8 @@ internal static class NativeComparison
                 var entered = result.Activated.Select(int.Parse).ToArray();
                 var exited = result.Deactivated.Select(int.Parse).ToArray();
                 var updates = result.ClipUpdates.Select(e => int.Parse(e.Clip)).ToArray();
-                var preVisit = changingArms ? row[14][6][0].Deserialize<int[]>()! : updates;
+                var preVisit = changingArms ? row[14][6][0].Deserialize<int[]>()! :
+                    generatorEffect ? (preMovement ? row[14][3][0].Deserialize<int[]>()! : []) : updates;
                 bool order = updates.SequenceEqual(row[8].Deserialize<int[]>()!) &&
                     preVisit.SequenceEqual(result.Entries.Select(e => int.Parse(e.Clip)));
                 var deltas = result.ClipUpdates.Select(c => c.Delta).ToArray();
@@ -2995,7 +3027,7 @@ internal static class NativeComparison
                     if (!trees && !nested) continue;
                 }
                 else if (!nested && !scalar && !bound && !controlled) check(trees ? "59259 machine tree seeks" : "59259 graph seeks", result.Seeks.Length, seekRow.GetArrayLength(), 0);
-                if (trees || nested || bound || cycle < 4)
+                if (trees || nested || bound || cycle < 4 || generatorEffect)
                 {
                     bool returning = trees && tree.TryGetProperty("returning", out _);
                     if (returning)
@@ -3025,7 +3057,7 @@ internal static class NativeComparison
                         sequenceProbe.Compare(player, row[14], check);
                         check("BAF4F0 sequence output", result.Pose.Local[0].Translation.X, row[14][2].GetSingle(), 0);
                     }
-                    string label = cloneClips ? "cloned clips" : sequenceProbe != null ? "sequence" : referenceState ? "reference state" :
+                    string label = generatorEffect ? "generator effect" : cloneClips ? "cloned clips" : sequenceProbe != null ? "sequence" : referenceState ? "reference state" :
                         clipReturn ? "wrapped clip return" : syncReturn ? "synchronized return" :
                         cycle < 4 ? "returning clip" : returning ? "returning tree" : trees && tree.TryGetProperty("sharedGroup", out _) ? "shared group" :
                         trees && tree.TryGetProperty("sharedLeaf", out _) ? "shared arm" :
@@ -3034,7 +3066,35 @@ internal static class NativeComparison
                         : nested ? "nested" : selectors != null ? "machine selector" : wrapped ? "wrapped" : "machine tree";
                     if (!nested && (!wrapped || selectors != null))
                         check($"58510 {label}", clocks.Length, row[2].GetArrayLength(), 0);
-                    var entries = player.Collect(.025f);
+                    bool visit = row[13].ValueKind != JsonValueKind.Null;
+                    var entries = visit ? player.Collect(.025f) : [];
+                    if (generatorEffect)
+                    {
+                        var observed = row[14];
+                        var echoes = observed[2].EnumerateArray().Where(o => o[0].GetString() == "echo")
+                            .Select(o => new ClipEcho(o[1].ToString(), BitConverter.UInt32BitsToSingle(o[2].GetUInt32()))).ToArray();
+                        if (!result.GeneratorEchoes.SequenceEqual(echoes))
+                            throw new InvalidDataException($"Generator effect {generatorSpec}, step {i}: echo requests.");
+                        check("ACE230 generator echoes", result.GeneratorEchoes.Length, echoes.Length, 0);
+                        if (!entries.Select(e => int.Parse(e.Clip)).SequenceEqual(observed[1].Deserialize<int[]>()!))
+                            throw new InvalidDataException($"Generator effect {generatorSpec}, step {i}: movement order.");
+                        check("B29E00 generator output", result.Pose.Local[0].Translation.X, observed[0].GetSingle(), 0);
+                        var generated = observed[2].EnumerateArray().Where(o => o[0].GetString() == "generate").ToArray();
+                        if (generated.Length != player.Runtime.ActiveCount)
+                            throw new InvalidDataException($"Generator effect {generatorSpec}, step {i}: generation count.");
+                        if (generated.Length != 0)
+                        {
+                            var observedState = generated.Single();
+                            check("B1CDD0 generator duration", BitConverter.SingleToUInt32Bits(player.Runtime.ActiveDurations.Single()),
+                                observedState[2].GetUInt32(), 0);
+                            var intervals = player.Runtime.GeneratorDurations!.Value;
+                            check("B1CDD0 generator blend-in", BitConverter.SingleToUInt32Bits(intervals.In), observedState[3].GetUInt32(), 0);
+                            check("B1CDD0 generator blend-out", BitConverter.SingleToUInt32Bits(intervals.Out), observedState[4].GetUInt32(), 0);
+                            check("B1C9B0 generator stage", (int)player.Runtime.GeneratorStage!.Value, observedState[10].GetInt32(), 0);
+                            check("B1D080 generator target", (int)player.Runtime.GeneratorTarget!.Value, observedState[5].GetInt32(), 0);
+                        }
+                        if (!visit) continue;
+                    }
                     if (changingArms && !entries.Select(e => int.Parse(e.Clip)).SequenceEqual(row[14][6][1].Deserialize<int[]>()!))
                         throw new InvalidDataException($"Graph step {i}, tree {tree}: movement visitor order.");
                     if (entries.Length != row[13].GetArrayLength())
@@ -15654,6 +15714,7 @@ internal static class NativeComparison
         Graphs(data.GetProperty("controlTriples"), rig, Check);
         Graphs(data.GetProperty("timedWrappers"), rig, Check);
         Graphs(data.GetProperty("wrapperPaths"), rig, Check);
+        Graphs(data.GetProperty("generatorEffects"), rig, Check);
         Graphs(data.GetProperty("parentCuts"), rig, Check);
         Graphs(data.GetProperty("parentReturns"), rig, Check);
         Graphs(data.GetProperty("parentExchanges"), rig, Check);
@@ -16928,7 +16989,7 @@ internal static class NativeComparison
         Console.WriteLine($"PE {data.GetProperty("sha256")}");
         foreach (var (key, stat) in stats)
             Console.WriteLine($"{key}: {stat.Count} comparisons, peak error {stat.Peak:G6}");
-        return stats.Count == (stock ? 1371 : 1347) && stats.All(s => s.Value.Count > 0 &&
+        return stats.Count == (stock ? 1381 : 1357) && stats.All(s => s.Value.Count > 0 &&
             (s.Key.StartsWith("65237 ", StringComparison.Ordinal) ? s.Value.Peak == 0 :
                 s.Value.Peak < (s.Key == "composed clocks" ? 1e-5 : 2e-6))) ? 0 : 1;
     }

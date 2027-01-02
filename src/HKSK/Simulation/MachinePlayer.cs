@@ -34,6 +34,7 @@ public readonly record struct ChildDispatch(string Machine, int? TargetState, st
 }
 public readonly record struct ClipUpdate(string Clip, float Delta);
 public readonly record struct ClipSeek(string Clip, float SyncSeconds);
+public readonly record struct ClipEcho(string Clip, float Seconds);
 public readonly record struct MachineWrite(string Machine, ModifierPass Pass, string Member, string Variable, int Value);
 
 /// <summary>Movement entries are collected after the first pass, before advancing the clocks.</summary>
@@ -50,6 +51,7 @@ public sealed record MachineFrame(PoseFrame Pose, PlayingClip[] Entries, Dispatc
     /// <summary>Actual update order, including children retired before the final snapshot.</summary>
     public ClipUpdate[] ClipUpdates { get; init; } = [];
     public ClipSeek[] Seeks { get; init; } = [];
+    public ClipEcho[] GeneratorEchoes { get; init; } = [];
     public TimerUpdate[] Timers { get; init; } = [];
     public ModifierWrite[] Writes { get; init; } = [];
     public MachineWrite[] MachineWrites { get; init; } = [];
@@ -120,6 +122,7 @@ public sealed class MachinePlayer
     private readonly GraphEvents events;
     private readonly MotionPlayer player;
     private readonly List<string> activated = [], deactivated = [];
+    private readonly List<ClipEcho> generatorEchoes = [];
     private readonly List<ClipSeek> seeks = [];
     private readonly List<TimerUpdate> timers = [];
     private readonly List<ModifierWrite> writes = [];
@@ -302,6 +305,14 @@ public sealed class MachinePlayer
         (entering ? activated : deactivated).Add(clip.Name);
     }
 
+    private void Resetting(MotionClip clip)
+    {
+        // The old record has already updated. Only an explicit reset edge
+        // permits reactivation during this pass, not an ordinary handoff.
+        updating.Remove(clip);
+        Activation(clip, false);
+    }
+
     private NestedMachine CreateNested(hkbStateMachine machine, int? entry, NestedMachine.Published? published = null,
         NestedMachine.ForcedEntry? below = null, NestedMachine.Lookup? reuse = null)
     {
@@ -387,14 +398,16 @@ public sealed class MachinePlayer
     }
 
     private BlenderPlayer Tree(hkbGenerator group, NestedMachine.Factory create, int? entry, hkbStateMachine? target,
-        MotionPlayer? owner = null)
+        MotionPlayer? owner = null, GeneratorEffect? effect = null)
     {
         // AF10B0 visits the retained first arm before the second clip.
         // Commit simultaneous child transitions in that same order.
         if (owner is { PendingChildren: true, ActiveTransitions: 0, DestinationTree: { } old } &&
             BlenderPlayer.TransfersMachine(old, group))
             owner.RebuildChildren(player);
-        return BlenderPlayer.FromState(group, links?.Of(group).Words ?? variables, c => Resolve(c, resolveLeaf), ragdoll, create, entry,
+        if (effect != null) effect.Echoed = generatorEchoes.Add;
+        return BlenderPlayer.FromState(group, links?.Of(group).Words ?? variables, c => Resolve(c,
+            effect?.Destination == c ? resolve : resolveLeaf), ragdoll, create, entry,
             (wrapper, rig) =>
             {
                 // The tree visits nested wrappers individually, child first.
@@ -405,7 +418,7 @@ public sealed class MachinePlayer
                     throw new NotSupportedException($"Shared active modifiers on {wrapper.m_name}.");
                 return modifiers;
             }, owner, modifierContext.Cloned ? modifierContext.Properties : null, links, offsetBinding,
-            characterRig ?? player?.Rig, sequences, inPlaceRates, Synchronized, queue, inPlaceProgress, target);
+            characterRig ?? player?.Rig, sequences, inPlaceRates, Synchronized, queue, inPlaceProgress, target, effect, Resetting);
     }
 
     private MotionClip Resolve(hkbClipGenerator clip, Func<hkbClipGenerator, MotionClip> read)
@@ -430,6 +443,12 @@ public sealed class MachinePlayer
         var fade = Runtime.StartedFade;
         if (sharedClock.HasValue)
             throw new NotSupportedException("Cannot interrupt a shared generator before its first update.");
+        if (Runtime.StartedGenerator is { } effect)
+        {
+            player.BeginEffect(effect, Tree, CreateNested);
+            peak = Math.Max(peak, Runtime.ActiveCount);
+            return;
+        }
         var state = states[edge.m_toStateId];
         var saved = MachineRuntime.Playback(state);
         var generator = BehaviorLinks.Generator(saved, links);
@@ -508,6 +527,8 @@ public sealed class MachinePlayer
             int entry = route.Edge.m_toStateId;
             deferredEntries[owner] = entry;
             var started = Runtime.EnterGlobal(route.Owner.ParentState, entry, route.Edge);
+            if (Runtime.StartedGenerator != null)
+                throw new NotSupportedException("Competing global generator transitions.");
             // The outgoing machine belongs to the previous state. A second
             // transition must not cascade through it after a first cut.
             Runtime.Nested = null;
@@ -683,6 +704,7 @@ public sealed class MachinePlayer
         activated.Clear();
         deactivated.Clear();
         seeks.Clear();
+        generatorEchoes.Clear();
         timers.Clear();
         writes.Clear();
         modifierContext.MachineWrites.Clear();
@@ -778,6 +800,7 @@ public sealed class MachinePlayer
             PendingEvents = pending,
             WrapperPasses = passes, WrapperExports = exports, DiscardedEvents = discarded,
             ClipUpdates = updates.ToArray(), EffectSteps = effectSteps, Seeks = seeks.ToArray(),
+            GeneratorEchoes = generatorEchoes.ToArray(),
             Timers = timers.ToArray(), Writes = writes.ToArray(), ModifierEvents = modifierEvents.ToArray(),
             MachineWrites = modifierContext.MachineWrites.ToArray(),
             Expressions = expressions.ToArray(), Signals = modifierContext.Signals.ToArray(),

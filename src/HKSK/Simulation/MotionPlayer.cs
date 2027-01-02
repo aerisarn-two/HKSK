@@ -274,7 +274,7 @@ public sealed class MotionPlayer : IMovementNode
     public Skeleton Rig { get; }
     public double Time { get; private set; }
     public BoneTransform LastDelta { get; private set; } = BoneTransform.Identity;
-    public int ActiveTransitions => layers.Count - 1;
+    public int ActiveTransitions => layers is [{ Tree.Effect: not null }] ? 1 : layers.Count - 1;
     internal MotionClip? Destination => layers[^1].Leaf;
     internal BlenderPlayer? DestinationTree => layers[^1].Tree;
     internal IEnumerable<BlenderParents[]> ActiveTreeParents => layers.AsEnumerable().Reverse()
@@ -834,6 +834,27 @@ public sealed class MotionPlayer : IMovementNode
         if (fade.Reentry == Reentry.Reset) ActivationChanged?.Invoke(clip, true);
         source.Time = clock.Local;
         return fade.Reentry == Reentry.Reset ? Published() : before;
+    }
+
+    internal void BeginEffect(GeneratorEffect effect, NestedMachine.TreeFactory compile, NestedMachine.Factory create)
+    {
+        if (DirectClip is not { } previous || Borrowed ||
+            effect.Destination is not hkbClipGenerator destination ||
+            (PlaybackMode)destination.m_mode is not (PlaybackMode.MODE_SINGLE_PLAY or PlaybackMode.MODE_LOOPING) ||
+            destination.m_variableBindingSet?.m_bindings.Count > 0)
+            throw new NotSupportedException("Generator transitions require unbound direct clip endpoints.");
+        var tree = compile(effect.Saved, create, null, null, this, effect);
+        layers[0] = new(null, 0, tree);
+        foreach (var clip in tree.ActiveClips)
+            if (clip != previous) ActivationChanged?.Invoke(clip, true);
+        if (!tree.ActiveClips.Contains(previous)) ActivationChanged?.Invoke(previous, false);
+        foreach (var (clip, seconds) in tree.ControlSeeks) Seeked?.Invoke(clip, seconds);
+    }
+
+    private void EndEffect(BlenderPlayer tree)
+    {
+        var (clip, clock, rate, speed, rates) = tree.EffectDestination();
+        layers[0] = new(clip, clock.Local) { Clock = clock, Rate = rate, Speed = speed, Rates = rates };
     }
 
     internal void Transition(MotionClip destination, Fade? fade, StateModifiers? modifiers, int? targetState,
@@ -1970,7 +1991,7 @@ public sealed class MotionPlayer : IMovementNode
         if (layers[0].RepeatedClip && layers[1].Nested != null)
             clipSteps[layers.IndexOf(layers[0].RepeatedBy!)] = propagated;
         Weights(effectSteps);
-        Span<ActiveEffect> effects = stackalloc ActiveEffect[ActiveTransitions];
+        Span<ActiveEffect> effects = stackalloc ActiveEffect[layers.Count - 1];
         for (int i = 1; i < layers.Count; i++)
         {
             var l = layers[i];
@@ -2018,6 +2039,7 @@ public sealed class MotionPlayer : IMovementNode
             if (layer.Nested is { } nested) step = nested.MapReferenceStep(step, zeroGraphStep);
             layer.SeekClocks = null;
             clipSteps[i] = step;
+            if (layer.Tree?.Effect != null) effectSteps[0] = step;
             // AF175D retains the synchronized modifier edge as +78, even
             // though the direct destination enumerates the shared tree first.
             if (layer.UnwrappedBy != null)
@@ -2182,6 +2204,7 @@ public sealed class MotionPlayer : IMovementNode
         }
         LastDelta = delta;
         root = MotionClip.Matrix(delta) * root;
+        if (layers[0].Tree is { Effect.Retired: true } completed && !retiringBranch) EndEffect(completed);
         // The entire child will leave during the parent rebuild. Keep
         // the previous active order, including any retiring child effects.
         if (retiringBranch) return Snapshot(events);

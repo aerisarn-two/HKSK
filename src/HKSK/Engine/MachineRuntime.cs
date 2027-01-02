@@ -60,10 +60,11 @@ public sealed class MachineRuntime
         throw new NotSupportedException($"Unsupported condition on event {edge.m_eventId}.");
     }
 
-    private sealed class Playing(Edge edge, bool returning, int source, Fade fade)
+    private sealed class Playing(Edge edge, bool returning, int source, Fade? fade, GeneratorEffect? generator = null)
     {
         public readonly Edge Edge = edge;
-        public readonly Fade Fade = fade;
+        public readonly Fade? Fade = fade;
+        public readonly GeneratorEffect? Generator = generator;
         public readonly bool Returning = returning;
         public int Source = source;
         public float Age;
@@ -104,11 +105,16 @@ public sealed class MachineRuntime
     public IEnumerable<int> PendingTargets => pending.Select(c => c.Edge.m_toStateId);
     public int ActiveCount => active.Count;
     public IEnumerable<int> ActiveTargets => active.Select(p => p.Edge.m_toStateId);
-    public IEnumerable<float> ActiveAges => active.Select(p => p.Age);
-    public IEnumerable<float> ActiveDurations => active.Select(p => p.Fade.CurrentSeconds);
-    public IEnumerable<float> ActiveStartFractions => active.Select(p => p.Fade.CurrentFraction);
-    public IEnumerable<float> ActiveRemaining => active.Select(p => p.Fade.Remaining(p.Age));
+    public IEnumerable<float> ActiveAges => active.Select(p => p.Generator?.Age ?? p.Age);
+    public IEnumerable<float> ActiveDurations => active.Select(p => p.Generator?.Duration ?? p.Fade!.CurrentSeconds);
+    public IEnumerable<float> ActiveStartFractions => active.Select(p => p.Fade?.CurrentFraction ?? 0);
+    public IEnumerable<float> ActiveRemaining => active.Select(p => p.Generator?.Remaining ?? p.Fade!.Remaining(p.Age));
     internal Fade? StartedFade => active.LastOrDefault()?.Fade;
+    internal GeneratorEffect? StartedGenerator => active.LastOrDefault()?.Generator;
+    public GeneratorEffectStage? GeneratorStage => StartedGenerator?.Stage;
+    public ToGeneratorState? GeneratorTarget => StartedGenerator?.Target;
+    public (float In, float Out)? GeneratorDurations => StartedGenerator is { } generator
+        ? (generator.BlendInTime, generator.BlendOutTime) : null;
     public bool TryDequeueEvent(out GraphEvent item) => notifications.Queue.TryDequeue(out item);
     public bool TryDequeue(out int eventId)
     {
@@ -282,6 +288,17 @@ public sealed class MachineRuntime
     private void ValidateEffect(hkbTransitionEffect? effect, bool graphClocks)
     {
         if (effect == null) return;
+        if (effect is hkbGeneratorTransitionEffect generator)
+        {
+            if (!graphClocks || generator.m_transitionGenerator == null ||
+                generator.m_variableBindingSet?.m_bindings.Count > 0 ||
+                !float.IsFinite(generator.m_blendInDuration) || generator.m_blendInDuration < 0 ||
+                !float.IsFinite(generator.m_blendOutDuration) || generator.m_blendOutDuration < 0 ||
+                !Enum.IsDefined((Reentry)generator.m_selfTransitionMode) ||
+                !Enum.IsDefined((TransitionEvents)generator.m_eventMode))
+                throw new NotSupportedException($"Expected an unbound generator effect with graph clocks: {effect.m_name}.");
+            return;
+        }
         if (effect is not hkbBlendingTransitionEffect blend ||
             !float.IsFinite(blend.m_duration) || blend.m_duration < 0)
             throw new NotSupportedException($"Expected a blending effect: {effect.m_name}");
@@ -508,8 +525,16 @@ public sealed class MachineRuntime
     private Edge Start(Candidate candidate)
     {
         var e = candidate.Edge;
+        if (StartedGenerator != null || e.m_transition is hkbGeneratorTransitionEffect && active.Count != 0)
+            throw new NotSupportedException("Interrupting a live generator transition.");
         Sync(e.m_toStateId);
         if (e.m_transition == null) Retire(active.Count);
+        else if (e.m_transition is hkbGeneratorTransitionEffect generator)
+        {
+            var source = Playback(Current) ?? throw new InvalidDataException("Missing generator transition source.");
+            var target = Playback(states[e.m_toStateId]) ?? throw new InvalidDataException("Missing generator transition target.");
+            active.Add(new(e, candidate.Returning, Current.m_stateId, null, new(generator, source, target)));
+        }
         else
         {
             if (active.Count == machine.m_maxSimultaneousTransitions)
@@ -543,6 +568,7 @@ public sealed class MachineRuntime
         var last = active[count - 1];
         if (count < active.Count) active[count].Source = last.Edge.m_toStateId;
         else if (Has(last.Edge, FLAG_DELAY_STATE_CHANGE)) Enter(states[last.Edge.m_toStateId], last.Returning);
+        for (int i = 0; i < count; i++) active[i].Generator?.Retire();
         active.RemoveRange(0, count);
         changed = true;
     }
@@ -550,7 +576,7 @@ public sealed class MachineRuntime
     /// <summary>Advance by one step. A newly initiated delayed edge starts at age zero.</summary>
     public Edge? Update(float dt)
     {
-        if (active.Any(p => p.Fade.Timing == Timing.Markers))
+        if (active.Any(p => p.Generator != null || p.Fade?.Timing == Timing.Markers))
             throw new NotSupportedException("A synchronized effect requires MachinePlayer clock propagation.");
         return Update(dt, []);
     }
@@ -564,10 +590,16 @@ public sealed class MachineRuntime
         {
             var p = active[i];
             int target = p.Edge.m_toStateId;
+            if (p.Generator is { } generator)
+            {
+                // AF88C0 asks slot +E0 after B1C9B0 updated the live record.
+                effects[i] = new(target, generator.Done);
+                continue;
+            }
             float effectStep = effectSteps.IsEmpty ? dt : effectSteps[i];
             // B1C0DA decrements the previous publication. B1BA56 tests it
             // before B1C1E9 installs the newly copied duration minus age.
-            float remaining = p.Fade.Remaining(p.Age) - effectStep;
+            float remaining = p.Fade!.Remaining(p.Age) - effectStep;
             p.Fade.Live?.Copy();
             p.Age += effectStep;
             bool shared = i == 0 && ReferenceEquals(Playback(states[p.Source]), Playback(states[target]));
