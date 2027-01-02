@@ -522,6 +522,8 @@ public sealed class MotionPlayer
         .SelectMany(l => l.Borrowed ? [] : l.Tree?.Matches ?? l.Nested?.Player.Matches ?? []);
     internal IEnumerable<CyclicState> CyclicTransitions => layers.AsEnumerable().Reverse()
         .SelectMany(l => l.Borrowed ? [] : l.Tree?.CyclicTransitions ?? l.Nested?.Player.CyclicTransitions ?? []);
+    internal IEnumerable<SequenceState> Sequences => layers.AsEnumerable().Reverse()
+        .SelectMany(l => l.Borrowed ? [] : l.Tree?.Sequences ?? l.Nested?.Player.Sequences ?? []);
 
     // The newest wrapper discovers the list first. AF1732 overwrites its
     // suppression bit on each subsequent visit, including the oldest source.

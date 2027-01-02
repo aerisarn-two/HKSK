@@ -1,0 +1,14 @@
+{
+  "frames": 40,
+  "controllers": {
+    "stage1": { "end": 1, "keys": [
+      { "time": 0, "text": "SoundPlay.QSTFalmerBossCeilingDrop" },
+      { "time": 0.125, "text": "stage2" }
+    ] },
+    "stage2": { "end": 1, "keys": [
+      { "time": 0, "text": "SoundPlay.example.object" },
+      { "time": 0.25, "text": "stage3" }
+    ] },
+    "stage3": { "end": 1 }
+  }
+}

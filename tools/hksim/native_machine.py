@@ -289,10 +289,10 @@ def graph_steps(native, cues, frames, starts=None, loop=True, rate=1, markers=()
                 seconds=0, mode=0, fraction=0, sync=None, flags=None, capacity=3, reentry=0, tree=None,
                 modifiers=None, nested=None, direct=None, trims=None, enforced=None, ping_pong=None, overlays=None,
                 trace_modes=False, cycle=4, payloads=None, foot_writers=None, horizons=False, powered=None,
-                reference=None):
+                reference=None, sequence=None):
     """65200 -> 58510. Direct clips or trees with up to six leaves."""
     edges = [(i, (i+1) % cycle, 1, 0, 0, -1, -1, -1, -1, -1) for i in range(4)]
-    if not seconds and not reference and not (tree and tree.get("stayOnEntry")):
+    if not seconds and not reference and not sequence and not (tree and tree.get("stayOnEntry")):
         edges += [(1, 3, 21, 0, 0, -1, -1, -1, -1, -1)]
     tracks = Tracks(native, [IDENTITY]*(4 if overlays else 1))
     probe = None
@@ -472,6 +472,14 @@ def graph_steps(native, cues, frames, starts=None, loop=True, rate=1, markers=()
         states[1] = group
         probe = TreePoseJob(native, graph, tracks)
         probe.clockless = True
+    if sequence:
+        from native_sequence import SequenceJob
+        from native_blender import bind_reals
+        put(SM + 0x7c, "i", -1)
+        states = clips.copy()
+        states[1] = 0x13b710
+        words, _ = bind_reals(put, graph, [states[1]], [[0x54]], 0x13f300)
+        probe = SequenceJob(native, graph, tracks, states[1], sequence)
     for i, node in enumerate(states):
         put(0x138558 + 128*i, "Q", node)
     graph_nodes(native, graph, [states[0], SM], clips, starts, loop, sync or
@@ -546,6 +554,8 @@ def graph_steps(native, cues, frames, starts=None, loop=True, rate=1, markers=()
         result["payloads"] = payloads
     if reference:
         result["reference"] = reference
+    if sequence:
+        result["sequence"] = sequence
     return result | dict(
         cues=cues, frames=frames, starts=starts, loop=loop, rate=rate, markers=markers, duration=duration,
         seconds=seconds, mode=mode, fraction=fraction, sync=sync, flags=flags, capacity=capacity, reentry=reentry,

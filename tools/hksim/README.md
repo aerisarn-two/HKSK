@@ -306,6 +306,52 @@ one-epsilon ranges select zero percent.
 These are different denominators. Do not convert counts of comparisons,
 loaded graphs, classes or completed startups into a completion percentage.
 
+### Object graphs and Gamebryo sequences
+
+```sh
+objects="$meshes/dlc01/sharedbehaviors"
+dotnet "$sim" --play-sequences "$objects/stagesnoloopssound/behaviors/behavior.hkx" \
+  tools/hksim/cases/object-stages.json > stages.json
+dotnet "$sim" --play-sequences "$objects/blendbetweenstatesvariables/behaviors/behavior.hkx" \
+  tools/hksim/cases/object-blend.json > blend.json
+```
+
+These are real behaviors with **supplied** controller intervals and text
+keys. The player uses a one-bone character, no actor cache and the Skyrim
+wrapper pump. It needs a separate animation binding if a skeletal clip is
+reached. `controllers` maps sequence names to `end`, optional `start`
+(0), `frequency` (1), `loop` (false) and ordered `keys` (`time`, `text`).
+Omit a name to simulate failed lookup. Optional `variables`, `variableFrames`
+and `events` apply before zero-based updates at `hz` (30 by default).
+The trace records controller callbacks, active clocks and queued deliveries
+by pass. No Ni scene graph is rendered.
+
+`54CAD0` resolves the whole text first, then the prefix before the first
+period, with the remaining text as payload. Unknown keys are ignored.
+The stages example delivers the complete dotted `SoundPlay` name on
+frame 0, changes state at 3 and 11, and sends `example.object` as a
+payload at 4. In the blend example the two controller weights first
+change to 0.97 and 0.03 at frame 5, one update after the input change.
+
+Pass a `SequenceService` to the graph player for `BGSGamebryoSequenceGenerator`.
+`Unavailable` represents a missing singleton. An omitted service is an
+unsupplied dependency. `BAF630` defers lookup to `BAF650` after advancing
+time. `54CA40` samples unwrapped time with the clamped `BAFA60` weight;
+looping affects key delivery only. The period is `(end-start)/frequency`.
+Each interval compares its two float32 endpoints once, preserving key
+storage order across a wrap. `BAF930` stops a bound controller on retirement.
+`BAF4F0` copies character world and clears the local validity bits. A
+sequence supplies neither a dense reference pose nor a movement entry.
+
+`native_sequence.py` runs 112 cut/fade schedules on 1.7.104, including
+all three percent modes, missing controllers, a missing service, looping,
+event masks and unsorted keys. Controller lookup, resolved keys, external
+sampling and stop are supplied; Skyrim executes the generator, weight and
+duration calculations, queue insertion and parent generation. Comparisons
+cover 4,032 frames, 1,800 controller samples and 1,140 delivered key events.
+This does not verify scene-controller lookup, NIF interpolation or shared
+controller ownership across overlapping activations.
+
 ### HLE stream differential
 
 ```sh

@@ -28,6 +28,35 @@ public sealed class MachineRuntimeTests
     };
 
     [Fact]
+    public void ObjectSequencePublishesDistinctKeyPayloadsAndStopsWhenItsStateRetires()
+    {
+        var rig = new Skeleton { Name = "object", Bones = [new Bone("root", -1, BoneTransform.Identity)] };
+        var graph = Machine(new Edge { m_eventId = 2, m_toStateId = 1 });
+        graph.m_states[0].m_generator = new BGSGamebryoSequenceGenerator { m_name = "object", m_pSequence = "open" };
+        graph.m_states[1].m_generator = new hkbReferencePoseGenerator();
+        int opens = 0, stops = 0;
+        SequenceService service = new((name, delta) =>
+        {
+            Assert.Equal("open", name);
+            Assert.Equal(0, delta);
+            opens++;
+            return new(0, 1, 1, true,
+                [new(0, "1"), new(0, "1"), new(0, "1", ""), new(0, "1", ""), new(.125f, "2")],
+                Stop: () => stops++);
+        });
+        var player = new MachinePlayer(graph, Variables.Empty, _ => throw new InvalidOperationException(), int.Parse,
+            activation: GraphActivation.Skyrim, characterRig: rig, sequences: service);
+        Assert.True(Assert.Single(player.Sequences).Delayed);
+        Assert.Empty(player.StepWrapper(0).WrapperPasses);
+        var batch = Assert.Single(player.StepWrapper(.125f).WrapperPasses);
+        Assert.Equal(new string?[] { null, "", "" }, batch.Select(e => e.Payload));
+        Assert.Equal(0, stops);
+        Assert.Equal(1, player.StepWrapper(.125f).WrapperPasses[0][0].TargetState);
+        Assert.Empty(player.Sequences);
+        Assert.Equal((1, 1), (opens, stops));
+    }
+
+    [Fact]
     public void EmbeddedMotionComposesWithTheAbsoluteCharacterFrameOnlyOnGeneration()
     {
         var rig = new Skeleton { Name = "test", Bones = [new Bone("root", -1, BoneTransform.Identity)] };

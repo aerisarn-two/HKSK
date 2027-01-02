@@ -1,0 +1,11 @@
+{
+  "frames": 60,
+  "controllers": {
+    "partA": { "end": 1, "loop": true },
+    "partB": { "end": 1, "loop": true }
+  },
+  "variableFrames": {
+    "4": { "fToggleBlend": 1 },
+    "34": { "fToggleBlend": 0 }
+  }
+}

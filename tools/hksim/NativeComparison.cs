@@ -392,6 +392,39 @@ internal static class NativeComparison
         return (loop.ValueKind == JsonValueKind.Array ? loop[index] : loop).GetBoolean();
     }
 
+    private sealed class SequenceProbe(JsonElement spec)
+    {
+        private readonly List<(string Call, float Time, float Weight)> calls = [];
+        public SequenceService Service => spec.GetProperty("service").GetBoolean()
+            ? new(Open) : SequenceService.Unavailable;
+
+        private SequenceBinding? Open(string name, float delta)
+        {
+            if (name != "open") throw new InvalidDataException(name);
+            calls.Add(("open", delta, 0));
+            if (!spec.GetProperty("found").GetBoolean()) return null;
+            return new(.125f, .875f, spec.GetProperty("rate").GetSingle(), spec.GetProperty("loop").GetBoolean(),
+                spec.GetProperty("keys").EnumerateArray().Select(k => new SequenceKey(k[0].GetSingle(), k[1].ToString())).ToArray(),
+                (time, weight) => calls.Add(("sample", time, weight)), () => calls.Add(("stop", 0, 0)));
+        }
+
+        public void Compare(MachinePlayer player, JsonElement row, Action<string, double, double, double> check)
+        {
+            var live = player.Sequences.ToArray();
+            var nativeCalls = row[3].EnumerateArray();
+            var expected = nativeCalls.Where(c => c[0].GetString() != "generate").Select(c => (c[0].GetString()!,
+                c.GetArrayLength() > 1 ? c[1].GetSingle() : 0, c.GetArrayLength() > 2 ? c[2].GetSingle() : 0));
+            if (!calls.SequenceEqual(expected) || live.Length != nativeCalls.Count(c => c[0].GetString() == "generate") ||
+                live.Length > 1 || live.Length == 1 &&
+                (live[0].Time != row[0].GetSingle() || live[0].Delayed != row[1].GetBoolean() ||
+                 live[0].Bound != spec.GetProperty("found").GetBoolean()))
+                throw new InvalidDataException($"Sequence calls {string.Join(", ", calls)} vs {row}.");
+            foreach (var (actual, native) in calls.Zip(expected))
+                if (actual.Call == "sample") check("54CA40 sequence weight", actual.Weight, native.Item3, 0);
+            calls.Clear();
+        }
+    }
+
     private static void Graphs(JsonElement cases, Skeleton rig, Action<string, double, double, double> check,
         SpeedProjectBlock? speedBlock = null)
     {
@@ -438,6 +471,19 @@ internal static class NativeComparison
             }
             var variables = Variables.Empty;
             hkbGenerator[] states = nodes;
+            SequenceProbe? sequenceProbe = null;
+            if (test.TryGetProperty("sequence", out var sequenceSpec))
+            {
+                sequenceProbe = new(sequenceSpec);
+                variables = Variables.Of(("percent", 0f));
+                states = [.. nodes];
+                states[1] = new BGSGamebryoSequenceGenerator
+                {
+                    m_name = "sequence", m_pSequence = "open", m_eBlendModeFunction = sequenceSpec.GetProperty("mode").GetSByte(),
+                    m_fPercent = 1, m_variableBindingSet = new() { m_indexOfBindingToEnable = -1,
+                        m_bindings = [new() { m_memberPath = "fPercent", m_bitIndex = -1 }] }
+                };
+            }
             bool referenceState = test.TryGetProperty("reference", out var referencePath);
             if (referenceState)
             {
@@ -913,7 +959,7 @@ internal static class NativeComparison
             {
                 int index = Array.FindIndex(nodes, n => ReferenceEquals(n, node));
                 float duration = synchronized ? sync[index][0].GetSingle() : test.GetProperty("duration").GetSingle();
-                var pose = parallel || machineWrapper || reparent || sharedOverlay || syncReturn || clipReturn || referenceState ?
+                var pose = parallel || machineWrapper || reparent || sharedOverlay || syncReturn || clipReturn || referenceState || sequenceProbe != null ?
                     new BoneTransform(index * Vector3.UnitX, Quaternion.Identity, Vector3.One) :
                     damping && trees && index % 2 == 1
                     ? new BoneTransform(Vector3.UnitX, Quaternion.Identity, Vector3.One) : BoneTransform.Identity;
@@ -1816,7 +1862,8 @@ internal static class NativeComparison
                     if (back.m_fromNestedStateId >= 0) back.m_flags |= 4096;
                 }
             }
-            else if (seconds == 0 && !referenceState && !(trees && tree.TryGetProperty("stayOnEntry", out var stay) && stay.GetBoolean()))
+            else if (seconds == 0 && !referenceState && sequenceProbe == null &&
+                !(trees && tree.TryGetProperty("stayOnEntry", out var stay) && stay.GetBoolean()))
                 graph.m_states[1].m_transitions!.m_transitions.Add(new() { m_eventId = 21, m_toStateId = 3 });
             bool notifications = test.TryGetProperty("payloads", out var payloads);
             if (notifications) InstallPayloads(graph, payloads);
@@ -1824,7 +1871,8 @@ internal static class NativeComparison
                 cloneModifiers: clone, speeds: speed && spec.GetProperty("speed").GetString() != "active"
                     ? new SpeedProjectBlock() : speedBlock,
                 ragdollBoneCount: sharedDrives ? 3 : null,
-                ragdollBodyMap: contacts ? spec.GetProperty("bodyMap").Deserialize<int[]>() : null, links: links);
+                ragdollBodyMap: contacts ? spec.GetProperty("bodyMap").Deserialize<int[]>() : null, links: links,
+                sequences: sequenceProbe?.Service);
             bool onceExpressions = evaluate && spec.TryGetProperty("once", out _);
             if (onceExpressions)
             {
@@ -1879,7 +1927,7 @@ internal static class NativeComparison
                 {
                     for (int j = 6; j < variables.Count; j++) variables.Set(j, frame[2][j-6].GetSingle());
                 }
-                else if (referenceState || bound || trees && !scalar && !parallel)
+                else if (referenceState || sequenceProbe != null || bound || trees && !scalar && !parallel)
                     for (int j = 0; j < variables.Count && j != armOutput; j++) variables.Set(j, frame[2][j].GetSingle());
                 else if (speed || interp || timeStep)
                 {
@@ -2731,7 +2779,13 @@ internal static class NativeComparison
                         check("65198 wrapped clip return", result.Pose.Local[0].Translation.X, row[14][6].GetSingle(), 0);
                     if (referenceState)
                         check("B05310 reference output", result.Pose.Local[0].Translation.X, row[14].GetSingle(), 0);
-                    string label = referenceState ? "reference state" : clipReturn ? "wrapped clip return" : syncReturn ? "synchronized return" :
+                    if (sequenceProbe != null)
+                    {
+                        sequenceProbe.Compare(player, row[14], check);
+                        check("BAF4F0 sequence output", result.Pose.Local[0].Translation.X, row[14][2].GetSingle(), 0);
+                    }
+                    string label = sequenceProbe != null ? "sequence" : referenceState ? "reference state" :
+                        clipReturn ? "wrapped clip return" : syncReturn ? "synchronized return" :
                         cycle < 4 ? "returning clip" : returning ? "returning tree" : trees && tree.TryGetProperty("sharedGroup", out _) ? "shared group" :
                         trees && tree.TryGetProperty("sharedLeaf", out _) ? "shared arm" :
                         trees && tree.TryGetProperty("dormant", out _) ? "dormant arm" :
@@ -15312,8 +15366,10 @@ internal static class NativeComparison
         Graphs(data.GetProperty("switchMachines"), rig, Check);
         Graphs(data.GetProperty("wrappedSwitches"), rig, Check);
         Graphs(data.GetProperty("switchClips"), rig, Check);
-        Graphs(data.GetProperty("referenceStates"), new Skeleton { Name = "reference",
-            Bones = [new Bone("root", -1, new(7 * Vector3.UnitX, Quaternion.Identity, Vector3.One))] }, Check);
+        var restRig = new Skeleton { Name = "reference",
+            Bones = [new Bone("root", -1, new(7 * Vector3.UnitX, Quaternion.Identity, Vector3.One))] };
+        Graphs(data.GetProperty("referenceStates"), restRig, Check);
+        Graphs(data.GetProperty("sequenceStates"), restRig, Check);
         ReferenceTracks(data.GetProperty("referenceTracks"), Check);
         Graphs(data.GetProperty("commonChildren"), rig, Check);
         Graphs(data.GetProperty("commonExits"), rig, Check);
@@ -16589,7 +16645,7 @@ internal static class NativeComparison
         Console.WriteLine($"PE {data.GetProperty("sha256")}");
         foreach (var (key, stat) in stats)
             Console.WriteLine($"{key}: {stat.Count} comparisons, peak error {stat.Peak:G6}");
-        return stats.Count == (stock ? 1327 : 1304) && stats.All(s => s.Value.Count > 0 &&
+        return stats.Count == (stock ? 1332 : 1309) && stats.All(s => s.Value.Count > 0 &&
             s.Value.Peak < (s.Key == "composed clocks" ? 1e-5 : 2e-6)) ? 0 : 1;
     }
 

@@ -61,6 +61,12 @@ public sealed class BlenderBindings
             }
             else Add(clip, slot, "playbackSpeed", "startTime");
         }
+        if (generator is BGSGamebryoSequenceGenerator sequence)
+        {
+            clipCopies = [];
+            Add(sequence, -1, "fPercent");
+            return;
+        }
         if (generator is BSOffsetAnimationGenerator offset)
         {
             clipCopies = [[]];
@@ -182,7 +188,7 @@ public sealed class BlenderBindings
             switch (path)
             {
                 case "referencePoseWeightThreshold": threshold = value; break;
-                case "blendParameter" or "fBlendParameter" or "fOffsetVariable": parameter = value; break;
+                case "blendParameter" or "fBlendParameter" or "fOffsetVariable" or "fPercent": parameter = value; break;
                 case "fTransitionDuration": duration = value; break;
                 case "weight": keys[child] = value; break;
                 case "worldFromModelWeight": world[child] = value; break;

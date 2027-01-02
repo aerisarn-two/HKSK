@@ -96,10 +96,12 @@ public sealed class MachinePlayer
     private readonly Func<hkbClipGenerator, MotionClip> resolveLeaf;
     private readonly Func<hkbClipGenerator, OffsetBinding>? offsetBinding;
     private readonly Skeleton? characterRig;
+    private readonly SequenceService? sequences;
     private readonly Variables variables;
     private readonly RagdollInput? ragdoll;
     public IEnumerable<MatchState> Matches => player.Matches;
     public IEnumerable<CyclicState> CyclicTransitions => player.CyclicTransitions;
+    public IEnumerable<SequenceState> Sequences => player.Sequences;
     private readonly Dictionary<hkbClipGenerator, MotionClip> clips = new(ReferenceEqualityComparer.Instance);
     private readonly HashSet<MotionClip> live = [];
     private readonly HashSet<MotionClip> updating = [];
@@ -181,7 +183,7 @@ public sealed class MachinePlayer
         GraphActivation activation = GraphActivation.Havok,
         Func<hkbFootIkControlsModifier, System.Numerics.Vector4>? footCloneScratch = null,
         LimbScene? limbScene = null, Func<hkbClipGenerator, OffsetBinding>? offsetBinding = null,
-        Skeleton? characterRig = null)
+        Skeleton? characterRig = null, SequenceService? sequences = null)
     {
         this.links = links;
         events = new(queue, links?.Of(machine));
@@ -192,6 +194,7 @@ public sealed class MachinePlayer
         this.resolveLeaf = resolveLeaf ?? resolve;
         this.offsetBinding = offsetBinding;
         this.characterRig = characterRig;
+        this.sequences = sequences;
         this.variables = variables;
         // AF1C20 clears the change byte in a new clone.
         if (!cloneModifiers) pendingChanges = new(ReferenceEqualityComparer.Instance);
@@ -388,7 +391,8 @@ public sealed class MachinePlayer
                 if (player?.SharesModifiers(modifiers) == true)
                     throw new NotSupportedException($"Shared active modifiers on {wrapper.m_name}.");
                 return modifiers;
-            }, owner, modifierContext.Cloned ? modifierContext.Properties : null, links, offsetBinding, characterRig ?? player?.Rig);
+            }, owner, modifierContext.Cloned ? modifierContext.Properties : null, links, offsetBinding,
+            characterRig ?? player?.Rig, sequences);
     }
 
     private MotionClip Resolve(hkbClipGenerator clip, Func<hkbClipGenerator, MotionClip> read)

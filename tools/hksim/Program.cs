@@ -18,6 +18,7 @@ if (args.Length != 3 && args is not ["--measure-skin" or "--check-bank" or "--pr
     Console.Error.WriteLine("hksim --check-bank <directory>");
     Console.Error.WriteLine("hksim --probe-roots <extracted meshes> [--ground] > roots.json");
     Console.Error.WriteLine("hksim --probe-events <extracted meshes> <plan.json> > events.json");
+    Console.Error.WriteLine("hksim --play-sequences <behavior.hkx> <plan.json> > sequences.json");
     Console.Error.WriteLine("hksim --compare-hle <extracted meshes> <stream.jsonl> < inputs.json");
     Console.Error.WriteLine("hksim --measure-skin <case.json> < capture.json");
     return 2;
@@ -25,6 +26,13 @@ if (args.Length != 3 && args is not ["--measure-skin" or "--check-bank" or "--pr
 
 try
 {
+    if (args is ["--play-sequences", var behaviorPath, var sequencePlan])
+    {
+        var playback = JsonSerializer.Deserialize<SequenceReplay.Plan>(File.ReadAllText(sequencePlan), json)
+            ?? throw new InvalidDataException("Expected a sequence playback plan.");
+        Console.WriteLine(JsonSerializer.Serialize(SequenceReplay.Run(behaviorPath, playback), json));
+        return 0;
+    }
     if (args is ["--compare-hle",var assets,var recording])
     {
         var inputs = JsonSerializer.Deserialize<HleReplay.Inputs>(Console.OpenStandardInput(),json)

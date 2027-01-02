@@ -264,6 +264,12 @@ class Native:
                                             ("BGSFootIkRaycastInterfaceDB", 0x18e9d20, 2, 0x54aef0),
                                             ("CachedRaycastData", 0x18e9d40, 1, 0x54b1e0),
                                             ("CachedRaycastData", 0x18e9d40, 2, 0x54af00),
+                                            ("BGSGamebryoSequenceGeneratorHolderSingleton", 0x18e9e18, 1, 0x54c830),
+                                            ("BGSGamebryoSequenceGeneratorHolderSingleton", 0x18e9e18, 2, 0x54ca10),
+                                            ("BGSGamebryoSequenceGeneratorHolderSingleton", 0x18e9e18, 3, 0x54ca40),
+                                            ("BGSGamebryoSequenceGenerator", 0x19fb808, 4, 0xbaf630),
+                                            ("BGSGamebryoSequenceGenerator", 0x19fb808, 5, 0xbaf650),
+                                            ("BGSGamebryoSequenceGenerator", 0x19fb808, 7, 0xbaf930),
                                             ("MovementMessageJump", 0x1ac4f70, 1, 0x121b350)):
             if base+table not in pe.rtti_vftables(tag) or pe.qword(base+table+8*slot) != base+function:
                 raise ValueError(tag)
@@ -288,6 +294,7 @@ class Native:
             (0x1a03348, "BSBoneSwitchGenerator", 0xbb35e0, 0xadc030),
             (0x1a038e8, "BSOffsetAnimationGenerator", 0xbb4c80, 0xbb4d60),
             (0x19dea60, "hkbReferencePoseGenerator", 0xb05310, 0xadc030),
+            (0x19fb808, "BGSGamebryoSequenceGenerator", 0xbaf4f0, 0xadc030),
         ):
             if base + table not in pe.rtti_vftables(tag):
                 raise ValueError(tag)
@@ -435,6 +442,8 @@ class Native:
             if pe.qword(base+0x1a03548+8*slot) != base+function:
                 raise ValueError(("Cyclic", slot))
         for site, dest in ((0x6752ba, 0x10645e0), (0x7cf269, 0x10645e0), (0x6a96af, 0x10645e0),
+                           (0x54ca61, 0xbafa60), (0x54ca85, 0xf573e0),
+                           (0xbaf786, 0x15a988e), (0xbaf7a9, 0x15a988e),
                            (0x675145, 0x722110), (0x675171, 0x6d3890), (0x6751b1, 0x7ae440),
                            (0x675237, 0x78db80), (0x67528f, 0x2e6f30), (0x6752a2, 0xb97880),
                            (0x10c7d20, 0x1064a70), (0x10c7d71, 0x1065f00),
@@ -1808,6 +1817,8 @@ def collect(native, args, output):
     result["machineNotifications"] = list(notification_vectors(native))
     result["graphs"] = list(graph_vectors(native))
     result["referenceStates"] = list(reference_states(native))
+    import native_sequence
+    result["sequenceStates"] = list(native_sequence.vectors(native))
     result["graphs"].extend(bound_vectors(native))
     from native_machine import duration_vectors, deadline_vectors, fraction_vectors, tree_fractions, clip_returns
     result["clipReturns"] = list(clip_returns(native))
