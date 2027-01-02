@@ -14,9 +14,10 @@ if (args is ["--sample-descriptors", var descriptorMeshes])
     foreach (var row in DescriptorProbe.Sample(descriptorMeshes)) Console.WriteLine(JsonSerializer.Serialize(row, json));
     return 0;
 }
-if (args is ["--sample-resident-animations"])
+if (args is ["--sample-resident-animations" or "--sample-animation-requests"])
 {
-    foreach (var row in SynchronizedProbe.Resident()) Console.WriteLine(JsonSerializer.Serialize(row, json));
+    var rows = args[0] == "--sample-animation-requests" ? SynchronizedProbe.Requests() : SynchronizedProbe.Resident();
+    foreach (var row in rows) Console.WriteLine(JsonSerializer.Serialize(row, json));
     return 0;
 }
 if (args is ["--sample-sync-graphs" or "--sample-sync-wrappers"])
@@ -107,6 +108,7 @@ if (args.Length != 3 && args is not ["--measure-skin" or "--check-bank" or "--pr
     Console.Error.WriteLine("hksim --sample-sync-graphs > sync-graphs.jsonl");
     Console.Error.WriteLine("hksim --sample-sync-wrappers > sync-wrappers.jsonl");
     Console.Error.WriteLine("hksim --sample-resident-animations > resident.jsonl");
+    Console.Error.WriteLine("hksim --sample-animation-requests > requests.jsonl");
     Console.Error.WriteLine("hksim --sample-descriptors <extracted meshes> > descriptors.jsonl");
     Console.Error.WriteLine("hksim --probe-sync-states <extracted meshes> > sync-states.jsonl");
     Console.Error.WriteLine("hksim --probe-events <extracted meshes> <plan.json> > events.json");

@@ -437,6 +437,31 @@ unregistered named variants, empty annotation lists and preallocated
 tables. These checks cover serial resident handling, not disk admission,
 background completion, competing workers or the final handle destructor.
 
+```sh
+dotnet "$sim" --sample-animation-requests |
+  python3 tools/hksim/native_sync.py "$exe" --requests
+```
+
+For delayed resources, pass the same `AnimationRequests` instance to
+each provider sharing one request queue. `BE93F0` starts a single
+transfer or increments its 16-bit user count. Other keys wait in a
+max-heap by signed demand (`BE8F30`). Equal demand does not rise;
+`BEB640` sinks through ties, choosing the left child. `BE87D0` pumps
+completion **before** retrying the caller's key. `BE94D0` can start the
+next transfer even if the caller is still waiting for a different key.
+`BE90E0` cancels active, waiting or completed users; `BE9260` removes
+the last completed user by tail swap. Acquiring an already completed
+key does not consume an outstanding retry.
+
+96 schedules compared 2,837 acquisitions, 2,604 retries and 2,837
+releases, checking 21,471 waiting rows and 12,349 completed rows in
+storage order. All schedules drained. The native fixture uses an empty
+manager cache, positive existence queries, preallocated arrays, a
+single thread, supplied `BC5230` admission (1,078 starts, 45 refusals)
+and completion times, and handles with null decoded roots. It checks
+provider bookkeeping, not I/O, synchronous backend completion, or
+participant mark sampling during a pending load.
+
 ### Synchronized participant playback
 
 ```sh

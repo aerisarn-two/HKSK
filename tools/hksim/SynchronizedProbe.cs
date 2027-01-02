@@ -279,6 +279,65 @@ internal static class SynchronizedProbe
         }
     }
 
+    private enum RequestAction { Acquire, Retry, Release }
+
+    internal static IEnumerable<object> Requests()
+    {
+        for (int seed = 0; seed < 96; seed++)
+        {
+            var random = new Random(seed);
+            var keys = Enumerable.Range(0, 9).Select(i => new AnimationKey(75, 43, (uint)i)).ToArray();
+            var loads = new int[keys.Length];
+            var handles = keys.Select((_, i) => new ResidentAnimation(() => { loads[i]++; return null; })).ToArray();
+            bool complete = false;
+            int refused = seed % 4 == 0 ? 2 : -1;
+            List<int> starts = [];
+            var queue = new AnimationRequests(key =>
+            {
+                starts.Add((int)key.Third);
+                return key.Third == refused ? null : handles[key.Third];
+            }, _ => complete);
+            var provider = new AnimationProvider(keys, [], [], _ => -1, queue);
+            var indices = Enumerable.Range(0, keys.Length).SelectMany(i => Enumerable.Repeat(i, 1+random.Next(4))).ToArray();
+            random.Shuffle(indices);
+            var uses = new AnimationUse[indices.Length];
+            List<object> frames = [];
+            static int[] Transfer(AnimationTransfer t) => [(int)t.Entry.Key.Third, t.Users];
+            void Visit(int clip, RequestAction action, bool finish = false)
+            {
+                starts.Clear();
+                complete = finish;
+                int index = indices[clip];
+                if (action == RequestAction.Acquire) uses[clip] = provider.Acquire(index);
+                else if (action == RequestAction.Retry) uses[clip] = provider.Retry(index);
+                else
+                {
+                    provider.Release(index, uses[clip]);
+                    uses[clip] = AnimationUse.None;
+                }
+                frames.Add(new { action, clip, index, finish, starts = starts.ToArray(), use = (int)uses[clip],
+                    waiting = queue.Waiting.Select(r => new[] { (int)r.Key.Third, r.Users }).ToArray(),
+                    active = queue.Active is { } active ? Transfer(active) : null,
+                    ready = queue.Ready.Select(Transfer).ToArray(), loads = loads.ToArray(),
+                    counts = Enumerable.Range(0, keys.Length).Select(provider.Count).ToArray() });
+            }
+            for (int i = 0; i < indices.Length; i++) Visit(i, RequestAction.Acquire);
+            var order = Enumerable.Range(0, indices.Length).ToArray();
+            random.Shuffle(order);
+            foreach (int i in order.Take(indices.Length / 3)) Visit(i, RequestAction.Release);
+            for (int round = 0; round < 3; round++)
+            {
+                foreach (int i in order)
+                    if (uses[i] == AnimationUse.Pending)
+                        Visit(i, RequestAction.Retry, random.Next(3) != 0);
+                if (round == 0)
+                    foreach (int i in order.Where(i => uses[i] == AnimationUse.None)) Visit(i, RequestAction.Acquire);
+            }
+            foreach (int i in order) Visit(i, RequestAction.Release);
+            yield return new { seed, refused, frames };
+        }
+    }
+
     internal static IEnumerable<object> Resident()
     {
         var rig = new Skeleton { Name = "scene", Bones = [new Bone("root", -1, BoneTransform.Identity)] };

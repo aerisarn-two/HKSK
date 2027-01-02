@@ -225,7 +225,8 @@ class Fixture:
         self.strings = self.node + 0x10000
         u.mem_map(self.node, 0x100000)
         for page in (0x1a02000, 0xbbc000, 0xbe4000, 0xb2b000, 0xaf9000,
-                     0xb2e000, 0xb2f000, 0xbc8000, 0xbfa000, 0xbe8000, 0xbe2000):
+                     0xb2e000, 0xb2f000, 0xbc8000, 0xbfa000, 0xbe8000, 0xbe2000,
+                     0x1b4000, 0xbe9000, 0xbea000, 0xbeb000):
             if not any(a <= base+page <= b for a,b,_ in u.mem_regions()):
                 u.mem_map(base+page, 4096, UC_PROT_READ | UC_PROT_EXEC)
                 off = pe.va2off(base+page)
@@ -363,6 +364,102 @@ class Fixture:
                 counts["locals"] += size
                 counts["written"] += len(frame["valid"])
         assert counts["bindings"]
+        return counts
+
+    def requests(self, rows):
+        n, put, get, base = self.n, self.put, self.get, self.node
+        u = n.u
+        for page in (0x3204000, 0x369a000, 0xbc5000, 0xecd000):
+            if not any(a <= n.base+page <= b for a,b,_ in u.mem_regions()):
+                u.mem_map(n.base+page, 4096)
+        provider, table, wrapper, graph, project, entries, array, holder, waiting, manager = (
+            base+i*1024 for i in range(1, 11))
+        character = wrapper+0xc0
+        tls, stub = base+0x3000, base+0x4000
+        handles = [base+0x5000+512*i for i in range(9)]
+        u.reg_write(x.UC_X86_REG_GS_BASE, tls)
+        # Empty resource manager cache, successful existence query, supplied
+        # asynchronous backend. Keep the actual lock and heap routines.
+        put(n.base+0x32045f0, "Q", manager)
+        put(n.base+0x17c8440, "Q", stub)
+        u.mem_write(n.base+0xecd760, b"\xb0\x01\xc3")
+        put(n.base+0xbc5230, "B", 0xc3)
+
+        def start(u, address, length, data):
+            first, second, i = get(u.reg_read(x.UC_X86_REG_RCX), "3I")
+            assert (first, second) == (75, 43)
+            assert u.reg_read(x.UC_X86_REG_RDX) == provider+32
+            starts.append(i)
+            if i != row["refused"]:
+                put(provider+32, "Q", handles[i])
+                put(handles[i]+12, "I", 0x10000065)
+            u.reg_write(x.UC_X86_REG_EAX, 1 if i == row["refused"] else 6)
+
+        def load(u, address, length, data):
+            loads[handles.index(u.reg_read(x.UC_X86_REG_RCX)-64)] += 1
+
+        u.hook_add(UC_HOOK_CODE, start, begin=n.base+0xbc5230, end=n.base+0xbc5230)
+        u.hook_add(UC_HOOK_CODE, load, begin=stub+16, end=stub+16)
+        counts = Counter()
+        for row in map(json.loads, rows):
+            self.reset([], None)
+            loads = [0]*len(handles)
+            u.mem_write(stub, b"\xb8\x03\x00\x00\x00\xc3")
+            put(stub+16, "B", 0xc3)
+            put(tls+0x58, "Q", tls+128)
+            put(tls+128, "Q", tls+256)
+            put(tls+256+0x768, "I", 17)
+            put(CONTEXT, "Q", character)
+            put(character+0x58, "Q", graph)
+            put(graph+0x30, "Q", wrapper)
+            put(wrapper+0x200, "Q", project)
+            put(project+0x40, "Q8xI", entries, len(handles))
+            put(project+0x68, "I", 1)
+            put(character+0x68, "Q", holder)
+            put(holder+16, "QII", array, len(handles), len(handles))
+            put(manager+0x110, "QI", manager+512, 16)
+            put(provider+0x38, "QII", waiting, 32, 0)
+            put(provider+0x50, "QII", table, 32, 0)
+            for i, h in enumerate(handles):
+                put(entries+i*32, "3I", 75, 43, i)
+                put(array+i*8, "Q", h+320)
+                put(h+40, "Q", h+64)
+                put(h+64, "Q", h+128)
+                put(h+128+96, "Q", stub+16)
+            for j, step in enumerate(row["frames"]):
+                starts = []
+                clip = base+0x8000+256*step["clip"]
+                put(clip+0x70, "h", step["index"])
+                before, = get(provider+32, "Q")
+                if step["finish"] and before:
+                    put(before+12, "I", 0x30000065)
+                    counts["completions"] += 1
+                action = step["action"]
+                rva = {"Acquire": 0xbe8630, "Retry": 0xbe87d0, "Release": 0xbe8940}[action]
+                n.call(rva, provider, CONTEXT, clip)
+                assert get(provider+20, "II") == (0, 0) and get(tls+256+0x768, "I") == (17,)
+                if action != "Release":
+                    expected = {4: -1, 8: 0, 12: 1}[step["use"]]
+                    assert u.reg_read(x.UC_X86_REG_EAX) == expected & 0xffffffff, (row["seed"], j, step)
+                active, = get(provider+32, "Q")
+                pending = [list(get(waiting+16*i, "I8xI"))[::-1] for i in range(get(provider+72, "I")[0])]
+                ready = [list(get(table+24*i+16, "IH")) for i in range(get(provider+96, "I")[0])]
+                for i, (key, users) in enumerate(ready):
+                    assert get(table+24*i, "Q") == (handles[key],)
+                actual = dict(starts=starts, use=get(clip+48, "Q")[0], loads=loads, waiting=pending, ready=ready,
+                              active=list(get(provider+48, "IH")) if active else None,
+                              counts=[get(entries+i*32+24, "I")[0] for i in range(len(handles))])
+                for field, value in actual.items():
+                    assert value == step[field], (row["seed"], j, action, field, value, step[field])
+                for i, count in enumerate(actual["counts"]):
+                    assert get(entries+32*i+16, "Q") == (handles[i] if count else 0,)
+                counts[action] += 1
+                counts["starts"] += len(starts)
+                counts["refused"] += starts.count(row["refused"])
+                counts["heapRows"] += len(pending)
+                counts["readyRows"] += len(ready)
+            counts["schedules"] += 1
+        assert counts["schedules"]
         return counts
 
     def resident(self, rows):
@@ -825,5 +922,5 @@ if __name__ == "__main__":
     fixture = Fixture(Path(sys.argv[1]))
     run = {"--bindings": fixture.bindings, "--events": fixture.events, "--players": fixture.players,
            "--slots": fixture.slots, "--graphs": fixture.graphs, "--wrappers": fixture.wrappers,
-           "--resident": fixture.resident}
+           "--resident": fixture.resident, "--requests": fixture.requests}
     print(json.dumps(run[sys.argv[2] if len(sys.argv) > 2 else "--events"](sys.stdin)))
