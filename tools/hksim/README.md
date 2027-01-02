@@ -1274,6 +1274,37 @@ The control matched 1,368 native vector publications and 68,074 active
 rows. The moving probe gained nine systems in six installed scenes,
 with 180 publications, 94 modifier calls and 457 active rows.
 
+### Particle collider chains
+
+```sh
+dotnet "$sim" --sample-particle-colliders | python3 tools/hksim/native_particles.py "$exe"
+```
+
+`FA9E10` starts each query at the previous system time. In chain order,
+`FB5FF0` (plane) and `FBA5F0` (sphere) shorten the same deadline through
+`FC1EF0`. A point already inside the plane's open slab and rectangle
+wins immediately. Sphere tangencies and exact deadline hits are misses.
+The response applies bounce after two rounded subtractions, except for
+the planar sliding branch. `FC1F30` publishes the point and may retire
+the particle. `FA9F17` stamps the slot even on a miss or after a tail
+copy; a copied particle skips that collision pass. `simulation.impacts`
+reports the winning slot, point, timestamp and velocity before retirement.
+NIF replay requires linked collider objects and excludes spawn-on-collision.
+
+The native control checked 1,008 boundary rays (244 hits), then 36
+schedules with 67,191 active records, 742 spherical and 1,864 planar
+contacts, 1,722 later-chain winners and 276 deaths. A stationary particle
+inside a sphere can reach a reciprocal of zero. Both executions produced
+35 nonfinite contacts. For opposite-sign indefinite NaN operands,
+Unicorn and host SSE differed in 384 NaN signs in this synthetic run;
+the comparison counts these separately and checks all finite words exactly.
+
+The 42 installed systems in 27 scenes matched 107 stationary and 91
+moving-parent contacts. The full moving run matched 27,210 frames across
+907 scenes, including 37,472 active records in 466 bound systems. All
+installed contacts were finite. At this stage the remaining exclusions
+were 449 mesh emitters and seven volume systems with strip data.
+
 ### Sequence linking and object examples
 
 The manager links sequences in storage order (`F4F46B`). `F501F0`

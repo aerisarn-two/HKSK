@@ -54,6 +54,74 @@ def check_inheritance(u, ptr, step, counts, key):
         counts["movingSources"] += any(v & 0x7fffffff for v in state[3:6])
 
 
+COLLIDERS = {
+    1: ("NiPSysSphericalCollider", 0x1a67010, 0xfba5f0, 0xfba870, 0xfba980),
+    8: ("NiPSysPlanarCollider", 0x1a66278, 0xfb5ff0, 0xfb67c0, 0xfb68d0)
+}
+
+
+def bind_colliders(native, manager, rows, alloc, owner=None):
+    put = native.movement.put
+    result, link = {}, manager+48
+    for i, row in enumerate(rows):
+        values = row["values"]
+        name, table, *_ = COLLIDERS[len(values)]
+        ptr = alloc(320)
+        put(ptr, "Q312x", native.base+table)
+        if owner:
+            origin = owner({"object": row["origin"], "objectFlags": row["flags"]})
+        else:
+            origin = alloc(256)
+            put(origin+0x7c, "13i", *row["world"])
+        put(ptr+16, "ixB", row["bounce"], row["die"])
+        put(ptr+48, "Q8xQ", manager, origin)
+        put(ptr+72, f"{len(values)}i", *values)
+        if len(values) == 1:
+            # FBA549 invalidates both transforms before the first active pass.
+            put(ptr+0x84, "4I", *([0xff7fffff]*4))
+            put(ptr+0xb8, "4I", *([0xff7fffff]*4))
+        put(link, "Q", ptr)
+        result[ptr] = i, name
+        link = ptr+56
+    put(link, "Q", 0)
+    return result
+
+
+def record_impact(uc, address, length, hits):
+    # FC1F30 observes the winning candidate after velocity response,
+    # before position publication and optional death/tail replacement.
+    ptr = uc.reg_read(x.UC_X86_REG_RCX)
+    data = uc.reg_read(x.UC_X86_REG_R8)
+    index = uc.reg_read(x.UC_X86_REG_R9W)
+    info, = struct.unpack("<Q", uc.mem_read(data+0x90, 8))
+    hits.append((ptr, index, list(struct.unpack("<4i", uc.mem_read(ptr+32, 16))),
+                 list(struct.unpack("<3i", uc.mem_read(info+32*index, 12)))))
+
+
+def check_collision_words(actual, expected, counts, key):
+    # Opposite-sign indefinite NaNs: Unicorn MULSS/SUBSS selected the
+    # second NaN at FBA725/FBA8F6, x86-64 selected the first. Account for
+    # that sign separately; all other words (including zeros) stay exact.
+    assert len(actual) == len(expected)
+    for a, b in zip(actual, expected):
+        if a != b:
+            assert {a, b} == {-4194304, 2143289344}, (key, actual, expected)
+            counts["collisionNanSigns"] += 1
+
+
+def check_impacts(nodes, hits, step, counts, key):
+    expected = step.get("impacts") or []
+    assert len(hits) == len(expected), (key, len(hits), len(expected), hits[:2], expected[:2])
+    for (ptr, index, point, velocity), row in zip(hits, expected):
+        slot, kind = nodes[ptr]
+        assert (index, slot) == (row["particle"], row["collider"]), (key, index, slot, row)
+        check_collision_words(point+velocity, row["hit"]+row["velocity"], counts, (key, index, slot))
+        counts["nonfiniteImpacts"] += any(v & 0x7f800000 == 0x7f800000 for v in point+velocity)
+        counts[kind] += 1
+        counts["laterCollider"] += slot > 0
+        counts["impactDeath"] += row["die"]
+
+
 def bind_force(put, ptr, origin, kind, settings):
     if kind == "Wind":
         put(ptr+48, "i", *settings)
@@ -105,7 +173,7 @@ def check_rotation(u, storage, p, key):
         assert u.mem_read(axis+12*i, 12) == struct.pack("<3i", *p["axis"]), (key, i, "axis")
 
 
-def check_particle(u, arrays, p, key):
+def check_particle(u, arrays, p, key, collision_counts=None):
     positions, info, color, radius, size, image = arrays
     i = p["index"]
     for address, field, fmt in ((positions+12*i, "position", "3i"), (info+32*i, "info", "6i"),
@@ -115,6 +183,11 @@ def check_particle(u, arrays, p, key):
         expected = b"\xcd"*struct.calcsize("<"+fmt) if value is None else struct.pack(
             "<"+fmt, *(value if isinstance(value, list) else [value]))
         actual = bytes(u.mem_read(address, len(expected)))
+        if actual != expected and collision_counts is not None and field in ("position", "info"):
+            assert actual[12:] == expected[12:], (key, i, field, expected.hex(), actual.hex())
+            check_collision_words(struct.unpack("<3i", actual[:12]), struct.unpack("<3i", expected[:12]),
+                                  collision_counts, (key, i, field))
+            continue
         assert actual == expected, (key, i, field, expected.hex(), actual.hex())
     assert u.mem_read(info+32*i+24, 4) == bytes.fromhex("0000cdcd")
     atlas = p.get("atlas")
@@ -313,7 +386,8 @@ MODIFIERS = {
     "Bomb": ("NiPSysBombModifier", 0x1a61d98, 0xfa71b0),
     "InheritVelocity": ("BSPSysInheritVelocityModifier", 0x1a679c8, 0xfbffa0),
     "Recycle": ("BSPSysRecycleBoundModifier", 0x1a677f8, 0xfbf350),
-    "Wind": ("BSWindModifier", 0x1a6b2d8, 0xfd8e40)
+    "Wind": ("BSWindModifier", 0x1a6b2d8, 0xfd8e40),
+    "ColliderManager": ("NiPSysColliderManager", 0x1a62418, 0xfa9e10)
 }
 
 
@@ -366,7 +440,8 @@ def map_life(native, pe):
     map_scene_random(native, pe)
     for page in (0xf14000, 0xf15000, 0xfab000, 0xfa6000, 0xfb7000, 0xfa8000,
                  0x157e000, 0x14e7000, 0x1b2e000, 0x1b4e000, 0x1b4000, 0xfb8000, 0x2b6000, 0xfac000,
-                 0xfa7000, 0xfbf000, 0x1a67000, 0x1a6b000, 0xfd8000):
+                 0xfa7000, 0xfbf000, 0x1a67000, 0x1a6b000, 0xfd8000, 0xfb5000, 0xfb6000, 0xfc1000,
+                 0x20ce000, 0xef7000):
         if not any(a <= base+page <= b for a, b, _ in u.mem_regions()):
             u.mem_map(base+page, 4096, UC_PROT_READ | UC_PROT_EXEC)
             off = pe.va2off(base+page)
@@ -382,6 +457,9 @@ def map_life(native, pe):
     assert pe.cstr(base+pe.qword(base+0x17c8e58)+2) == "fmodf"
     for name, table, method in MODIFIERS.values():
         assert base+table in pe.rtti_vftables(name) and pe.qword(base+table+37*8) == base+method
+    for name, table, *methods in COLLIDERS.values():
+        assert base+table in pe.rtti_vftables(name)
+        assert all(pe.qword(base+table+i*8) == base+m for i, m in enumerate(methods, 37))
 
 
 class SceneLife:
@@ -399,6 +477,7 @@ class SceneLife:
         self.bomb = set()
         self.recycle = set()
         self.wind = set()
+        self.colliders = {}
         fields = iter(source.get("forces", source.get("gravity", [])))
         link = obj+0x168
         for kind in source["order"]:
@@ -426,6 +505,8 @@ class SceneLife:
                 bind_rotation(put, ptr, data, source["rotation"], self.rotation)
             elif kind == "SubTexture":
                 put(ptr+48, "7i", *source["atlas"])
+            elif kind == "ColliderManager":
+                self.colliders = bind_colliders(native, ptr, source["colliders"], alloc, owner)
             elif kind == "InheritVelocity":
                 self.inheritance = ptr
                 origin = 0 if source["inheritObject"] is None else owner(
@@ -468,10 +549,11 @@ class SceneLife:
             if prop:
                 n.movement.put(prop+96, "Q", self.view)
 
-    def verify(self, step, calls, counts, key):
+    def verify(self, step, calls, hits, counts, key):
         u, data = self.native.u, self.data
         check_scene_cursor(self.native, step, key)
         check_inheritance(u, self.inheritance, step, counts, key)
+        check_impacts(self.colliders, hits, step, counts, key)
         skipped = step.get("skipped", [])
         if calls:
             assert skipped == [i for i, p in enumerate(self.nodes) if not u.mem_read(p+40, 1)[0]], key
@@ -525,6 +607,8 @@ class Life:
         # FA8F20 frees the initially null bound cache before allocating.
         put(base+0xcde6a0, "B", 0xc3)
         self.calls = []
+        self.hits = []
+        u.hook_add(UC_HOOK_CODE, record_impact, self.hits, begin=base+0xfc1f30, end=base+0xfc1f30)
 
         def watch(uc, address, length, unused):
             if address == base+0xf996df:
@@ -540,11 +624,43 @@ class Life:
         for pc in (0xf996df, 0xfab3c0, 0xf99571, 0xf99a08):
             u.hook_add(UC_HOOK_CODE, watch, begin=base+pc, end=base+pc)
 
+    def boundaries(self, groups, positions, info):
+        n, put = self.native, self.native.movement.put
+        manager = self.arena+0x2000
+        put(manager+32, "Q", self.obj)
+        put(self.obj+0x18c, "f", 1)
+        put(self.data+0x7c, "H", 1)
+        counts = Counter()
+        for i, group in enumerate(groups):
+            cursor = manager+256
+
+            def alloc(size):
+                nonlocal cursor
+                cursor += size
+                assert cursor <= self.arena+0x3000
+                return cursor-size
+
+            nodes = bind_colliders(n, manager, group["colliders"], alloc)
+            for j, ray in enumerate(group["rays"]):
+                px, pz, speed, end = ray["input"]
+                put(positions, "i4xi", px, pz)
+                put(info, "8xi8xf", speed, -1)
+                self.hits.clear()
+                n.call(0xfa9e10, manager, r8=self.data, r9=positions,
+                       xmm1=struct.unpack("<f", struct.pack("<i", end))[0])
+                check_impacts(nodes, self.hits, ray, counts, (i, j))
+                stamp = ray["impacts"][0]["hit"][3] if ray["impacts"] else bits(1.)
+                assert n.u.mem_read(info+20, 4) == struct.pack("<i", stamp), (i, j)
+                self.counts["boundaryRays"] += 1
+                self.counts["boundaryHits"] += len(self.hits)
+        put(self.data+0x7c, "H", 0)
+
     def start(self, row):
         n, obj = self.native, self.obj
         put = n.movement.put
         self.nodes = []
         self.inheritance = None
+        self.colliders = {}
         put(n.base+0x331d858, "I", 0)
         put(obj+0x180, "3fI", 1, 1, 1, 0xff7fffff)
         put(obj+0x110, "16x")
@@ -581,6 +697,16 @@ class Life:
                 bind_rotation(put, ptr, self.data, row["rotation"], self.rotation)
             elif kind == "SubTexture":
                 put(ptr+48, "7i", *row["atlas"])
+            elif kind == "ColliderManager":
+                cursor = self.arena+0x6000
+
+                def alloc(size):
+                    nonlocal cursor
+                    cursor += size
+                    assert cursor <= self.arena+0x9000
+                    return cursor-size
+
+                self.colliders = bind_colliders(n, ptr, row["colliders"], alloc)
             elif kind == "InheritVelocity":
                 self.inheritance = ptr
                 self.source = self.arena+0x1a00 if row["linked"] else 0
@@ -613,6 +739,7 @@ class Life:
         put(self.parent+0xf4, "I", 0)
         put(self.parent+0x109, "B", 0)
         self.calls.clear()
+        self.hits.clear()
         if self.clocked:
             put(self.context, "fI", step["time"], 1)
             put(self.controller+16, "H", 68 | (step["enabled"] << 3) | (step["force"] << 7))
@@ -623,6 +750,7 @@ class Life:
         else:
             n.call(0xf99510, obj, xmm1=step["time"], limit=500000)
         assert self.calls == self.nodes[:step["visited"]], (key, self.calls)
+        check_impacts(self.colliders, self.hits, step, counts, key)
         check_scene_cursor(n, step, key)
         check_inheritance(u, self.inheritance, step, counts, key)
         assert u.mem_read(obj+0x180, 17) == struct.pack("<3ifB", *step["scales"], step["systemTime"],
@@ -641,7 +769,7 @@ class Life:
         assert u.mem_read(n.base+0x331d858, 4) == struct.pack("<I", active if step["published"] else 0), key
         assert u.mem_read(data+0xa0, 4) == struct.pack("<HH", step["pending"], step["first"]), key
         for particle in step["active"]:
-            check_particle(u, arrays, particle, key)
+            check_particle(u, arrays, particle, key, counts if self.colliders else None)
             check_rotation(u, self.rotation, particle, key)
             counts["spins"] += particle.get("spin") is not None
             counts["axes"] += particle.get("axis") is not None
@@ -732,6 +860,9 @@ def run(exe, rows):
         u.mem_write(positions, b"\xcd"*0x6000)
         assert 32*row["capacity"] <= 4096
         if life:
+            if row.get("boundaries"):
+                life.boundaries(row["boundaries"], positions, info)
+                u.mem_write(positions, b"\xcd"*0x6000)
             life.start(row)
         for step in row["visits"]:
             consumed = 0

@@ -11,7 +11,7 @@ internal sealed class NifParticleLife(NifHierarchy hierarchy, NifBounds bounds, 
     private sealed record FieldSlot(int Index, int Block, bool Active, object Source,
         Func<NifScalarWrites, ISequenceParticleField> Resolve);
     private sealed record Slot(SequenceParticleSystem System, Kind[] Modifiers, int? RotationBlock, FieldSlot[] Fields,
-        int? InheritObject);
+        int? InheritObject, NifParticleCollider[]? Colliders);
     private readonly Dictionary<int, Slot> slots = [];
     internal SequenceParticleBudget Budget { get; } = new();
     internal List<object> Excluded { get; } = [];
@@ -69,6 +69,7 @@ internal sealed class NifParticleLife(NifHierarchy hierarchy, NifBounds bounds, 
                 "BSPSysInheritVelocityModifier" => Kind.InheritVelocity,
                 "BSPSysRecycleBoundModifier" => Kind.Recycle,
                 "BSWindModifier" => Kind.Wind,
+                "NiPSysColliderManager" => Kind.ColliderManager,
                 "NiPSysPositionModifier" => Kind.Position,
                 "NiPSysBoundUpdateModifier" => Kind.BoundUpdate,
                 _ => null
@@ -147,6 +148,22 @@ internal sealed class NifParticleLife(NifHierarchy hierarchy, NifBounds bounds, 
         SequenceParticleColor? curve = byKind.TryGetValue(Kind.SimpleColor, out var colors)
             ? NifParticleAppearance.Color(model, colors) : null;
         var channels = batch.Channels;
+        NifParticleCollider[]? colliders = null;
+        if (byKind.TryGetValue(Kind.ColliderManager, out var manager))
+        {
+            List<NifParticleCollider> chain = [];
+            HashSet<int> seen = [];
+            for (var c = model.GetRef(manager, "Collider"); c != null; c = model.GetRef(c, "Next Collider"))
+            {
+                if (!seen.Add(model.IndexOf(c))) return Exclude("Cyclic particle collider chain");
+                if (model.GetUInt(c, "Spawn on Collide") != 0) return Exclude("Spawn on Collide");
+                if (model.GetRef(c, "Parent") != manager) return Exclude("Unlinked collider manager");
+                if (model.GetRef(c, "Collider Object") is not { } node || !hierarchy.AvObjects.Contains(model.IndexOf(node)))
+                    return Exclude("Missing collider object");
+                chain.Add(NifParticleCollider.Read(model, c, model.IndexOf(node)));
+            }
+            colliders = [.. chain];
+        }
         SequenceInheritedVelocity? inheritance = null;
         int? inheritObject = null;
         uint inheritFlags = 0;
@@ -195,13 +212,14 @@ internal sealed class NifParticleLife(NifHierarchy hierarchy, NifBounds bounds, 
             Lod = settings, ColorCurve = curve, SizeCurve = scales == null ? null : new(scales), Rotation = rotation,
             Atlas = atlas, Random = random, Inheritance = inheritance
         };
-        slots.Add(target.Object, new(system, [.. order], rotationBlock, [.. fields], inheritObject));
+        slots.Add(target.Object, new(system, [.. order], rotationBlock, [.. fields], inheritObject, colliders));
         HasWind |= order.Contains(Kind.Wind);
         return new { skip, order, lod = Words(settings.Begin, settings.End, settings.Emission, settings.Radius),
             forces = fields.Select(f => f.Source),
             inheritance = InheritSettings(inheritance), inheritObject, inheritFlags,
+            colliders = colliders?.Select(c => c.Source()),
             rotation = RotationSettings(rotation, channels), atlas = AtlasSettings(atlas),
-            colors = curve is { } c ? NifParticleAppearance.Raw(c) : null, scales = scales == null ? null : Words(scales) };
+            colors = curve is { } color ? NifParticleAppearance.Raw(color) : null, scales = scales == null ? null : Words(scales) };
     }
 
     internal object? Update(int id, float time, bool published, NifScalarWrites scalars)
@@ -210,6 +228,7 @@ internal sealed class NifParticleLife(NifHierarchy hierarchy, NifBounds bounds, 
         var system = slot.System;
         int visited = 0, first = draws.Cursor;
         List<int> skipped = [];
+        List<object>? impacts = slot.Colliders == null ? null : [];
         if (published)
         {
             List<ISequenceParticleField> forces = [];
@@ -220,12 +239,15 @@ internal sealed class NifParticleLife(NifHierarchy hierarchy, NifBounds bounds, 
             }
             var order = skipped.Count == 0 ? slot.Modifiers : slot.Modifiers.Where((_, i) => !skipped.Contains(i)).ToArray();
             visited = system.Update(time, order, Budget, new(0, true), forces: [.. forces], draw: draws.Draw,
-                inheritPosition: slot.InheritObject is int origin ? world.Current(origin).Rigid.Translation : null);
+                inheritPosition: slot.InheritObject is int origin ? world.Current(origin).Rigid.Translation : null,
+                colliders: slot.Colliders is { } chain ?
+                    [Array.ConvertAll(chain, c => c.Resolve(world.Current(id), world.Current(c.Origin)))] : null,
+                impact: impacts == null ? null : h => impacts.Add(NifParticleCollider.Impact(h)));
             bounds.SetParticleModel(id, system.Bound);
             if (system.BoundPresenceChanged) hierarchy.MarkParticleBoundTransition(id);
         }
         return new { visited, system.First, pending = system.Pending.Length, bound = NifBounds.Raw(system.Bound),
-            draws = draws.Since(first), skipped,
+            draws = draws.Since(first), skipped, impacts,
             sceneDraws = system.Atlas == null && system.Inheritance == null ? null : random?.Draws,
             inheritance = InheritState(system.Inheritance),
             dataBound = NifBounds.Raw(system.DataBound), system.UpdateSkip, system.Cursor,

@@ -2,7 +2,7 @@
 import struct
 from unicorn import UC_HOOK_CODE, UC_PROT_EXEC, UC_PROT_READ, UC_PROT_WRITE, x86_const as x
 from native_check import TLS
-from native_particles import volume_visits
+from native_particles import record_impact, volume_visits
 
 
 # Vtable, slot 63 (or the inline extra-data store), target member offset.
@@ -244,7 +244,7 @@ def emitter_visits(native, alloc, blends, emitters, cleanup, modifiers, owner, l
         requests.append((uc.reg_read(x.UC_X86_REG_RCX), uc.reg_read(x.UC_X86_REG_XMM1) & 0xffffffff, ages))
     cleanup.callback(u.hook_del, u.hook_add(UC_HOOK_CODE, receive, begin=sink, end=sink))
     volume = None
-    chains, calls = {}, []
+    chains, calls, hits = {}, [], []
     if volumes:
         volume, chains, update_draws = volume_visits(native, alloc, cleanup, volumes, targets, owner)
         pc = base+0xfa03b0
@@ -254,6 +254,8 @@ def emitter_visits(native, alloc, blends, emitters, cleanup, modifiers, owner, l
             calls.append(uc.reg_read(x.UC_X86_REG_RCX))
         pc = base+0xf996df
         cleanup.callback(u.hook_del, u.hook_add(UC_HOOK_CODE, modifier, begin=pc, end=pc))
+        pc = base+0xfc1f30
+        cleanup.callback(u.hook_del, u.hook_add(UC_HOOK_CODE, record_impact, hits, begin=pc, end=pc))
 
     clocks, published = {}, []
     if updates:
@@ -321,6 +323,7 @@ def emitter_visits(native, alloc, blends, emitters, cleanup, modifiers, owner, l
                 ctl = nodes[clocks[index]]
                 published.clear()
                 calls.clear()
+                hits.clear()
                 assert (update.get("simulation") is not None) == (index in chains)
                 if index in chains:
                     force = update_draws(update["simulation"], counts)
@@ -328,7 +331,7 @@ def emitter_visits(native, alloc, blends, emitters, cleanup, modifiers, owner, l
                 yield ctl, 0xfa27f0
                 if index in chains:
                     assert next(force, None) is None
-                    chains[index].verify(update["simulation"], calls, counts, (step["frame"], index))
+                    chains[index].verify(update["simulation"], calls, hits, counts, (step["frame"], index))
                 words = struct.pack("<4f", update["startTime"], update["lastTime"], update["accumulated"], update["scaledTime"])
                 assert u.mem_read(ctl+36, 16) == words, (step["frame"], update, struct.unpack("<4f", u.mem_read(ctl+36, 16)))
                 assert u.mem_read(ctl+28, 8) == bytes(8)  # FA292E clears both temporary limits

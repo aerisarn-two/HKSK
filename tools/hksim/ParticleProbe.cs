@@ -63,11 +63,11 @@ internal static class ParticleProbe
             radius = p.Radius is float r ? BitConverter.SingleToInt32Bits(r) : (int?)null, p.Size, p.Image };
     }
 
-    internal enum Schedule { Life, Feedback, Rotation, Atlas, Gravity, Drag, Bomb, Inherit, Recycle, Wind }
+    internal enum Schedule { Life, Feedback, Rotation, Atlas, Gravity, Drag, Bomb, Inherit, Recycle, Wind, Colliders }
 
     internal static IEnumerable<object> Life(Schedule schedule)
     {
-        bool rotate = schedule is Schedule.Rotation or Schedule.Atlas or Schedule.Inherit;
+        bool rotate = schedule is Schedule.Rotation or Schedule.Atlas or Schedule.Inherit or Schedule.Colliders;
         var rng = new Random(0x1217);
         for (int i = 0; i < 36; i++)
         {
@@ -193,6 +193,29 @@ internal static class ParticleProbe
                 }
             }
             var fields = forces.ToArray();
+            List<object>? colliders = null;
+            SequenceParticleCollider[][]? managers = null;
+            if (schedule == Schedule.Colliders)
+            {
+                int at = Array.IndexOf(modifiers, Position);
+                modifiers = [.. modifiers[..at], ColliderManager, .. modifiers[at..]];
+                colliders = [];
+                List<SequenceParticleCollider> chain = [];
+                for (int j = 0; j <= i % 4; j++)
+                {
+                    var m = Matrix4x4.CreateFromYawPitchRoll(.17f * i, .31f * j, .43f * i);
+                    m.Translation = new(.13f * j, .27f, -.05f * j);
+                    SceneLocal world = new(m, 1 + .21f * j);
+                    float bounce = new float[] { 0, .35f, 1, 1.7f }[(i + j) % 4];
+                    bool die = (i + j) % 5 == 0;
+                    NifParticleCollider c = (i / 4 + j) % 2 == 0
+                        ? new(j, 0, bounce, die, .3f + .2f * j)
+                        : new(j, 0, bounce, die, 0, new(1.7f, 4), Vector3.UnitX, Vector3.UnitY);
+                    chain.Add(c.Resolve(system, world));
+                    colliders.Add(c.Source(Raw(world)));
+                }
+                managers = [[.. chain]];
+            }
             float strength = (i % 7 - 2) * .51f;
             if (schedule == Schedule.Wind)
             {
@@ -242,12 +265,14 @@ internal static class ParticleProbe
                     fields[0] = new SequenceParticleWind(strength, vector);
                 }
                 Vector3? source = linked ? new Vector3(frame * .37f, i - frame * frame * .006f, frame % 3) : null;
+                List<object>? impacts = managers == null ? null : [];
                 int visited = published ? particles.Update(clocked ? controller.ScaledTime : time, modifiers, budget,
-                    view, reset, forces: fields, draw: Draw, inheritPosition: source) : 0;
+                    view, reset, forces: fields, draw: Draw, inheritPosition: source, colliders: managers,
+                    impact: impacts == null ? null : h => impacts.Add(NifParticleCollider.Impact(h))) : 0;
                 visits.Add(new { time = clock, ages, draws, first, count, particles = pending,
                     emitter.Remainder, limit, factor, birthDraws, update = new { time, reset, view, visited, particles.First,
                         enabled, force, published, pending = particles.Pending.Length, systemTime = particles.Time,
-                        sceneDraws = random?.Draws, wind,
+                        sceneDraws = random?.Draws, wind, impacts,
                         inheritance = InheritState(inheritance), source = source is { } pos ? Words(pos.X, pos.Y, pos.Z) : null,
                         clock = Words(controller.StartTime, controller.LastTime, controller.Accumulated, controller.ScaledTime),
                         changed = published && particles.BoundPresenceChanged,
@@ -262,9 +287,34 @@ internal static class ParticleProbe
                 inheritance = InheritSettings(inheritance), linked,
                 channels = (int)channels, capacity, active = 0, imageCount,
                 restored = false, radiusScale = 1, system = Raw(system), relative = Raw(identity), node = (int?)null,
-                forces = sources,
+                forces = sources, colliders, boundaries = colliders != null && i == 0 ? ColliderBoundaries(identity) : null,
                 lod = Words(lod.Begin, lod.End, lod.Emission, lod.Radius), dimensions = Words(3, 4, .45f),
                 settings = Settings(settings), visits };
+        }
+    }
+
+    private static IEnumerable<object> ColliderBoundaries(SceneLocal identity)
+    {
+        NifParticleCollider plane = new(0, 0, .5f, false, 0, new(2, 2), Vector3.UnitX, Vector3.UnitY);
+        NifParticleCollider sphere = new(1, 0, 1, false, 1);
+        NifParticleCollider[][] chains = [[plane], [sphere], [plane, sphere], [sphere, plane],
+            [plane, plane with { Bounce = 2 }], [sphere, sphere with { Bounce = 2 }], []];
+        foreach (var chain in chains)
+        {
+            var resolved = Array.ConvertAll(chain, c => c.Resolve(identity, identity));
+            List<object> rays = [];
+            foreach (float x in new[] { 0, MathF.BitDecrement(1), 1, MathF.BitIncrement(1) })
+            foreach (float z in new[] { -2, -1, -.001f, MathF.BitIncrement(-.001f), 0,
+                         MathF.BitDecrement(.001f), .001f, 1, 2 })
+            foreach (float end in new[] { 1, 1.5f, 2, MathF.BitIncrement(2) })
+            {
+                float speed = z < 0 ? 2 : -2;
+                var p = new SequenceParticle(0, new(x, 0, z), new(0, 0, speed), 0, 3, 0, null, null, null, null);
+                var hit = SequenceParticleCollider.Query(resolved, p, 1, end);
+                rays.Add(new { input = Words(x, z, speed, end), impacts = hit is { } h
+                    ? new[] { NifParticleCollider.Impact(h) } : Array.Empty<object>() });
+            }
+            yield return new { colliders = chain.Select(c => c.Source(Raw(identity))), rays };
         }
     }
 

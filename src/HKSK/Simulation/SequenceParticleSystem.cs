@@ -5,7 +5,7 @@ namespace HKSK.Simulation;
 public enum SequenceParticleModifier
 {
     AgeDeath, Lod, Emitter, Spawn, Position, BoundUpdate, SimpleColor, Scale, Rotation, SubTexture, Gravity, Drag, Bomb,
-    InheritVelocity, Recycle, Wind
+    InheritVelocity, Recycle, Wind, ColliderManager
 }
 
 /// <summary>A resolved slot-37 field. Repeated occurrences may use different
@@ -75,7 +75,8 @@ public sealed class SequenceParticleSystem
     // modifier result ends traversal even when later modifiers are active.
     public int Update(float time, ReadOnlySpan<SequenceParticleModifier> modifiers, SequenceParticleBudget budget,
         SequenceParticleView? view = null, bool reset = false, Action? resetControllers = null,
-        ReadOnlySpan<ISequenceParticleField> forces = default, Func<int>? draw = null, Vector3? inheritPosition = null)
+        ReadOnlySpan<ISequenceParticleField> forces = default, Func<int>? draw = null, Vector3? inheritPosition = null,
+        IReadOnlyList<SequenceParticleCollider[]>? colliders = null, Action<SequenceParticleImpact>? impact = null)
     {
         batch.Commit();
         bool hadRadius = BitConverter.SingleToInt32Bits(Bound.Radius) != 0;
@@ -89,13 +90,18 @@ public sealed class SequenceParticleSystem
         }
         if (Time == float.MinValue) Time = time;
         Bound = default;
-        int visited = 0, field = 0;
+        int visited = 0, field = 0, manager = 0;
         foreach (var modifier in modifiers)
         {
             visited++;
             switch (modifier)
             {
                 case SequenceParticleModifier.AgeDeath: Age(time); break;
+                case SequenceParticleModifier.ColliderManager:
+                    if (colliders == null || manager >= colliders.Count)
+                        throw new InvalidOperationException("Missing particle collider chain.");
+                    Collide(time, colliders[manager++], impact);
+                    break;
                 case SequenceParticleModifier.Lod:
                     if (view is { } camera) UpdateLod(camera);
                     break;
@@ -201,10 +207,33 @@ public sealed class SequenceParticleSystem
             float age = Delta(time, p) + p.Age;
             if (age > p.LifeSpan)
             {
-                int tail = batch.RemoveLast();
-                if (i != tail) records[i] = records[tail] with { Index = i };
+                Remove(i);
             }
             else records[i] = p with { Age = age };
+        }
+    }
+
+    private void Remove(int index)
+    {
+        int tail = batch.RemoveLast();
+        if (index != tail) records[index] = records[tail] with { Index = index };
+    }
+
+    // FA9E10 starts every ray at the system's previous time, not the
+    // particle's birth. FC1FAA may tail-swap before FA9F17 stamps the slot;
+    // that replacement then skips the rest of the collision pass.
+    private void Collide(float time, SequenceParticleCollider[] chain, Action<SequenceParticleImpact>? impact)
+    {
+        for (int i = 0; i < batch.Active; i++)
+        {
+            var hit = SequenceParticleCollider.Query(chain, records[i], Time, time);
+            if (hit is { } h)
+            {
+                impact?.Invoke(h);
+                if (h.Die) Remove(i);
+                else records[i] = records[i] with { Position = h.Position, Velocity = h.Velocity };
+            }
+            records[i] = records[i] with { Born = hit?.Time ?? Time };
         }
     }
 
@@ -242,8 +271,12 @@ public sealed class SequenceParticleSystem
         {
             var p = records[i];
             var r = new Vector3(p.Size!.Value * p.Radius!.Value);
-            min = Vector3.Min(p.Position - r, min);
-            max = Vector3.Max(p.Position + r, max);
+            // MINSS/MAXSS leave the previous extent on an unordered
+            // comparison (including a nonfinite collider response).
+            var lo = p.Position - r;
+            var hi = p.Position + r;
+            min = new(lo.X < min.X ? lo.X : min.X, lo.Y < min.Y ? lo.Y : min.Y, lo.Z < min.Z ? lo.Z : min.Z);
+            max = new(hi.X > max.X ? hi.X : max.X, hi.Y > max.Y ? hi.Y : max.Y, hi.Z > max.Z ? hi.Z : max.Z);
         }
         var d = max - min;
         history[Cursor] = new((max + min) * .5f, MathF.Sqrt(d.Y*d.Y + d.X*d.X + d.Z*d.Z) * .5f);
