@@ -1,0 +1,13 @@
+{
+  "frames": 280,
+  "controllers": {
+    "AnimIdle01": { "end": 1, "loop": true },
+    "AnimIdle02": { "end": 1, "loop": true }
+  },
+  "events": {
+    "3": ["Open"],
+    "90": ["Trans01"],
+    "145": ["Close"],
+    "230": ["Trans02"]
+  }
+}

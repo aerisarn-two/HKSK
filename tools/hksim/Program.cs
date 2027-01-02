@@ -12,13 +12,14 @@ if (args is ["--verify-native"]) return NativeComparison.Run();
 if (args is ["--verify-splines"]) return NativeComparison.Splines();
 if (args is ["--verify-bank", var directory]) return NativeComparison.Bank(directory);
 if (args is ["--verify-foot-bank"]) return NativeComparison.FootBank();
-if (args.Length != 3 && args is not ["--measure-skin" or "--check-bank" or "--probe-roots", _])
+if (args.Length != 3 && args is not ["--measure-skin" or "--check-bank" or "--probe-roots" or "--probe-objects", _])
 {
     Console.Error.WriteLine("hksim <motion bank | HBT_Sample_Project directory | Project.hkx> <case.json> <report.json>");
     Console.Error.WriteLine("hksim --check-bank <directory>");
     Console.Error.WriteLine("hksim --probe-roots <extracted meshes> [--ground] > roots.json");
     Console.Error.WriteLine("hksim --probe-events <extracted meshes> <plan.json> > events.json");
-    Console.Error.WriteLine("hksim --play-sequences <behavior.hkx> <plan.json> > sequences.json");
+    Console.Error.WriteLine("hksim --play-sequences <behavior.hkx | object-project.hkx> <plan.json> > sequences.json");
+    Console.Error.WriteLine("hksim --probe-objects <extracted meshes> > objects.json");
     Console.Error.WriteLine("hksim --compare-hle <extracted meshes> <stream.jsonl> < inputs.json");
     Console.Error.WriteLine("hksim --measure-skin <case.json> < capture.json");
     return 2;
@@ -26,6 +27,11 @@ if (args.Length != 3 && args is not ["--measure-skin" or "--check-bank" or "--pr
 
 try
 {
+    if (args is ["--probe-objects", var objectMeshes])
+    {
+        Console.WriteLine(JsonSerializer.Serialize(ObjectProbe.Run(objectMeshes), json));
+        return 0;
+    }
     if (args is ["--play-sequences", var behaviorPath, var sequencePlan])
     {
         var playback = JsonSerializer.Deserialize<SequenceReplay.Plan>(File.ReadAllText(sequencePlan), json)

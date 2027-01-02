@@ -314,17 +314,23 @@ dotnet "$sim" --play-sequences "$objects/stagesnoloopssound/behaviors/behavior.h
   tools/hksim/cases/object-stages.json > stages.json
 dotnet "$sim" --play-sequences "$objects/blendbetweenstatesvariables/behaviors/behavior.hkx" \
   tools/hksim/cases/object-blend.json > blend.json
+dotnet "$sim" --play-sequences "$meshes/clutter/eyeofmagnus/eyeofmagnus01.hkx" \
+  tools/hksim/cases/object-eye.json > eye.json
+dotnet "$sim" --probe-objects "$meshes" > objects.json
 ```
 
 These are real behaviors with **supplied** controller intervals and text
-keys. The player uses a one-bone character, no actor cache and the Skyrim
-wrapper pump. It needs a separate animation binding if a skeletal clip is
-reached. `controllers` maps sequence names to `end`, optional `start`
+keys. A standalone behavior uses a one-bone character. Pass the object
+project instead to follow its character, skeleton and behavior links and
+sample real HKX clips with the saved default event mode. Both routes use
+the Skyrim wrapper pump without actor movement data. `controllers` maps
+sequence names to `end`, optional `start`
 (0), `frequency` (1), `loop` (false) and ordered `keys` (`time`, `text`).
 Omit a name to simulate failed lookup. Optional `variables`, `variableFrames`
 and `events` apply before zero-based updates at `hz` (30 by default).
-The trace records controller callbacks, active clocks and queued deliveries
-by pass. No Ni scene graph is rendered.
+The trace records controller callbacks, active clocks, immediate notifications,
+nested updates, queued deliveries by pass and the combined export list.
+No Ni scene graph is rendered.
 
 `54CAD0` resolves the whole text first, then the prefix before the first
 period, with the remaining text as payload. Unknown keys are ignored.
@@ -332,6 +338,20 @@ The stages example delivers the complete dotted `SoundPlay` name on
 frame 0, changes state at 3 and 11, and sends `example.object` as a
 payload at 4. In the blend example the two controller weights first
 change to 0.97 and 0.03 at frame 5, one update after the input change.
+The Eye example drives both FX controllers alongside a 62-bone skeleton.
+The supplied notifications at 3, 90, 145 and 230 switch the skeletal arm
+from `State01` through `Seq01`, `Seq01.hkx`, `Seq00.hkx` and back.
+These are test inputs, not inferred controller timings.
+
+`--probe-objects` discovers project packfiles by path, excluding stems
+with actor movement caches. It preserves duplicate stems and reports
+whether each name occurs in the merged object list. Each project gets
+30 wrapper updates at 30 Hz, seed 0, one-second nonlooping sequence
+controllers without text keys, and no external events. The first 1.7.104
+run found 408 files and completed 397. Six unlisted projects point to
+the absent `Fireball01HandEffects` character; `shoutimod.hkx` names none.
+Four more stopped on wide track bindings or zero-weight machine arms.
+The 380 non-actor AnimationData entries are not a file inventory.
 
 Pass a `SequenceService` to the graph player for `BGSGamebryoSequenceGenerator`.
 `Unavailable` represents a missing singleton. An omitted service is an

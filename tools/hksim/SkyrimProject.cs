@@ -11,7 +11,9 @@ using HKX2;
 
 internal sealed class SkyrimProject
 {
-    private readonly ActorProject project;
+    private readonly AnimationDataProject? animationData;
+    private readonly CharacterFile character;
+    private readonly BehaviorGraph files;
     private readonly string stem;
     private readonly string folder;
     private readonly GraphEditor graph;
@@ -23,7 +25,8 @@ internal sealed class SkyrimProject
     public List<string> Bindings { get; } = [];
     public HashSet<string> Additive { get; } = [];
     public Dictionary<string, (string Behavior, string CacheName, MovementBinding Binding)> Sources { get; } = [];
-    public TransitionEvents DefaultEvents => (TransitionEvents)project.ProjectFile!.Data.m_defaultEventMode;
+    public TransitionEvents DefaultEvents { get; }
+    internal GraphEditor Editor => graph;
     private readonly Dictionary<string, float> values = [];
     private readonly HashSet<string> used = [];
     private bool resolve;
@@ -40,19 +43,39 @@ internal sealed class SkyrimProject
 
     public SkyrimProject(ActorProject actor, string? behavior = null)
     {
-        project = actor;
+        animationData = actor.Data;
+        files = actor.Graph;
         stem = actor.Name;
         folder = actor.Folder ?? throw new InvalidDataException("Missing project file.");
-        var character = project.Character ?? throw new InvalidDataException("Missing character.");
+        DefaultEvents = (TransitionEvents)actor.ProjectFile!.Data.m_defaultEventMode;
+        character = actor.Character ?? throw new InvalidDataException("Missing character.");
         Rig = HkxAnimationFile.ReadSkeleton(Resolve(character.RigName));
-        var selected = (behavior == null ? project.Graph.RootFile : project.Behaviors.SingleOrDefault(b =>
+        var selected = (behavior == null ? files.RootFile : files.Files.SingleOrDefault(b =>
             Path.GetFileName(b.File.Path).Equals(behavior, StringComparison.OrdinalIgnoreCase))) ??
             throw new InvalidDataException($"Behavior {behavior} is not loaded by {stem}. Loaded files: " +
-                string.Join(", ", project.Behaviors.Select(b => Path.GetFileName(b.File.Path))));
+                string.Join(", ", files.Files.Select(b => Path.GetFileName(b.File.Path))));
         graph = new GraphEditor(selected.File);
-        foreach (var behaviorFile in project.Behaviors)
+        foreach (var behaviorFile in files.Files)
             if (behaviorFile.File.First<hkbBehaviorGraph>() is { } owner)
                 behaviorNames.Add(owner, Path.GetFileName(behaviorFile.File.Path));
+        nodes = graph.Reachable().ToArray();
+    }
+
+    // Object projects do not have a clip/movement block. Follow the actual
+    // project -> character -> graph links even for duplicate project stems.
+    internal SkyrimProject(ProjectFile file)
+    {
+        stem = Path.GetFileNameWithoutExtension(file.File.Path);
+        folder = file.Folder;
+        DefaultEvents = (TransitionEvents)file.Data.m_defaultEventMode;
+        if (file.CharacterFiles.Count != 1)
+            throw new NotSupportedException($"Expected one character, found {file.CharacterFiles.Count}.");
+        character = CharacterFile.Load(Resolve(file.CharacterFiles[0]));
+        Rig = HkxAnimationFile.ReadSkeleton(Resolve(character.RigName));
+        var behavior = BehaviorFile.Load(Resolve(character.BehaviorFilename));
+        graph = new(behavior.File);
+        files = BehaviorGraph.Read([behavior], character.BehaviorFilename);
+        behaviorNames.Add(graph.Graph, Path.GetFileName(behavior.File.Path));
         nodes = graph.Reachable().ToArray();
     }
 
@@ -73,7 +96,6 @@ internal sealed class SkyrimProject
 
     public RagdollInput Ragdoll(RagdollSample initial)
     {
-        var character = project.Character!;
         if (character.Data.m_scale != 1 || string.IsNullOrEmpty(character.RagdollName))
             throw new NotSupportedException("Pose matching requires unit character scale and a ragdoll file.");
         var file = HavokFile.Load(Resolve(character.RagdollName));
@@ -120,7 +142,8 @@ internal sealed class SkyrimProject
         Dictionary<string, MotionClip> clips, uint? randomState = null, string? speedCache = null,
         bool passThroughSpeed = false, RagdollInput? ragdoll = null, Func<FootRay, FootRayHit?>? castFootRay = null,
         int? isolateStateGenerator = null, GraphActivation activation = GraphActivation.Havok,
-        float[]? footCloneScratch = null, LimbScene? limbScene = null)
+        float[]? footCloneScratch = null, LimbScene? limbScene = null, SequenceService? sequences = null,
+        TransitionEvents? defaultEvents = null)
     {
         var machine = name == null ? graph.Graph.m_rootGenerator as hkbStateMachine ??
             throw new NotSupportedException("Expected a root state machine.") :
@@ -145,7 +168,6 @@ internal sealed class SkyrimProject
         {
             if (isolateStateGenerator != null)
                 throw new NotSupportedException("An isolated state generator must be local to its behavior file.");
-            var files = project.Graph;
             links = new(graph.Graph, path => files.Resolve(path)?.File.First<hkbBehaviorGraph>());
         }
         var variables = links?.Words ?? Variables.Of(graph.Graph);
@@ -159,7 +181,7 @@ internal sealed class SkyrimProject
         if (listeners || bones == null && nodes.Any(n => n is hkbKeyframeBonesModifier or hkbRigidBodyRagdollControlsModifier
                 or hkbPoweredRagdollControlsModifier))
         {
-            string path = project.Character!.RagdollName;
+            string path = character.RagdollName;
             if (string.IsNullOrEmpty(path)) bones = 0;
             else if (HavokPath.Resolve(folder, path) is { } file)
             {
@@ -182,14 +204,14 @@ internal sealed class SkyrimProject
         }
         if (footCloneScratch != null && (footCloneScratch.Length != 4 || !footCloneScratch.All(float.IsFinite)))
             throw new InvalidDataException("Expected four finite footCloneScratch components.");
-        var upAxis = project.Character!.Data.m_modelUpMS;
-        return (new(machine, variables, g => DirectClip(g, clips), EventId, DefaultEvents,
-            g => DirectClip(g, clips, liveInputs: true), Properties.Of(project.Character!.Data),
+        var upAxis = character.Data.m_modelUpMS;
+        return (new(machine, variables, g => DirectClip(g, clips), EventId, defaultEvents ?? DefaultEvents,
+            g => DirectClip(g, clips, liveInputs: true), Properties.Of(character.Data),
             speeds: speeds, ragdoll: ragdoll, ragdollBoneCount: bones, ragdollBodyMap: bodyMap,
-            castFootRay: castFootRay, footAxes: FootAxes.FromCharacter(project.Character.Data), links: links,
+            castFootRay: castFootRay, footAxes: FootAxes.FromCharacter(character.Data), links: links,
             modelUp: new(upAxis.X, upAxis.Y, upAxis.Z), activation: activation,
             footCloneScratch: footCloneScratch == null ? null : _ => new(footCloneScratch), limbScene: limbScene,
-            characterRig: Rig), variables);
+            characterRig: Rig, sequences: sequences), variables);
     }
 
     public Fade Effect(string name)
@@ -209,7 +231,7 @@ internal sealed class SkyrimProject
             b.m_name == name);
         var variables = InitialWords(initial);
         var player = BlenderPlayer.FromGenerator(root, variables, g => DirectClip(g, clips, liveInputs: true),
-            ragdoll, Properties.Of(project.Character!.Data), characterRig: Rig);
+            ragdoll, Properties.Of(character.Data), characterRig: Rig);
         return (player, variables);
     }
 
@@ -321,10 +343,14 @@ internal sealed class SkyrimProject
         };
         if (hint == 1) Additive.Add(name);
         else if (hint != 0) throw new NotSupportedException($"Unsupported blend hint {hint} on {name}.");
-        var entry = project.Data.Block.Clips.SingleOrDefault(c => c.Name == g.m_name)
-            ?? throw new InvalidDataException($"Missing cache entry: {g.m_name}.");
-        // The agent looks up the clip name, even if the animation path points elsewhere.
-        var binding = AnimationMovement.Resolve(project.Data, entry);
+        MovementBinding binding = new(-1, -1, null);
+        if (animationData != null)
+        {
+            // The agent looks up the clip name, even if the animation path points elsewhere.
+            var entry = animationData.Block.Clips.SingleOrDefault(c => c.Name == g.m_name)
+                ?? throw new InvalidDataException($"Missing cache entry: {g.m_name}.");
+            binding = AnimationMovement.Resolve(animationData, entry);
+        }
         Sources.Add(name, (behavior, g.m_name, binding));
         var movement = binding.Movement;
         List<SyncPoint> points = [];
@@ -351,7 +377,7 @@ internal sealed class SkyrimProject
                 cropped ? 0 : start, speed, markers, cues, cache, reference, g.m_enforcedDuration,
                 fillMissing: (g.m_flags & 8) != 0, additive: hint == 1);
         if ((g.m_flags & 4) != 0)
-            clip = clip.WithMirror(mirror ??= new(Rig, project.Character!.Data.m_mirroredSkeletonInfo ??
+            clip = clip.WithMirror(mirror ??= new(Rig, character.Data.m_mirroredSkeletonInfo ??
                 throw new InvalidDataException($"Missing mirror settings on {name}.")));
         if (g.m_mode == 3) clip = clip.WithPingPong((g.m_flags & 2) != 0 ? PingPongMode.OneLeg : PingPongMode.RoundTrip);
         if ((g.m_flags & 33) != 0)
