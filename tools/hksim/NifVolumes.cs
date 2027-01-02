@@ -96,7 +96,7 @@ internal sealed class NifVolumes
         int first = cursor;
         List<object> particles = [];
         int count, start;
-        if (life?.Find(target.Object) is { } system)
+        if (life?.BeforeEmission(target.Object, scalars) is { } system)
         {
             int previous = system.Pending.Length;
             foreach (var request in requests)

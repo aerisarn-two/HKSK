@@ -17,10 +17,11 @@ public sealed class SequenceParticleBudget
 }
 
 [Flags]
-public enum SequenceParticleChannels { None = 0, Color = 1, Radius = 2, Size = 4, Image = 8 }
+public enum SequenceParticleChannels { None = 0, Color = 1, Radius = 2, Size = 4, Image = 8, Spin = 16, Axis = 32 }
 public enum SequenceVolume { Box, Cylinder, Sphere }
 public readonly record struct SequenceParticle(int Index, Vector3 Position, Vector3 Velocity, float Age,
-    float LifeSpan, float Born, Vector4? Color, float? Radius, float? Size, byte? Image);
+    float LifeSpan, float Born, Vector4? Color, float? Radius, float? Size, byte? Image,
+    SequenceParticleSpin? Spin = null, Vector3? Axis = null);
 
 /// <summary>FA3E20 reserves a contiguous new-particle range after the active
 /// records. Systems may have multiple emitters sharing this storage.</summary>
@@ -85,7 +86,7 @@ public sealed class SequenceParticleEmitter(float remainder = .5f)
     // Both FA07E4 and FA08B5 start with half a particle.
     public float Remainder { get; private set; } = remainder is >= 0 and < 1 ? remainder
         : throw new ArgumentOutOfRangeException(nameof(remainder));
-    private const float Unit = 1f / short.MaxValue;
+    internal const float Unit = 1f / short.MaxValue;
     private const int TableSize = 512;
     private static readonly (float Sin, float Cos)[] angles = Table();
 
@@ -103,6 +104,15 @@ public sealed class SequenceParticleEmitter(float remainder = .5f)
     private static (float Sin, float Cos) Direction(float angle) =>
         angles[(int)(angle * (TableSize / MathF.Tau)) & (TableSize - 1)];
 
+    internal static int CheckedDraw(Func<int> random)
+    {
+        int value = random();
+        return (uint)value <= short.MaxValue ? value : throw new InvalidDataException("Expected a 15-bit CRT draw.");
+    }
+
+    internal static (float Sin, float Cos) RandomDirection(int draw, bool half = false) =>
+        angles[(int)(draw * ((half ? TableSize / 2 : TableSize) * Unit)) & (TableSize - 1)];
+
     public void Emit(SequenceEmission request, SequenceBirthSettings settings, SequenceEmissionVolume volume,
         SequenceParticleBatch batch, float factor, float radiusScale, Func<int> random, Action<SequenceParticle> publish)
     {
@@ -111,14 +121,10 @@ public sealed class SequenceParticleEmitter(float remainder = .5f)
         int count = (int)scaled;
         Remainder = scaled - count;
         if (count > request.Ages.Length) throw new InvalidDataException("Missing particle ages after scaling.");
-        int Draw()
-        {
-            int value = random();
-            return (uint)value <= short.MaxValue ? value : throw new InvalidDataException("Expected a 15-bit CRT draw.");
-        }
+        int Draw() => CheckedDraw(random);
         float Half() => Draw() * Unit - .5f;
         float Signed() => Draw() * (2 * Unit) - 1;
-        (float Sin, float Cos) Angle() => angles[(int)(Draw() * (TableSize * Unit)) & (TableSize - 1)];
+        (float Sin, float Cos) Angle() => RandomDirection(Draw());
 
         for (int i = 0; i < count; i++)
         {

@@ -7,11 +7,22 @@ using Kind = HKSK.Simulation.SequenceParticleModifier;
 /// its previous probe boundary and reports the missing operation.</summary>
 internal sealed class NifParticleLife(NifHierarchy hierarchy, NifBounds bounds)
 {
-    private sealed record Slot(SequenceParticleSystem System, Kind[] Modifiers);
+    private sealed record Slot(SequenceParticleSystem System, Kind[] Modifiers, int? RotationBlock);
     private readonly Dictionary<int, Slot> slots = [];
     internal SequenceParticleBudget Budget { get; } = new();
     internal List<object> Excluded { get; } = [];
     internal SequenceParticleSystem? Find(int id) => slots.GetValueOrDefault(id)?.System;
+
+    internal SequenceParticleSystem? BeforeEmission(int id, NifScalarWrites scalars)
+    {
+        if (!slots.TryGetValue(id, out var slot)) return null;
+        if (slot.RotationBlock is int block && slot.System.Rotation is { } rotation)
+            slot.System.Rotation = rotation with
+            {
+                Speed = scalars.Current(block, SequenceScalarField.InitialRotationSpeed, rotation.Speed)
+            };
+        return slot.System;
+    }
 
     internal object? Bind(NifModel model, NifEmitter target, NifItem data, SequenceParticleBatch batch)
     {
@@ -33,6 +44,7 @@ internal sealed class NifParticleLife(NifHierarchy hierarchy, NifBounds bounds)
                 "NiPSysSpawnModifier" => Kind.Spawn,
                 "BSPSysSimpleColorModifier" => Kind.SimpleColor,
                 "BSPSysScaleModifier" => Kind.Scale,
+                "NiPSysRotationModifier" => Kind.Rotation,
                 "NiPSysPositionModifier" => Kind.Position,
                 "NiPSysBoundUpdateModifier" => Kind.BoundUpdate,
                 _ => null
@@ -54,12 +66,32 @@ internal sealed class NifParticleLife(NifHierarchy hierarchy, NifBounds bounds)
         var scales = byKind.TryGetValue(Kind.Scale, out var scale) ? NifParticleAppearance.Scales(model, scale) : null;
         SequenceParticleColor? curve = byKind.TryGetValue(Kind.SimpleColor, out var colors)
             ? NifParticleAppearance.Color(model, colors) : null;
-        var system = new SequenceParticleSystem(batch.Capacity, batch.Channels, batch.ImageCount, skip, bounds.Model(target.Object))
+        var channels = batch.Channels;
+        SequenceParticleRotation? rotation = null;
+        int? rotationBlock = null;
+        if (byKind.TryGetValue(Kind.Rotation, out var rot))
         {
-            Lod = settings, ColorCurve = curve, SizeCurve = scales == null ? null : new(scales)
+            if (model.GetUInt(data, "Has Rotations") != 0) return Exclude("Quaternion particle rotations");
+            if (model.GetUInt(data, "Has Rotation Angles") != 0)
+            {
+                if (model.GetUInt(data, "Has Rotation Speeds") == 0) return Exclude("Missing rotation speeds");
+                channels |= SequenceParticleChannels.Spin;
+            }
+            if (model.GetUInt(data, "Has Rotation Axes") != 0) channels |= SequenceParticleChannels.Axis;
+            NifItem Field(string key) => model.FindItem(rot, key) ?? throw new InvalidDataException($"Missing rotation {key}.");
+            float Value(string key) => Field(key).Value.ToFloat();
+            rotation = new(Value("Rotation Speed"), Value("Rotation Speed Variation"),
+                Value("Rotation Angle"), Value("Rotation Angle Variation"), Field("Axis").Value.Get<NifVector3>().ToNumerics(),
+                model.GetUInt(rot, "Random Axis") != 0, model.GetUInt(rot, "Random Rot Speed Sign") != 0);
+            rotationBlock = model.IndexOf(rot);
+        }
+        var system = new SequenceParticleSystem(batch.Capacity, channels, batch.ImageCount, skip, bounds.Model(target.Object))
+        {
+            Lod = settings, ColorCurve = curve, SizeCurve = scales == null ? null : new(scales), Rotation = rotation
         };
-        slots.Add(target.Object, new(system, [.. order]));
+        slots.Add(target.Object, new(system, [.. order], rotationBlock));
         return new { skip, order, lod = Words(settings.Begin, settings.End, settings.Emission, settings.Radius),
+            rotation = RotationSettings(rotation, channels),
             colors = curve is { } c ? NifParticleAppearance.Raw(c) : null, scales = scales == null ? null : Words(scales) };
     }
 

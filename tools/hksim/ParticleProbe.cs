@@ -12,16 +12,23 @@ internal static class ParticleProbe
             s.PlanarVariation, s.Color.X, s.Color.Y, s.Color.Z, s.Color.W,
             s.Radius, s.RadiusVariation, s.LifeSpan, s.LifeVariation, s.RadiusScale);
 
+    internal static object? RotationSettings(SequenceParticleRotation? rotation, SequenceParticleChannels channels) =>
+        rotation is { } r ? new { r.RandomAxis, r.RandomSign, spin = channels.HasFlag(SequenceParticleChannels.Spin),
+            axis = channels.HasFlag(SequenceParticleChannels.Axis),
+            values = Words(r.Speed, r.SpeedVariation, r.Angle, r.AngleVariation, r.Axis.X, r.Axis.Y, r.Axis.Z) } : null;
+
     internal static object Record(SequenceParticle p)
     {
         var v = p.Velocity;
         return new { p.Index, position = Words(p.Position.X, p.Position.Y, p.Position.Z),
             info = Words(v.X, v.Y, v.Z, p.Age, p.LifeSpan, p.Born),
+            spin = p.Spin is { } spin ? Words(spin.Angle, spin.Speed) : null,
+            axis = p.Axis is { } axis ? Words(axis.X, axis.Y, axis.Z) : null,
             color = p.Color is { } c ? Words(c.X, c.Y, c.Z, c.W) : null,
             radius = p.Radius is float r ? BitConverter.SingleToInt32Bits(r) : (int?)null, p.Size, p.Image };
     }
 
-    internal static IEnumerable<object> Life(bool clocked)
+    internal static IEnumerable<object> Life(bool clocked, bool rotate)
     {
         var rng = new Random(0x1217);
         for (int i = 0; i < 36; i++)
@@ -36,7 +43,20 @@ internal static class ParticleProbe
             var budget = new SequenceParticleBudget();
             var emitter = new SequenceParticleEmitter();
             SequenceParticleLod lod = new(3.75f, 9.5f, .34f, 1.77f);
-            var particles = new SequenceParticleSystem(capacity, channels, imageCount, skip) { Lod = lod };
+            SequenceParticleRotation? rotation = null;
+            if (rotate)
+            {
+                if (i % 4 != 0) channels |= SequenceParticleChannels.Spin;
+                if (i % 3 != 0) channels |= SequenceParticleChannels.Axis;
+                float turns = 5 * MathF.Tau;
+                float angle = (i / 4) switch
+                {
+                    0 => MathF.Tau, 1 => turns, 2 => MathF.BitIncrement(turns), 3 => -turns, _ => 1.75f
+                };
+                rotation = new(i < 16 ? 0 : 132, i < 16 ? 0 : 58, angle, i < 16 ? 0 : 14,
+                    new(2, -.125f, 4), (i & 4) != 0, (i & 2) != 0);
+            }
+            var particles = new SequenceParticleSystem(capacity, channels, imageCount, skip) { Lod = lod, Rotation = rotation };
             float frequency = new float[] { 1, .73f, 0, -.5f }[(i / 3) % 4];
             float phase = (i % 5) * .083f;
             bool loop = i % 2 == 0;
@@ -48,6 +68,11 @@ internal static class ParticleProbe
                 2 => [Position, AgeDeath, BoundUpdate, Lod],
                 _ => [AgeDeath, Lod, Spawn, BoundUpdate, Position]
             };
+            if (rotate)
+            {
+                int at = Array.IndexOf(modifiers, Position) + (i % 5 == 0 ? 1 : 0);
+                modifiers = [.. modifiers[..at], Rotation, .. modifiers[at..]];
+            }
             var settings = new SequenceBirthSettings(7, 3, 1.57f, 1, 0, 3, new(.5f, 1, .84f, 1),
                 .9f, i % 3 == 2 ? 1.3f : .45f, .51f, .57f);
             var identity = new SceneLocal(Matrix4x4.Identity, 1);
@@ -91,6 +116,7 @@ internal static class ParticleProbe
                         active = particles.Active.ToArray().Select(Record) } });
             }
             yield return new { i, shape, skip, modifiers, clocked, frequency, phase, loop,
+                rotation = RotationSettings(rotation, channels),
                 channels = (int)channels, capacity, active = 0, imageCount,
                 restored = false, radiusScale = 1, system = Raw(identity), relative = Raw(identity), node = (int?)null,
                 lod = Words(lod.Begin, lod.End, lod.Emission, lod.Radius), dimensions = Words(3, 4, .45f),

@@ -32,6 +32,23 @@ def map_particles(native, pe):
     return tables
 
 
+def bind_rotation(put, ptr, data, settings, storage):
+    angle, speed, axis = storage
+    put(ptr+48, "7iBB", *settings["values"], settings["randomAxis"], settings["randomSign"])
+    put(data+0x50, "QQ", angle if settings["spin"] else 0, axis if settings["axis"] else 0)
+    put(data+0x98, "Q", speed if settings["spin"] else 0)
+
+
+def check_rotation(u, storage, p, key):
+    angle, speed, axis = storage
+    i = p["index"]
+    if p.get("spin") is not None:
+        words = u.mem_read(angle+4*i, 4) + u.mem_read(speed+4*i, 4)
+        assert words == struct.pack("<2i", *p["spin"]), (key, i, p["spin"], struct.unpack("<2i", words))
+    if p.get("axis") is not None:
+        assert u.mem_read(axis+12*i, 12) == struct.pack("<3i", *p["axis"]), (key, i, "axis")
+
+
 def check_particle(u, arrays, p, key):
     positions, info, color, radius, size, image = arrays
     i = p["index"]
@@ -100,12 +117,15 @@ def volume_visits(native, alloc, cleanup, volumes, targets, owner):
             # loop only, retaining the actual caller and allocation state.
             if key[1] not in chains:
                 uc.reg_write(x.UC_X86_REG_RBX, 0)
+        elif address == base+0xf99a13:
+            if key[1] in chains:
+                check_rotation(uc, chains[key[1]].rotation, current["particles"][published-1], key)
         else:
             assert address == base+METHODS[shape]
             assert uc.mem_read(uc.reg_read(x.UC_X86_REG_RDX), 52) == struct.pack("<13i", *current["relative"]), key
             placed += 1
 
-    for pc in (rand, base+0xf999e8, *(base+m for m in METHODS.values())):
+    for pc in (rand, base+0xf999e8, base+0xf99a13, *(base+m for m in METHODS.values())):
         cleanup.callback(u.hook_del, u.hook_add(UC_HOOK_CODE, observe, begin=pc, end=pc))
     consumed = placed = published = 0
     system = storage = key = shape = None
@@ -131,6 +151,7 @@ def volume_visits(native, alloc, cleanup, volumes, targets, owner):
         counts["volumeCalls"] += len(expected["requests"])
         counts["volumeRequests"] += sum(len(r["ages"]) for r in expected["requests"])
         counts["volumeChanged"] += row["settings"] != current["settings"]
+        counts["spinBirths"] += sum(p.get("spin") is not None for p in current["particles"])
         counts[shape] += published
     return check, chains
 
@@ -208,7 +229,8 @@ MODIFIERS = {
     "Spawn": ("NiPSysSpawnModifier", 0x1a66c20, 0xfb9810),
     "BoundUpdate": ("NiPSysBoundUpdateModifier", 0x1a62008, 0xfa80d0),
     "SimpleColor": ("BSPSysSimpleColorModifier", 0x1b4ddb8, 0x157d420),
-    "Scale": ("BSPSysScaleModifier", 0x1a73438, 0x1003bd0)
+    "Scale": ("BSPSysScaleModifier", 0x1a73438, 0x1003bd0),
+    "Rotation": ("NiPSysRotationModifier", 0x1a66a20, 0xfb8c80)
 }
 
 
@@ -216,13 +238,14 @@ def map_life(native, pe):
     base, u = native.base, native.u
     map_appearance(native, pe)
     for page in (0xf14000, 0xf15000, 0xfab000, 0xfa6000, 0xfb7000, 0xfa8000,
-                 0x157e000, 0x14e7000, 0x1b2e000, 0x1b4e000, 0x1b4000):
+                 0x157e000, 0x14e7000, 0x1b2e000, 0x1b4e000, 0x1b4000, 0xfb8000):
         if not any(a <= base+page <= b for a, b, _ in u.mem_regions()):
             u.mem_map(base+page, 4096, UC_PROT_READ | UC_PROT_EXEC)
             off = pe.va2off(base+page)
             u.mem_write(base+page, pe.d[off:off+4096])
     assert pe.qword(base+0x1a628d8+42*8) == base+0xfab490
     assert pe.qword(base+0x1a628d8+39*8) == base+0xfab3c0
+    assert pe.qword(base+0x1a66a20+38*8) == base+0xfb8d60
     for name, table, method in MODIFIERS.values():
         assert base+table in pe.rtti_vftables(name) and pe.qword(base+table+37*8) == base+method
 
@@ -235,6 +258,7 @@ class SceneLife:
         put(self.view+0xf4, "I", 1 << 15)
         put(obj+0x180, "3f", 1, 1, 1)
         self.nodes = []
+        self.rotation = (0, 0, 0)
         link = obj+0x168
         for kind in source["order"]:
             link, = struct.unpack("<Q", u.mem_read(link, 8))
@@ -255,6 +279,10 @@ class SceneLife:
             elif kind == "SimpleColor":
                 put(ptr+48, "18i", *source["colors"])
                 native.call(0x157d6e0, ptr, obj)
+            elif kind == "Rotation":
+                capacity, = struct.unpack("<H", u.mem_read(data+0x12, 2))
+                self.rotation = tuple(alloc(width*capacity) for width in (4, 4, 12))
+                bind_rotation(put, ptr, data, source["rotation"], self.rotation)
             elif kind == "Scale":
                 samples = source["scales"]
                 scale, values = alloc(32), alloc(4*len(samples))
@@ -289,6 +317,8 @@ class SceneLife:
         assert u.mem_read(data+0xa0, 4) == struct.pack("<HH", step["pending"], step["first"]), key
         for particle in step["active"]:
             check_particle(u, self.arrays, particle, key)
+            check_rotation(u, self.rotation, particle, key)
+            counts["liveSpins"] += particle.get("spin") is not None
         counts["liveActive"] += len(step["active"])
         counts["liveModifiers"] += len(calls)
         counts["liveVisits"] += 1
@@ -300,6 +330,7 @@ class Life:
     def __init__(self, native, pe, arena, obj, data, emitter, counts):
         self.native, self.obj, self.data, self.emitter, self.counts = native, obj, data, emitter, counts
         self.arena = arena
+        self.rotation = tuple(arena+i*4096 for i in (3, 4, 5))
         base, u, put = native.base, native.u, native.movement.put
         map_life(native, pe)
         self.parent, self.prop, self.view = arena+0x1000, arena+0x1200, arena+0x1300
@@ -335,6 +366,7 @@ class Life:
         put(obj+0x180, "3fI", 1, 1, 1, 0xff7fffff)
         put(obj+0x110, "16x")
         put(self.data+0x14, "16x")
+        put(self.data+0x50, "16x")
         self.clocked = row["clocked"]
         if self.clocked:
             put(TLS+0x80+0x9cc, "I16x", 0xffffffff)
@@ -359,6 +391,8 @@ class Life:
                 n.call(0xfa8f20, ptr, row["skip"] & 0xffff)
             elif kind == "Lod":
                 put(ptr+48, "4i", *row["lod"])
+            elif kind == "Rotation":
+                bind_rotation(put, ptr, self.data, row["rotation"], self.rotation)
             put(link, "Q", node)
             put(node+16, "Q", ptr)
             link = node
@@ -403,6 +437,9 @@ class Life:
         assert u.mem_read(data+0xa0, 4) == struct.pack("<HH", step["pending"], step["first"]), key
         for particle in step["active"]:
             check_particle(u, arrays, particle, key)
+            check_rotation(u, self.rotation, particle, key)
+            counts["spins"] += particle.get("spin") is not None
+            counts["axes"] += particle.get("axis") is not None
         counts["active"] += active
         counts["boundChanges"] += changed
         counts["rotating"] += cursor != 0
@@ -511,6 +548,8 @@ def run(exe, rows):
             counts["reduced"] += step["factor"] < 1
             for p in step["particles"]:
                 check_particle(u, (positions, info, color, radius, size, image), p, key)
+                if life:
+                    check_rotation(u, life.rotation, p, key)
                 counts[shape] += 1
             if life:
                 life.update(step["update"], (positions, info, color, radius, size, image), key)

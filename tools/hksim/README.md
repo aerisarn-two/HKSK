@@ -1101,6 +1101,28 @@ records matched. Compared with the clock-only run, 769 object bounds
 changed, including 142 root bounds. Both probes covered 907 runnable
 scenes; successful scene traversal alone does not imply particle coverage.
 
+### Particle rotation
+
+```sh
+dotnet "$sim" --sample-particle-rotation |
+  python3 tools/hksim/native_particles.py "$exe"
+```
+
+`NiPSysRotationModifier` initializes each particle inside the emission
+loop (`FB8D60`). The optional axis and angle arrays independently gate
+the draws. Only new particles receive changes in initial rotation speed.
+`FB8C80` advances the angle using the particle's movement timestamp.
+It preserves negative angles and exactly one turn, subtracts whole turns
+up to five turns and clears larger values. The probe varies the position
+modifier's order, tests both sides of the reset threshold and checks
+retirement by tail copy. Across 36 schedules, 109,380 CRT draws, 9,723
+births, 45,732 angle/speed pairs and 47,542 axes matched.
+
+The installed-chain probe gained 36 systems across 33 additional scenes.
+These all store angles and speeds without axes. Native replay matched
+590 rotating births and 1,321 active angle/speed pairs. Live emitter
+settings differed from the saved inputs for 113 of these births.
+
 The manager links sequences in storage order (`F4F46B`). `F501F0`
 rejects an already owned pointer. `F52F63` replaces the name lookup
 when another object has the same fixed name. `native_sequence.lookups`

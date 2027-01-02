@@ -2,7 +2,7 @@ using System.Numerics;
 
 namespace HKSK.Simulation;
 
-public enum SequenceParticleModifier { AgeDeath, Lod, Emitter, Spawn, Position, BoundUpdate, SimpleColor, Scale }
+public enum SequenceParticleModifier { AgeDeath, Lod, Emitter, Spawn, Position, BoundUpdate, SimpleColor, Scale, Rotation }
 public readonly record struct SequenceParticleLod(float Begin, float End, float Emission, float Radius);
 public readonly record struct SequenceParticleView(float Distance, bool IgnoreDistance);
 
@@ -30,6 +30,7 @@ public sealed class SequenceParticleSystem
     public SequenceParticleLod? Lod { get; init; }
     public SequenceParticleColor? ColorCurve { get; init; }
     public SequenceParticleScale? SizeCurve { get; init; }
+    public SequenceParticleRotation? Rotation { get; set; }
 
     public SequenceParticleSystem(ushort capacity, SequenceParticleChannels channels, uint imageCount = 0,
         short updateSkip = -1, SequenceBound initialBound = default)
@@ -47,7 +48,7 @@ public sealed class SequenceParticleSystem
         SequenceEmissionVolume volume, SequenceParticleBudget budget, Func<int> random)
     {
         emitter.Emit(request, settings, volume, batch, budget.Factor, RadiusScale, random,
-            p => records[p.Index] = p);
+            p => records[p.Index] = Rotation?.Initialize(p, batch.Channels, random) ?? p);
     }
 
     // F99510 admits pending rows before checking the reset flag. A false
@@ -80,6 +81,15 @@ public sealed class SequenceParticleSystem
                     if (batch.Active == 0) goto Done;
                     break;
                 case SequenceParticleModifier.Spawn: break; // FB9810, no death callback attached
+                case SequenceParticleModifier.Rotation:
+                    if (batch.Channels.HasFlag(SequenceParticleChannels.Spin))
+                        for (int i = 0; i < batch.Active; i++)
+                        {
+                            var p = records[i];
+                            var spin = p.Spin ?? throw new InvalidOperationException("Missing particle spin initializer.");
+                            records[i] = p with { Spin = spin.Advance(time - p.Born) };
+                        }
+                    break;
                 case SequenceParticleModifier.SimpleColor:
                     if (batch.Channels.HasFlag(SequenceParticleChannels.Color))
                     {
