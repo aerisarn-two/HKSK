@@ -438,7 +438,7 @@ public sealed partial class BlenderPlayer
         }
     }
 
-    private readonly Branch root;
+    private Branch root;
     private readonly MachineArm[] arms;
     private MachineArm[] liveArms = [];
     internal bool IndependentMachinePair => !root.Switch && !root.Synchronized && root.Master < 0 &&
@@ -474,11 +474,11 @@ public sealed partial class BlenderPlayer
     private Matrix4x4 trajectory = Matrix4x4.Identity;
     private double time;
     public BlenderBindings? Bindings => root.Bindings;
-    public IReadOnlyList<int> VariableIndices { get; }
+    public IReadOnlyList<int> VariableIndices { get; private set; } = [];
     public BlenderInputs Inputs => root.Inputs;
     public BlenderFrame Current { get; private set; }
     public PoseMatcher? Matcher => root.Matcher;
-    public bool HasCyclicTransition { get; }
+    public bool HasCyclicTransition { get; private set; }
     public CyclicState? Cyclic => HasCyclicTransition ?
         (active.Find(n => n is Branch { Cyclic: not null }) as Branch)?.Cyclic?.State : null;
     internal IEnumerable<CyclicState> CyclicTransitions =>
@@ -493,7 +493,7 @@ public sealed partial class BlenderPlayer
     public IEnumerable<MatchState> Matches => Machines.SelectMany(m => m.Player.Matches)
         .Concat(active.OfType<Branch>().Select(b => b.State).OfType<MatchState>());
     internal Skeleton Rig => rig;
-    internal hkbGenerator? SavedRoot { get; private init; }
+    internal hkbGenerator? SavedRoot { get; private set; }
     internal GraphClock Sync => root.Sync;
     internal GeneratorEffect? Effect => root.Effect;
     internal Action<MotionClip>? Resetting { get; init; }
@@ -507,7 +507,9 @@ public sealed partial class BlenderPlayer
         Array.Find(arms, a => ReferenceEquals(a.Saved, saved))?.Live?.Runtime;
     private MachineArm? NestedArm { get; init; }
     internal NestedMachine? Machine => NestedArm?.Live;
-    internal IEnumerable<MotionClip> Clips => leaves.Select(c => c.Clip);
+    internal IEnumerable<MotionClip> Clips => reachable.Select(c => c.Clip);
+    // Keep diagnostic slot numbers stable when a live subtree becomes the root.
+    private Leaf[] reachable = [];
     private IEnumerable<T> Ordered<T>(Func<MotionPlayer,IEnumerable<T>> machines, Func<Leaf,T> clip, bool primary)
     {
         foreach (var node in active)
@@ -538,7 +540,7 @@ public sealed partial class BlenderPlayer
     internal bool HasFixedControl(MotionClip clip) =>
         clip.Loop && SavedRoot is hkbBlenderGenerator group && ActiveGenerators.FixedSlots(group) &&
         group.m_children.All(c => c.m_generator is hkbStateMachine or hkbClipGenerator { m_variableBindingSet: null }) &&
-        leaves is [{ Active: true, Independent: true, Alias: null, SharedPath: false } leaf] &&
+        reachable is [{ Active: true, Independent: true, Alias: null, SharedPath: false } leaf] &&
         leaf.Clip == clip && directDestination == null;
     internal BoneTransform LastDelta { get; private set; }
     internal ModifierTracks GeneratedTracks => root.Controls;
@@ -665,8 +667,8 @@ public sealed partial class BlenderPlayer
         if (effect != null)
         {
             if (owner == null || top.Children[0] is not Leaf source || source.Clip != owner.Destination ||
-                top.Children[2] is not Leaf || machines.Count != 0 || owner.Borrowed)
-                throw new NotSupportedException("Generator transitions require direct clip endpoints and a machine-free transition generator.");
+                machines.Count != 0 || owner.Borrowed)
+                throw new NotSupportedException("Generator transitions require a direct source and machine-free inputs.");
             source.Clock = owner.DestinationClock!;
             source.Rate = owner.ActiveControls.Single().Rate;
             source.Start = owner.DestinationStart;
@@ -706,10 +708,25 @@ public sealed partial class BlenderPlayer
         Skeleton? characterRig = null)
     {
         this.root = root;
-        bool hasCyclic = false;
         TransfersControls = transfersControls;
         createModifiers = modifiers;
         arms = machineArms ?? [];
+        IndexTree();
+        leaves = reachable;
+        // Only a live edge may activate a machine, draw its start state or
+        // enqueue entry events. Let descent supply a missing character rig.
+        resolvedRig = leaves.FirstOrDefault()?.Clip.Rig ?? characterRig;
+        if (leaves.Any(c => c.Clip.Rig != rig) || leaves.Select(c => c.Clip).Distinct().Count() != leaves.Length)
+            throw new ArgumentException("Expected distinct clips on a common rig.");
+        List<BlenderOperation> order = [];
+        Reconcile(order, owner?.SharedArms(this), null);
+        reference = rig.Bones.Select(b => b.ReferencePose).ToArray();
+        Current = Publish(0, order, []);
+    }
+
+    private void IndexTree()
+    {
+        bool hasCyclic = false;
         List<int> indices = [];
         HashSet<(Branch, bool, bool)> validated = [];
         HashSet<Leaf> controls = [];
@@ -745,18 +762,9 @@ public sealed partial class BlenderPlayer
             }
         }
         Validate(root);
-        leaves = controls.OrderBy(l => l.Index).ToArray();
+        reachable = controls.OrderBy(l => l.Index).ToArray();
         HasCyclicTransition = hasCyclic;
         VariableIndices = indices.Distinct().ToArray();
-        // Only a live edge may activate a machine, draw its start state or
-        // enqueue entry events. Let descent supply a missing character rig.
-        resolvedRig = leaves.FirstOrDefault()?.Clip.Rig ?? characterRig;
-        if (leaves.Any(c => c.Clip.Rig != rig) || leaves.Select(c => c.Clip).Distinct().Count() != leaves.Length)
-            throw new ArgumentException("Expected distinct clips on a common rig.");
-        List<BlenderOperation> order = [];
-        Reconcile(order, owner?.SharedArms(this), null);
-        reference = rig.Bones.Select(b => b.ReferencePose).ToArray();
-        Current = Publish(0, order, []);
     }
 
     public BlenderFrame Step(float dt, float? parameter = null, float[]? weights = null)
@@ -911,21 +919,33 @@ public sealed partial class BlenderPlayer
                 owner.Live!.Player.SetControlStep(arm.Step);
     }
 
-    // ACDFE0 marks descendants in the reverse active list, once per record.
-    // ACE0F2 reads +78 even when that parent is outside the selected subtree.
-    private static void Seek(Node target, float seconds, List<BlenderOperation> order, List<Node> records,
-        Action<MotionClip, float>? record = null)
+    // ACDFE0 and ACE230 mark the target and propagate marks down the
+    // reverse active list. Shared descendants receive just one callback.
+    private static IEnumerable<Node> Descendants(Node target, List<Node> records)
     {
         if (target is not Branch)
         {
-            SeekRecord(target, seconds, order, record);
-            return;
+            yield return target;
+            yield break;
         }
         HashSet<Node> pending = [target];
         for (int j = records.Count - 1; j >= 0 && pending.Count != 0; j--)
         {
             var node = records[j];
             if (!pending.Remove(node)) continue;
+            yield return node;
+            if (node is Branch b)
+                foreach (int i in b.Slots) pending.Add(b.Children[i]);
+        }
+        if (pending.Count != 0) throw new InvalidOperationException("Missing active generator records.");
+    }
+
+    // ACE0F2 reads +78 even when that parent is outside the selected subtree.
+    private static void Seek(Node target, float seconds, List<BlenderOperation> order, List<Node> records,
+        Action<MotionClip, float>? record = null)
+    {
+        foreach (var node in Descendants(target, records))
+        {
             float time = seconds;
             if (node != target)
             {
@@ -934,10 +954,7 @@ public sealed partial class BlenderPlayer
                     ? parent.Local : parent.MapTo(node.Sync);
             }
             SeekRecord(node, time, order, record);
-            if (node is Branch b)
-                foreach (int i in b.Slots) pending.Add(b.Children[i]);
         }
-        if (pending.Count != 0) throw new InvalidOperationException("Seek requires active generator records.");
     }
 
     private static void SeekRecord(Node node, float syncTime, List<BlenderOperation> order,
@@ -1136,12 +1153,20 @@ public sealed partial class BlenderPlayer
         }
     }
 
-    private static void Echo(GeneratorEffect effect, Node node, float seconds)
+    private static void Echo(GeneratorEffect effect, Node target, float seconds, List<Node> records)
     {
-        if (node is not Leaf { Fraction: null } leaf)
-            throw new NotSupportedException($"Expected an ordinary clip for echo: {node.Name}.");
-        effect.Echoed?.Invoke(new(leaf.Name, seconds));
-        leaf.Clock.Reenter(Reentry.Blend, seconds, leaf.Start, leaf.Rate);
+        foreach (var node in Descendants(target, records))
+        {
+            if (node is Branch { Saved: hkbBlenderGenerator } branch) branch.RestartSync = true; // B02500
+            else if (node is Leaf leaf)
+            {
+                effect.Echoed?.Invoke(new(leaf.Name, seconds));
+                if (leaf.Fraction == null) // AE9248
+                    leaf.Clock.Reenter(Reentry.Blend, seconds, leaf.Start, leaf.Rate);
+            }
+            else if (node is not Branch { Saved: hkbManualSelectorGenerator or hkbModifierGenerator })
+                throw new NotSupportedException($"Unverified echo callback on {node.Name}.");
+        }
     }
 
     private void SynchronizeEffect(Branch group, List<Node> next, List<BlenderOperation> order)
@@ -1151,7 +1176,7 @@ public sealed partial class BlenderPlayer
         var target = group.Children[2];
         if (!effect.Retired)
             effect.Synchronize(transition.Sync, target.Sync,
-                seconds => Echo(effect, transition, seconds), seconds => Seek(target, seconds, order, next, RecordSeek));
+                seconds => Echo(effect, transition, seconds, next), seconds => Seek(target, seconds, order, next, RecordSeek));
         group.Sync = effect.Retired ? target.Sync : transition.Sync;
         group.Weights = new float[group.Children.Length];
         float second = effect.Retired ? 0 : effect.SecondWeight();
@@ -1631,8 +1656,8 @@ public sealed partial class BlenderPlayer
             {
                 if (b.Effect is { } effect)
                 {
-                    var target = (Leaf)b.Children[2];
-                    effect.Update(b.Step, target.Sync.Loop, seconds => Echo(effect, target, seconds));
+                    var target = b.Children[2];
+                    effect.Update(b.Step, target.Sync.Loop, seconds => Echo(effect, target, seconds, active));
                     continue;
                 }
                 if (b.Participant is { } participant)
@@ -1689,6 +1714,14 @@ public sealed partial class BlenderPlayer
     {
         List<Node> next = [];
         ControlSeeks.Clear();
+        // AF8C70 now returns the destination itself. Keep its membership
+        // history, controls and modifiers; retire the rest in old list order.
+        if (root.Effect is { Retired: true } effect && root.Children[2] is Branch target)
+        {
+            root = target;
+            SavedRoot = effect.Destination;
+            IndexTree();
+        }
         new ActiveVisit(this, next, order, shared).Visit(root, default);
         // AF10B0 enters each new record once in descent order, before
         // B2A21E retires old records. A repeated edge is not a second entry.

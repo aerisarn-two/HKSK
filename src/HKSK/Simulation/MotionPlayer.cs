@@ -840,9 +840,9 @@ public sealed class MotionPlayer : IMovementNode
     internal void BeginEffect(GeneratorEffect effect, NestedMachine.TreeFactory compile, NestedMachine.Factory create)
     {
         if (layers is not [{ Leaf: { } previous, Modifiers: null, Fraction: null, Borrowed: false }] ||
-            effect.Destination is not hkbClipGenerator destination ||
-            (PlaybackMode)destination.m_mode is not (PlaybackMode.MODE_SINGLE_PLAY or PlaybackMode.MODE_LOOPING))
-            throw new NotSupportedException("Generator transitions require ordinary direct clip endpoints.");
+            !(BlenderPlayer.IsTree(effect.Destination) || effect.Destination is hkbClipGenerator destination &&
+                (PlaybackMode)destination.m_mode is PlaybackMode.MODE_SINGLE_PLAY or PlaybackMode.MODE_LOOPING))
+            throw new NotSupportedException("Expected an ordinary clip source and a playable generator destination.");
         var tree = compile(effect.Saved, create, null, null, this, effect);
         layers[0] = new(null, 0, tree);
         foreach (var clip in tree.ActiveClips)

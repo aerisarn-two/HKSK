@@ -2003,9 +2003,11 @@ def collect(native, args, output):
     result["controlTriples"] = list(control_triples(native))
     result["timedWrappers"] = list(timed_wrappers(native))
     result["wrapperPaths"] = list(wrapper_paths(native))
-    from native_generator_effect import vectors as generator_effects, bound_vectors as generator_bindings
+    from native_generator_effect import (vectors as generator_effects, bound_vectors as generator_bindings,
+                                         composite_vectors as generator_composite)
     result["generatorEffects"] = list(generator_effects(native))
     result["generatorBindings"] = list(generator_bindings(native))
+    result["generatorComposite"] = list(generator_composite(native))
     result["parentCuts"] = list(parent_cuts(native))
     result["parentReturns"] = list(parent_returns(native))
     result["parentExchanges"] = list(parent_exchanges(native))

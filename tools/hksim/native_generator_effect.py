@@ -21,7 +21,8 @@ class EffectJob(TreePoseJob):
         self.collect = config.get("visit", True)
         self.visit_order = config.get("before", False)
         self.clips = states.copy()
-        states[1] = self.clips[config["destination"]]
+        if "destination" in config:
+            states[1] = self.clips[config["destination"]]
         transition = self.clips[config["transition"]]
         if config.get("selector"):
             transition = 0x13b710
@@ -37,12 +38,12 @@ class EffectJob(TreePoseJob):
                    config["in"], config["out"], config["align"])
         self.hooks = []
         for rva in (0xb1c8a0, 0xb1cae0, 0xb1cdd0, 0xb1c9b0, 0xb1cff0, 0xb1cac0,
-                    0xb1cdb0, 0xace230, 0xacdfe0, 0xbe1c00):
+                    0xb1cdb0, 0xae9230, 0xacdfe0, 0xbe1c00):
             at = self.native.base+rva
             self.hooks.append(self.native.u.hook_add(UC_HOOK_CODE, self.observe, begin=at, end=at))
 
     def begin(self, choice=None):
-        if choice is not None:
+        if choice is not None and not isinstance(choice, list):
             self.native.movement.put(self.word, "f", choice)
         self.operations = []
         self.visits = []
@@ -53,11 +54,12 @@ class EffectJob(TreePoseJob):
             if not self.visit_order or self.before is not None:
                 self.visits.append(self.clips.index(u.reg_read(x.UC_X86_REG_R9)))
             return
-        if rva in (0xace230, 0xacdfe0):
-            echo = rva == 0xace230
-            target = u.reg_read(x.UC_X86_REG_R8 if echo else x.UC_X86_REG_RDX)
+        if rva in (0xae9230, 0xacdfe0):
+            echo = rva == 0xae9230
+            target = u.reg_read(x.UC_X86_REG_RCX if echo else x.UC_X86_REG_RDX)
             seconds = u.reg_read(x.UC_X86_REG_XMM1 if echo else x.UC_X86_REG_XMM2)
-            self.operations.append(["echo" if echo else "seek", self.clips.index(target), seconds & 0xffffffff])
+            index = self.clips.index(target) if target in self.clips else None
+            self.operations.append(["echo" if echo else "seek", index, seconds & 0xffffffff])
             return
         node = u.reg_read(x.UC_X86_REG_RCX)
         assert node == CLONES[0]
@@ -121,6 +123,34 @@ def bound_vectors(native):
         yield result | {"generator":config}
 
 
+def composite_vectors(native):
+    shapes = [
+        [(None, [1, 3])], [(None, [0, 2])],
+        [(16, [1, 3])], [(17, [1, 3])], [(17, [1, 1])],
+        [(16, [2, 1])], [(17, [0, 3])],
+        [(None, [-2, 3]), (17, [1, 2])],
+        [(17, [-2, 1]), (None, [3, 0])],
+        [(16, [-2, -2]), (None, [3, 1])],
+    ]
+    for groups, align, loop, mode, reentry in itertools.product(shapes, (False, True), (False, True), range(4), range(4)):
+        config = {"in":.25, "out":.5, "align":align, "transition":2}
+        tree = dict(states=[0, -1, 2, 3], groups=[ids for _, ids in groups],
+                    selectors=[flags is None for flags, _ in groups], blendFlags=0,
+                    groupFlags={str(i):flags for i, (flags, _) in enumerate(groups) if flags is not None},
+                    initial=[0]*len(groups))
+        frames = []
+        for i in range(18):
+            inputs = [int(i in (4, 5, 9, 10, 14)) if flags is None else .25 if i < 5 else .65
+                      for flags, _ in groups]
+            frames.append(([1] if i == 1 else [], 0 if i in (1, 7) else .125, inputs))
+        specs = [(1.25, 1, []), (1.5, 1, []), (1, 1, []), (1.75, 1, [])]
+        result = graph_steps(native, [(.0625, 60), (.375, 64)], frames, starts=[0]*4, loop=loop,
+                             sync=specs, tree=tree, seconds=1, mode=mode, reentry=reentry, trace_modes=True,
+                             generator_effect=lambda g, s, t: EffectJob(g, s, t, config))
+        assert not result["rows"][-1][9], config
+        yield result | {"generator":config}
+
+
 def schedules():
     for (enter, exit), (middle, target), align, loop, mode, reentry in itertools.product(
             ((.25, .25), (0, .5), (.75, .875), (.125, 0), (0, 0), (.17, .41)),
@@ -158,5 +188,5 @@ def vectors(native):
 if __name__ == "__main__":
     native = Native(Path(sys.argv[1]))
     allocator(native)
-    run = bound_vectors if "--bindings" in sys.argv else vectors
+    run = bound_vectors if "--bindings" in sys.argv else composite_vectors if "--composite" in sys.argv else vectors
     print(json.dumps(list(run(native)), separators=(",", ":")))

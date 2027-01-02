@@ -2202,10 +2202,19 @@ Both clip `playbackSpeed` and `startTime` continue to bind after handoff.
 The 160 schedules cover 3,840 frames, 1,248 live input snapshots, 4,736
 clip updates, 114 echo requests and 40 seeks (36,672 exact comparisons).
 
-These comparisons cover ordinary direct clip endpoints, a clip or selector
-as transition generator and one uninterrupted effect. Composite endpoints,
-machines inside the transition generator, interruptions, and absolute
-character-world publication need separate coverage.
+`--composite` tests handoff to live selectors and parametric blenders,
+including synchronized, shared and nested inputs. `ACE230` and `ACDFE0`
+mark descendants in reverse active order. Count actual `AE9230` clip
+echo callbacks, not requests on a composite, and preserve the destination's
+membership history when `AF8C70` returns it as the new root. The mandatory
+`generatorComposite` group covers 640 schedules, 11,520 frames, 24,384
+clip updates, 23,360 movement entries, 380 clip echoes and 1,200 clip
+seeks (144,960 comparisons, peak absolute error 2.38419e-7).
+
+These comparisons cover a direct clip source and one uninterrupted effect.
+Composite sources, shared composite resets, machines inside the transition
+generator, interruptions and absolute character-world publication need
+separate coverage.
 
 ### Blender generation order
 

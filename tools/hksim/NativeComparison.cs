@@ -1177,7 +1177,7 @@ internal static class NativeComparison
             }
             if (generatorEffect)
             {
-                graph.m_states[1].m_generator = nodes[generatorSpec.GetProperty("destination").GetInt32()];
+                if (!trees) graph.m_states[1].m_generator = nodes[generatorSpec.GetProperty("destination").GetInt32()];
                 var edge = graph.m_states[0].m_transitions!.m_transitions[0];
                 if (generatorSpec.TryGetProperty("delay", out var delay) && delay.GetBoolean())
                     edge.m_flags = (short)TransitionFlags.FLAG_DELAY_STATE_CHANGE;
@@ -15751,6 +15751,7 @@ internal static class NativeComparison
         Graphs(data.GetProperty("wrapperPaths"), rig, Check);
         Graphs(data.GetProperty("generatorEffects"), rig, Check);
         Graphs(data.GetProperty("generatorBindings"), rig, Check);
+        Graphs(data.GetProperty("generatorComposite"), rig, Check);
         Graphs(data.GetProperty("parentCuts"), rig, Check);
         Graphs(data.GetProperty("parentReturns"), rig, Check);
         Graphs(data.GetProperty("parentExchanges"), rig, Check);

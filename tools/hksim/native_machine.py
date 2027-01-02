@@ -493,8 +493,10 @@ def graph_steps(native, cues, frames, starts=None, loop=True, rate=1, markers=()
         probe = participant(graph, clips, tracks)
         states[1] = probe.root
     if generator_effect:
-        states = clips.copy()
-        probe = generator_effect(graph, states, tracks)
+        endpoints = clips.copy()
+        probe = generator_effect(graph, endpoints, tracks)
+        if not tree:
+            states = endpoints
     for i, node in enumerate(states):
         put(0x138558 + 128*i, "Q", node)
     for index in (modifiers or {}).get("deltaClips", []):
