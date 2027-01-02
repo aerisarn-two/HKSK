@@ -1911,7 +1911,7 @@ def collect(native, args, output):
     result["unresolvedTargets"] = list(unresolved_targets(native))
     result["siblingAssignments"] = list(sibling_assignments(native))
     result["machineOnce"] = list(once_vectors(native))
-    from native_nested import (vectors as nested, parallel_arms, switch_clips, selected_machines, common_child, common_pairs, clip_handoffs, linked_arms,
+    from native_nested import (vectors as nested, parallel_arms, zero_arms, switch_clips, selected_machines, common_child, common_pairs, clip_handoffs, linked_arms,
                                deep_globals, shared_overlays, split_machines, directional_machines, weighted_machines,
                                selector_choices, fixed_triples, shared_selectors, shared_machine_selectors, synced_pairs)
     result["deepGlobals"] = list(deep_globals(native))
@@ -1933,6 +1933,7 @@ def collect(native, args, output):
     result["linkedArms"] = list(linked_arms(native))
     result["nestedMachines"].extend(parallel_arms(native))
     result["keptArms"] = list(parallel_arms(native, keep_active=True))
+    result["zeroArms"] = list(zero_arms(native))
     result["nestedMachines"].extend(parallel_arms(native, shared=True))
     result["switchMachines"] = list(parallel_arms(native, switch=True))
     result["switchMachines"].extend(parallel_arms(native, shared=True, switch=True))

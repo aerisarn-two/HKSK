@@ -910,7 +910,7 @@ public sealed partial class BlenderPlayer
         createModifiers = modifiers;
         arms = machineArms ?? [];
         PublishesMachineClock = MachinePair || Directional || arms.Length > 0 &&
-            (root.Selector != null || root.Master == 0 || root.Split || root.Children.Any(c => c.CachedMachine != null));
+            (root.Selector != null || root.Master >= 0 || root.Split || root.Children.Any(c => c.CachedMachine != null));
         List<int> indices = [];
         IEnumerable<Leaf> Validate(Branch b, bool needsSync = false, bool independent = true)
         {

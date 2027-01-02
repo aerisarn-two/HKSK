@@ -1,0 +1,13 @@
+{
+  "frames": 120,
+  "controllers": {
+    "mBegin": { "end": 1, "keys": [{ "time": 0.28, "text": "BoundBowFXEnd" }] },
+    "mLoop": { "end": 1, "loop": true }
+  },
+  "events": {
+    "3": ["BowDraw"],
+    "20": ["bowDrawStart"],
+    "50": ["BowDrawOut"],
+    "70": ["BowRelease"]
+  }
+}

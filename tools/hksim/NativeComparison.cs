@@ -1398,7 +1398,11 @@ internal static class NativeComparison
                                 for (int j = 0; j < 3; j++)
                                     blend.m_children[j].m_weight = config.GetProperty("triple")[j].GetSingle();
                             }
-                            for (int j = 0; j < blend.m_children.Count; j++)
+                            if (config.TryGetProperty("contributor", out var contributor))
+                                for (int j = 0; j < blend.m_children.Count; j++)
+                                    blend.m_children[j].m_weight = blend.m_children[j].m_worldFromModelWeight =
+                                        j == contributor.GetInt32() ? 1 : 0;
+                            for (int j = 0; j < config.GetProperty("masks").GetArrayLength(); j++)
                                 blend.m_children[j].m_boneWeights = new() { m_boneWeights = [config.GetProperty("masks")[j].GetSingle()] };
                         }
                     }
@@ -1589,6 +1593,10 @@ internal static class NativeComparison
                         owner.m_children[1].m_generator = child;
                     }
                     else if (!weightedMachine) owner.m_children[0].m_generator = wrapped ? Wrap(child, spec, 0) : child;
+                    if (mixedBlend && hierarchy.GetProperty("parallel").TryGetProperty("clipFirst", out var firstClip) &&
+                        firstClip.GetBoolean())
+                        (owner.m_children[0].m_generator, owner.m_children[1].m_generator) =
+                            (owner.m_children[1].m_generator, owner.m_children[0].m_generator);
                     graph.m_states[2].m_generator = unwrap ? owner : nodes[directional || triple ? 0 : parallel ? 5 : 3];
                     if (machineBridge)
                     {
@@ -15387,6 +15395,7 @@ internal static class NativeComparison
         Graphs(data.GetProperty("sharedMachineSelectors"), rig, Check);
         Graphs(data.GetProperty("syncedPairs"), rig, Check);
         Graphs(data.GetProperty("keptArms"), rig, Check);
+        Graphs(data.GetProperty("zeroArms"), rig, Check);
         Graphs(data.GetProperty("siblingAssignments"), rig, Check);
         Graphs(data.GetProperty("overlapLadders"), rig, Check);
         Graphs(data.GetProperty("sharedGroups"), rig, Check);

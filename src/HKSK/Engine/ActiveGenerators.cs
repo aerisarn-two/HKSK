@@ -105,7 +105,9 @@ public static class ActiveGenerators
     internal static bool FixedSlots(hkbBlenderGenerator b) => IndependentSlots(b) && b.m_children.All(FixedSlot);
 
     // Clip membership may change without retiring a machine on a different
-    // edge. Only the machine's own weight needs to stay positive.
+    // edge. KeepActive preserves every slot, even a zero-weight nonmaster.
+    // An explicit master supplies the parent clock without synchronizing
+    // the other descriptors.
     internal static IEnumerable<hkbStateMachine> FixedMachines(hkbGenerator node, BehaviorLinks? links)
     {
         // A fixed edge can pass through more independent groups. Preserve
@@ -116,11 +118,14 @@ public static class ActiveGenerators
         while (pending.TryPop(out var next))
         {
             var child = Unwrap(next);
-            if (child is hkbBlenderGenerator b && IndependentSlots(b))
+            if (child is hkbBlenderGenerator b)
             {
+                bool kept = b.GetType() == typeof(hkbBlenderGenerator) && !b.m_subtractLastChild &&
+                    (BlenderFlags)b.m_flags == BlenderFlags.KeepActive;
+                if (!kept && !IndependentSlots(b)) continue;
                 if (!seen.Add(b)) continue;
                 for (int i = b.m_children.Count - 1; i >= 0; i--)
-                    if (FixedSlot(b.m_children[i])) pending.Push(b.m_children[i].m_generator);
+                    if (kept || FixedSlot(b.m_children[i])) pending.Push(b.m_children[i].m_generator);
             }
             else if (child is hkbManualSelectorGenerator selector &&
                 selector.m_generators.All(g => g is hkbClipGenerator or hkbStateMachine))

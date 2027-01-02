@@ -1024,7 +1024,12 @@ def install(native, graph, states, spec, tracks):
             else:
                 put(child+0x58, "h", config["master"])
                 put(descriptor+64, "ff", 1, config.get("world", 0))
-                if "directions" in config:
+                if "contributor" in config:
+                    generators = (other, CHILD) if config["clipFirst"] else (CHILD, other)
+                    for j, generator in enumerate(generators):
+                        weight = int(j == config["contributor"])
+                        put(descriptor+128*j+48, "Q8xff", generator, weight, weight)
+                elif "directions" in config:
                     # The final saved descriptor, not the greatest key, owns
                     # the nested state lookup. All directions share word 4.
                     directions = [GRAND, COMMON, COMMON+4096]
@@ -2402,15 +2407,16 @@ def switch_clips(native):
 
 def parallel_arms(native, shared=False, switch=False, default_turn=False, mixed=False, latch=False, direct=False,
                   hands=False, inner=False, alias=False, clip_sibling=False, borrow_group=False, turn_slot=None,
-                  keep_active=False):
+                  keep_active=False, contributor=None, clip_first=False):
     """A machine with a second machine or clip under a fixed blender or bone switch."""
     for master, dt, markers, seconds, mode, fade, simultaneous in itertools.product(
-            (-1, 0), (.0625, 1/30), (0, 2), (0, .25), (1, 2, 3), (False, True), (False, True)):
+            (-1, 0, 1) if contributor is not None else (-1, 0),
+            (.0625, 1/30), (0, 2), (0, .25), (1, 2, 3), (False, True), (False, True)):
         if not seconds and (fade or mode != 1):
             continue
         tree = dict(groups=[[1, 3]], states=[0, -1, 2, 3, 4, 5], blendFlags=int(master == 0), initial=[0])
         if keep_active:
-            if master != -1:
+            if contributor is None and master != -1:
                 continue
             tree["blendFlags"] = 8
         spec = dict(target=32 if markers else -1, guard=22 if markers else -1, event=4, seconds=seconds, childFade=fade,
@@ -2471,6 +2477,9 @@ def parallel_arms(native, shared=False, switch=False, default_turn=False, mixed=
             events = {1: [1], 5: [2], 15: [4]}
             if simultaneous:
                 events[10] = [16]
+        if contributor is not None:
+            assert keep_active and (mixed or not clip_first)
+            spec["parallel"].update(contributor=contributor, clipFirst=clip_first, masks=[])
         frames = [(events.get(i, []), dt, []) for i in range(25)]
         if alias:
             assert mixed and latch
@@ -2495,6 +2504,14 @@ def parallel_arms(native, shared=False, switch=False, default_turn=False, mixed=
             yield graph_steps(native, [(0, 5), (.175, 10)], frames, [0, .125, .2, .25, .3, 0],
                               seconds=seconds, mode=mode, flags=[0]*4, sync=shapes, nested=spec, tree=tree,
                               reentry=reentry, trace_modes=default_turn)
+
+
+def zero_arms(native):
+    """Keep both descriptors live; only one supplies pose and world."""
+    for mixed, first in ((False, False), (True, False), (True, True)):
+        for contributor in range(2):
+            yield from parallel_arms(native, mixed=mixed, keep_active=True,
+                                     contributor=contributor, clip_first=first)
 
 
 def clip_handoffs(native):

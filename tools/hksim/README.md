@@ -316,6 +316,8 @@ dotnet "$sim" --play-sequences "$objects/blendbetweenstatesvariables/behaviors/b
   tools/hksim/cases/object-blend.json > blend.json
 dotnet "$sim" --play-sequences "$meshes/clutter/eyeofmagnus/eyeofmagnus01.hkx" \
   tools/hksim/cases/object-eye.json > eye.json
+dotnet "$sim" --play-sequences "$meshes/weapons/boundweapons/boundbow/boundbowproject.hkx" \
+  tools/hksim/cases/object-bow.json > bow.json
 dotnet "$sim" --probe-objects "$meshes" > objects.json
 ```
 
@@ -342,23 +344,29 @@ The Eye example drives both FX controllers alongside a 62-bone skeleton.
 The supplied notifications at 3, 90, 145 and 230 switch the skeletal arm
 from `State01` through `Seq01`, `Seq01.hkx`, `Seq00.hkx` and back.
 These are test inputs, not inferred controller timings.
+Bound Bow supplies a key at 0.28 s on the zero-weight FX arm. It sends
+`BoundBowFXEnd` at frame 8 and switches to `mLoop` while the skeletal
+arm is in `DrawNock`. After `BowRelease` at 70 the skeletal clip itself
+sends `BowReleaseOut` at 93, returning to `DrawHeavy_Still` by 94.
 
 `--probe-objects` discovers project packfiles by path, excluding stems
 with actor movement caches. It preserves duplicate stems and reports
 whether each name occurs in the merged object list. Each project gets
 30 wrapper updates at 30 Hz, seed 0, one-second nonlooping sequence
-controllers without text keys, and no external events. The first 1.7.104
-run found 408 files and completed 397. Six unlisted projects point to
+controllers without text keys, and no external events. The 1.7.104
+run completes 401 of 408 projects, including all 27 mixed behaviors:
+12,030 updates, 7,440 skeletal clock observations and 6,180 controller
+samples. Six unlisted projects point to
 the absent `Fireball01HandEffects` character; `shoutimod.hkx` names none.
-Allowing wider implicit track bindings raises this to 399; two more
-stopped on zero-weight machine arms. At `B1D834` Skyrim skips destinations
+The 380 non-actor AnimationData entries are not a file inventory.
+
+At `B1D834` Skyrim skips destinations
 outside the output pose. The source stride stays intact. The native
 comparison includes 100 interleaved samples across five widths and 99
 samples of the actual 19-track Crossbow and Dwemer Repository splines
 on their 10- and 7-bone rigs. Explicit maps still require valid, unique
 destinations. Mirroring and private offset sampling of wider assets are
 unverified.
-The 380 non-actor AnimationData entries are not a file inventory.
 
 Pass a `SequenceService` to the graph player for `BGSGamebryoSequenceGenerator`.
 `Unavailable` represents a missing singleton. An omitted service is an
@@ -387,6 +395,14 @@ graphs with parallel machines under `KeepActive`. The other 27 files mix
 skeletal and scene animation. A successful startup need not visit every
 node. The independent fixed `KeepActive` pair fixture compares 56 native
 schedules, 3,139 clocks and movement entries, and 3,337 clip updates.
+`native_nested.zero_arms` tests the Bound Bow and rotating door pattern:
+one descriptor with pose and world weights zero, one with both weights
+one, with no master or either master. `KeepActive` retains both update
+paths. An explicit master supplies the parent clock without synchronizing
+the other arm. Two machines or a machine and a clip in either order
+cover 1,008 schedules, 25,200 generated poses, 55,758 clocks and visitor
+entries (21,999 with zero weight), 58,770 clip updates and 55,518
+machine deliveries. Native leaf poses are supplied by index.
 
 ### HLE stream differential
 
