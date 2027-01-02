@@ -2,5 +2,7 @@
   "frames": 150,
   "blendFloats": true,
   "blendPoints": true,
+  "sceneVisits": true,
+  "writeShaders": true,
   "writeBools": true
 }

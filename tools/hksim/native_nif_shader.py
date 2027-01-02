@@ -53,7 +53,7 @@ def destination(prop, field, bank):
 
 def shader_visits(native, alloc, blends, targets, cleanup):
     base, u, put = native.base, native.u, native.movement.put
-    context, stub = alloc(32), alloc(16)
+    stub = alloc(16)
     put(stub, "B", 0xc3)
     put(base+0x17c8eb0, "Q", stub)
     cosf = ctypes.CDLL(None).cosf
@@ -88,17 +88,19 @@ def shader_visits(native, alloc, blends, targets, cleanup):
         cleanup.callback(u.hook_del, u.hook_add(UC_HOOK_MEM_WRITE, written,
                          begin=min(properties.values()), end=max(properties.values())+527))
 
-    def visit(step, counts):
+    def visit(step, counts, order):
         frame = step["frame"]
         bank = {"First": 0, "Second": 1}[step["bank"]]
         # Supply both select words; identical effective banks need not have
         # identical source words. The game performs the XOR and word scaling.
         put(base+0x20d69d0, "II", frame & 1, (frame & 1) ^ bank)
-        put(context, "fI", frame, 0)
         rows = iter(step["writes"])
-        for index, (c, method, prop, field) in controllers.items():
+        for index in order:
+            if index not in controllers:
+                continue
+            c, method, prop, field = controllers[index]
             touched.clear()
-            native.call(method, c, context)
+            yield c, method
             if not prop:
                 assert not touched
                 counts["absentAlpha"] += 1
@@ -114,4 +116,4 @@ def shader_visits(native, alloc, blends, targets, cleanup):
             assert u.mem_read(address, size) == data, (frame, index, field, value, u.mem_read(address, size).hex())
             counts["shaderWrites" if row["written"] else "shaderHolds"] += 1
         assert next(rows, None) is None
-    return visit
+    return {index: info[0] for index, info in controllers.items()}, visit

@@ -18,10 +18,10 @@ def map_targets(native, pe):
         u.mem_write(base+page, pe.d[off:off+4096])
 
 
-def target_visits(native, alloc, blends, targets, cleanup):
+def target_visits(native, alloc, blends, targets, cleanup, context, objects):
     base, u, put = native.base, native.u, native.movement.put
-    objects, modifiers, controllers, symbols = {}, {}, {}, {}
-    context, cast = alloc(32), alloc(16)
+    modifiers, controllers, symbols = {}, {}, {}
+    cast = alloc(16)
     u.mem_write(cast, b"\x48\x89\xc8\xc3")  # supplied particle-system RTTI
     put(base+0x17c8a50, "Q", cast)
 
@@ -34,7 +34,7 @@ def target_visits(native, alloc, blends, targets, cleanup):
     for item in targets:
         block, selected = item["object"], item["selected"]
         if block not in objects:
-            obj = objects[block] = alloc(384)
+            obj = objects[block] = alloc(512)
             put(obj+0xf4, "I", item["objectFlags"])
             # Execute only the flag normalization tail of NiAVObject::LoadBinary.
             u.reg_write(x.UC_X86_REG_RDI, obj)
@@ -75,12 +75,10 @@ def target_visits(native, alloc, blends, targets, cleanup):
     cleanup.callback(u.hook_del, u.hook_add(UC_HOOK_CODE, setter, begin=base+0xf9d7b0, end=base+0xf9d7b0))
 
     def visit(step, counts):
-        put(context, "fI", step["frame"], 0)
-        assert list(controllers) == [r["controller"] for r in step["writes"]]
         for expected in step["writes"]:
             c, obj, selected = controllers[expected["controller"]]
             setters.clear()
-            native.call(0xf8a340 if selected is None else 0xfc1790, c, context)
+            yield c, 0xf8a340 if selected is None else 0xfc1790
             flags = struct.unpack("<I", u.mem_read(obj+0xf4, 4))[0]
             update = struct.unpack("<I", u.mem_read(context+4, 4))[0]
             assert (flags, update) == (expected["flags"], expected["update"]), (step["frame"], expected)
@@ -93,4 +91,4 @@ def target_visits(native, alloc, blends, targets, cleanup):
                 counts["visibilityVisits"] += 1
                 counts["hidden"] += flags & 1
         counts["becameVisibleFrames"] += int(bool(u.mem_read(context+5, 1)[0] & 0x10))
-    return visit
+    return {index: info[0] for index, info in controllers.items()}, visit

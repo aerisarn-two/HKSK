@@ -54,13 +54,10 @@ internal sealed class NifHierarchy
         root = Read(model.GetRefArray(model.Footer, "Roots").Single(), 0);
     }
 
-    internal int[] Order()
-    {
-        List<int> result = [];
-        new SequenceHierarchy(root).Update(Update.Controllers,
-            (SequenceObject owner, int id, ref Update flags) => result.Add(id));
-        return [.. result];
-    }
+    internal object SourceData => new { root = root.Id, objects = sources.Values };
+    internal SequenceHierarchy Create() => new(root);
+
+    internal HashSet<int> Attached() => sources.Values.SelectMany(o => o.Controllers).ToHashSet();
 
     internal object Probe(string path)
     {

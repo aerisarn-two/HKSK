@@ -12,6 +12,7 @@ internal sealed record NifScene(string Project, int? Manager, NifScene.Entry[] C
 {
     internal NifBoolTarget[] BoolTargets { get; init; } = [];
     internal NifShaderTarget[] ShaderTargets { get; init; } = [];
+    internal NifHierarchy? Hierarchy { get; init; }
     internal sealed record Entry(int Block, string Name, SequenceReplay.Controller Data)
     {
         internal NifFloat[] Floats { get; init; } = [];
@@ -23,10 +24,11 @@ internal sealed record NifScene(string Project, int? Manager, NifScene.Entry[] C
 
     internal static NifScene Load(string path, SequenceReplay.Plan plan) =>
         Read(NifModel.Load(path, Schema.Value), floats: plan.SampleFloats || plan.BlendFloats,
-            bools: plan.BlendBools, writes: plan.WriteBools, points: plan.BlendPoints, shaders: plan.WriteShaders);
+            bools: plan.BlendBools, writes: plan.WriteBools, points: plan.BlendPoints, shaders: plan.WriteShaders,
+            visits: plan.SceneVisits);
 
     private static NifScene Read(NifModel model, bool floats = false, bool bools = false, bool writes = false,
-        bool points = false, bool shaders = false)
+        bool points = false, bool shaders = false, bool visits = false)
     {
         if (model.Version != 0x14020007 || model.BSVersion is not (83 or 100))
             throw new NotSupportedException($"Expected a Skyrim NIF, got {model.Version:X8}/{model.BSVersion}.");
@@ -69,10 +71,14 @@ internal sealed record NifScene(string Project, int? Manager, NifScene.Entry[] C
                     Points = points || shaders ? NifPoint.Read(model, sequence) : []
                 });
         }
+        var hierarchy = visits ? new NifHierarchy(model) : null;
+        var scheduled = hierarchy?.Attached();
         return new(project, model.IndexOf(manager), [.. controllers])
         {
-            BoolTargets = writes ? NifBoolTarget.Read(model, controllers.SelectMany(c => c.Bools)).ToArray() : [],
-            ShaderTargets = shaders ? NifShaderTarget.Read(model, controllers).ToArray() : []
+            Hierarchy = hierarchy,
+            BoolTargets = writes ? NifBoolTarget.Read(model, controllers.SelectMany(c => c.Bools)
+                .Where(b => scheduled == null || scheduled.Contains(b.Controller))).ToArray() : [],
+            ShaderTargets = shaders ? NifShaderTarget.Read(model, controllers, scheduled).ToArray() : []
         };
     }
 
@@ -205,7 +211,7 @@ internal sealed record NifScene(string Project, int? Manager, NifScene.Entry[] C
     // of controllers and a single failing asset must not erase the other rows.
     internal static IEnumerable<object> ControllerProbes(string meshes, string directory)
     {
-        var plan = new SequenceReplay.Plan(30, WriteBools: true, WriteShaders: true);
+        var plan = new SequenceReplay.Plan(30, WriteBools: true, WriteShaders: true, SceneVisits: true);
         foreach (var (relative, bytes) in Scenes(directory))
         {
             object? report = null;
@@ -213,7 +219,7 @@ internal sealed record NifScene(string Project, int? Manager, NifScene.Entry[] C
             try
             {
                 using var stream = new MemoryStream(bytes, writable: false);
-                var scene = Read(NifModel.Load(stream, Schema.Value), writes: true, shaders: true);
+                var scene = Read(NifModel.Load(stream, Schema.Value), writes: true, shaders: true, visits: true);
                 report = scene.Play(meshes, plan);
             }
             catch (Exception ex) when (ex is IOException or InvalidOperationException or NotSupportedException

@@ -42,11 +42,12 @@ internal sealed class NifBoolWrites
 {
     private readonly Dictionary<int, SequenceVisibility> objects = [];
     private readonly Dictionary<int, SequenceModifierActive> modifiers = [];
-    private readonly NifBoolTarget[] targets;
+    private readonly Dictionary<int, NifBoolTarget> byController;
+    private readonly List<object> writes = [];
 
     internal NifBoolWrites(NifBoolTarget[] targets)
     {
-        this.targets = targets;
+        byController = targets.ToDictionary(t => t.Controller);
         foreach (var t in targets)
         {
             objects.TryAdd(t.Object, SequenceVisibility.FromSaved((SequenceObjectFlags)t.ObjectFlags));
@@ -55,25 +56,30 @@ internal sealed class NifBoolWrites
         }
     }
 
-    internal object Visit(int frame, IReadOnlyDictionary<int, bool?> values)
+    internal void Apply(SequenceObject? owner, int controller, IReadOnlyDictionary<int, bool?> values,
+        ref SequenceUpdateFlags update)
     {
-        var update = SequenceUpdateFlags.None;
-        List<object> writes = [];
-        foreach (var t in targets)
+        if (!byController.TryGetValue(controller, out var t)) return;
+        if (owner != null && owner.Id != t.Object)
+            throw new NotSupportedException($"Controller {controller} targets another scene object.");
+        var value = values.GetValueOrDefault(t.Blend);
+        var target = owner?.Visibility ?? objects[t.Object];
+        bool? active = null;
+        bool setter = false;
+        if (t.Selected is int id)
         {
-            var value = values.GetValueOrDefault(t.Blend);
-            var target = objects[t.Object];
-            bool? active = null;
-            bool setter = false;
-            if (t.Selected is int id)
-            {
-                var modifier = modifiers[id];
-                setter = modifier.Apply(value);
-                active = modifier.Active;
-            }
-            else target.Apply(value, ref update);
-            writes.Add(new { t.Controller, flags = (uint)target.Flags, active, setter, update = (uint)update });
+            var modifier = modifiers[id];
+            setter = modifier.Apply(value);
+            active = modifier.Active;
         }
-        return new { frame, writes };
+        else target.Apply(value, ref update);
+        writes.Add(new { t.Controller, flags = (uint)target.Flags, active, setter, update = (uint)update });
+    }
+
+    internal object Finish(int frame)
+    {
+        var row = new { frame, writes = writes.ToArray() };
+        writes.Clear();
+        return row;
     }
 }

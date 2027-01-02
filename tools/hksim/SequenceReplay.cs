@@ -20,7 +20,7 @@ internal static class SequenceReplay
         Dictionary<int, string[]>? Events = null, uint RandomState = 0, TransitionEvents? DefaultEvents = null,
         RangeInputs? RangeCloneScratch = null, bool SampleFloats = false, bool BlendFloats = false, bool BlendBools = false,
         bool WriteBools = false, bool BlendPoints = false, bool WriteShaders = false,
-        Dictionary<int, SequenceUvBank>? UvBanks = null);
+        Dictionary<int, SequenceUvBank>? UvBanks = null, bool SceneVisits = false);
     private enum Operation { Open, Missing, Sample, Stop }
     private sealed record FloatSample(int Block, int Controller, string Target, int Index, float? Value);
     private sealed record Call(Operation Operation, string Sequence, float? Time = null, float? Weight = null,
@@ -55,6 +55,8 @@ internal static class SequenceReplay
         bool blendPoints = plan.BlendPoints || plan.WriteShaders;
         if ((plan.SampleFloats || blendFloats || blendBools || blendPoints) && sceneSource == null)
             throw new InvalidDataException("Controller interpolation requires a NIF.");
+        if (plan.SceneVisits && (sceneSource?.Hierarchy == null || !(plan.WriteBools || plan.WriteShaders)))
+            throw new InvalidDataException("Scene visits require a NIF with a manager and enabled target writes.");
         Dictionary<SequenceController, NifFloat[]> blocks = [];
         Dictionary<int, SequenceFloat> curves = [];
         // Raw diagnostics sample every input, including dormant weights.
@@ -160,6 +162,8 @@ internal static class SequenceReplay
         var bank = SequenceUvBank.Second;
         List<object> targetTrace = [];
         List<object> shaderTrace = [];
+        var hierarchy = sceneSource?.Hierarchy?.Create();
+        List<object> sceneTrace = [];
         for (int i = 0; i < plan.Frames; i++)
         {
             calls.Clear();
@@ -204,12 +208,30 @@ internal static class SequenceReplay
                     values.Add(new { block, inputs = blend.Count, value });
                 }
                 blendTrace.Add(new { frame = i, values });
-                if (targets != null) targetTrace.Add(targets.Visit(i, results));
-                if (shaders != null)
+                if (plan.UvBanks?.TryGetValue(i, out var next) == true) bank = next;
+                if (hierarchy != null)
                 {
-                    if (plan.UvBanks?.TryGetValue(i, out var next) == true) bank = next;
-                    shaderTrace.Add(shaders.Visit(i, bank, numbers, points));
+                    List<int> callsInOrder = [], culled = [];
+                    void Dispatch(SequenceObject owner, int id, ref SequenceUpdateFlags flags)
+                    {
+                        callsInOrder.Add(id);
+                        targets?.Apply(owner, id, results, ref flags);
+                        shaders?.Apply(id, bank, numbers, points);
+                    }
+                    var output = hierarchy.Update(SequenceUpdateFlags.Controllers, Dispatch,
+                        (node, hidden) => { if (hidden) culled.Add(node.Id); });
+                    sceneTrace.Add(new { frame = i, output = (uint)output, calls = callsInOrder, culled });
                 }
+                else
+                {
+                    var flags = SequenceUpdateFlags.None;
+                    if (targets != null)
+                        foreach (var t in sceneSource!.BoolTargets) targets.Apply(null, t.Controller, results, ref flags);
+                    if (shaders != null)
+                        foreach (var t in sceneSource!.ShaderTargets) shaders.Apply(t.Controller, bank, numbers, points);
+                }
+                if (targets != null) targetTrace.Add(targets.Finish(i));
+                if (shaders != null) shaderTrace.Add(shaders.Finish(i, bank));
             }
             if (summary != null)
             {
@@ -229,7 +251,8 @@ internal static class SequenceReplay
                     name = editor.Strings.m_eventNames[e.EventId], e.Payload, e.TargetState, e.Child
                 }).ToArray()).ToArray() });
         }
-        string scope = shaders != null ? "Post-step shader fields and optional boolean targets on supplied controller visits"
+        string scope = hierarchy != null ? "Downward controller pass with selected manager-controlled targets after graph publication"
+                : shaders != null ? "Post-step shader fields and optional boolean targets on supplied controller visits"
                 : targets != null ? "Post-step visibility and particle modifier activation on supplied controller visits"
                 : sceneSource != null ? "NIF sequence clocks and text keys with object graph assets; no target writes"
                 : project == null ? "Object behavior with supplied sequence controllers and a single reference bone"
@@ -238,6 +261,7 @@ internal static class SequenceReplay
             return new { scope, fullGraph = false, sceneSource, bones = rig.Count, initial, trace, blendTrace,
                 boolTargets = sceneSource!.BoolTargets, targetTrace,
                 shaderTargets = sceneSource.ShaderTargets, shaderTrace,
+                hierarchy = sceneSource.Hierarchy?.SourceData, sceneTrace,
                 pointStreams = sceneSource.Controllers.SelectMany(c => c.Points.Select(p => p.Stream(c.Block))),
                 floatStreams = sceneSource.Controllers.SelectMany(c => c.Floats.Where(_ => blendFloats).Select(f => f.Stream(c.Block))),
                 boolStreams = sceneSource.Controllers.SelectMany(c => c.Bools.Select(b => new

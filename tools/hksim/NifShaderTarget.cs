@@ -53,13 +53,14 @@ internal sealed record NifShaderTarget(int Controller, int Blend, ushort Flags, 
         _ => throw new NotSupportedException($"Unsupported {type} selector {selector}.")
     };
 
-    internal static IEnumerable<NifShaderTarget> Read(NifModel model, IEnumerable<NifScene.Entry> entries)
+    internal static IEnumerable<NifShaderTarget> Read(NifModel model, IEnumerable<NifScene.Entry> entries,
+        HashSet<int>? scheduled)
     {
         var inputs = entries.SelectMany(e => e.Floats.Select(f => (f.Controller, f.Blend))
             .Concat(e.Points.Select(p => (p.Controller, p.Blend))));
         foreach (var (index, blend) in inputs.DistinctBy(b => b.Controller))
         {
-            if (index < 0) continue;
+            if (index < 0 || scheduled != null && !scheduled.Contains(index)) continue;
             var c = model.Blocks[index];
             string? expected = c.Name switch
             {
@@ -86,30 +87,34 @@ internal sealed record NifShaderTarget(int Controller, int Blend, ushort Flags, 
 internal sealed class NifShaderWrites(NifShaderTarget[] targets)
 {
     private readonly Dictionary<int, SequenceShader> properties = [];
+    private readonly Dictionary<int, NifShaderTarget> byController = targets.ToDictionary(t => t.Controller);
+    private readonly List<object> writes = [];
 
-    internal object Visit(int frame, SequenceUvBank bank, IReadOnlyDictionary<int, float?> numbers,
+    internal void Apply(int controller, SequenceUvBank bank, IReadOnlyDictionary<int, float?> numbers,
         IReadOnlyDictionary<int, Vector3?> points)
     {
-        List<object> writes = [];
-        foreach (var t in targets)
+        // 157CB10 checks for a null alpha property after sampling.
+        if (!byController.TryGetValue(controller, out var t) || t.Property is not int id) return;
+        if (!properties.TryGetValue(id, out var shader)) properties.Add(id, shader = new());
+        if (SequenceShader.IsColor(t.Field))
         {
-            // 157CB10 checks for a null alpha property after sampling.
-            if (t.Property is not int id) continue;
-            if (!properties.TryGetValue(id, out var shader)) properties.Add(id, shader = new());
-            if (SequenceShader.IsColor(t.Field))
-            {
-                var input = points.GetValueOrDefault(t.Blend);
-                var output = shader.ApplyColor(t.Field, input);
-                float[]? value = output is { } c ? [c.X, c.Y, c.Z] : null;
-                writes.Add(new { t.Controller, written = input.HasValue, value });
-            }
-            else
-            {
-                var input = numbers.GetValueOrDefault(t.Blend);
-                var value = shader.ApplyScalar(t.Field, input, bank);
-                writes.Add(new { t.Controller, written = input.HasValue, value });
-            }
+            var input = points.GetValueOrDefault(t.Blend);
+            var output = shader.ApplyColor(t.Field, input);
+            float[]? value = output is { } c ? [c.X, c.Y, c.Z] : null;
+            writes.Add(new { t.Controller, written = input.HasValue, value });
         }
-        return new { frame, bank, writes };
+        else
+        {
+            var input = numbers.GetValueOrDefault(t.Blend);
+            var value = shader.ApplyScalar(t.Field, input, bank);
+            writes.Add(new { t.Controller, written = input.HasValue, value });
+        }
+    }
+
+    internal object Finish(int frame, SequenceUvBank bank)
+    {
+        var row = new { frame, bank, writes = writes.ToArray() };
+        writes.Clear();
+        return row;
     }
 }

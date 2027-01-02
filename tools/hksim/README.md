@@ -645,9 +645,33 @@ links. A sequence's controlled-block list is not a visit schedule.
 
 All 909 models matched across four input flag combinations: 3,636
 passes, 90,092 object entries, 24,932 controller calls and 954 passes
-reporting deferred particles. The fixture executes the native traversal
-using supplied world-space particle setup, records slot 39 instead of
-running controller bodies and isolates transform and bounds callbacks.
+reporting deferred particles. This isolated fixture executes the native
+traversal using supplied world-space particle setup, records slot 39
+instead of running controller bodies and isolates transform and bounds
+callbacks.
+
+Set `"sceneVisits": true` with `writeBools` or `writeShaders` to run
+those controller bodies during the downward pass instead of the direct
+target tests. `--sample-nif-controllers` uses this mode with both groups.
+`sceneTrace` records all controller IDs in visit order, inherited culling
+and the final shared flags. `hierarchy` contains the root, child slots,
+properties and controller chains used to reconstruct the native scene.
+The comparator runs the selected controllers from the game's slot-39
+calls, checking their results before the next sibling. Other calls,
+including the manager in this schedule, are recorded without executing
+their bodies. Graph publication and diagnostic blend sampling precede
+the pass. The schedule does not infer a renderer clock.
+
+907 of 909 installed scenes completed 27,210 frames. The native
+comparison matched 675,000 object entries (27,508 inheriting culling),
+437,640 controller calls, 312,550 blend samples in 788 scenes, 172,597
+shader writes, 16,883 unchanged shader visits, 24,600 visibility visits
+and 45,900 modifier visits. Only the missing ScorpionTrap project and
+the zero-character ShoutImod project were excluded. In
+`creationclub/vsvsse002/effects/webtrapmarker.nif` the sequence publishes
+an input for controller 44 but no property chain visits that controller.
+Its blend is still checked. Four detached color controllers in the
+Sigil Stone assets likewise have no visits despite saved target links.
 
 The manager links sequences in storage order (`F4F46B`). `F501F0`
 rejects an already owned pointer. `F52F63` replaces the name lookup

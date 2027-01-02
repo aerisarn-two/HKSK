@@ -13,6 +13,7 @@ from native_check import Native, PE, bits
 from native_movement import f32
 from native_nif_targets import map_targets, target_visits
 from native_nif_shader import map_shaders, shader_visits
+from native_nif_visits import prepare
 
 
 def controller_ids(native):
@@ -178,7 +179,7 @@ def run(exe, rows):
     print(json.dumps(dict(scenes=len(paths), counts=counts, modes=modes)))
 
 
-def replay(native, load, report, cleanup):
+def replay(native, load, traversal, report, cleanup):
     """Supply the open/sample/stop stream; visit real blend slots after each frame."""
     targets = report.get("boolTargets", [])
     shaders = report.get("shaderTargets", [])
@@ -239,8 +240,14 @@ def replay(native, load, report, cleanup):
             put(blocks+32*i, "Q8xQBB", sources[block], blends[target], 255, row["priority"])
 
     counts = Counter()
-    visit = target_visits(native, alloc, blends, targets, cleanup) if targets else None
-    shade = shader_visits(native, alloc, blends, shaders, cleanup) if shaders else None
+    context, bind = traversal
+    objects = {}
+    boolean_nodes, visit = target_visits(native, alloc, blends, targets, cleanup, context, objects) if targets else ({}, None)
+    shader_nodes, shade = shader_visits(native, alloc, blends, shaders, cleanup) if shaders else ({}, None)
+    hierarchy = report.get("hierarchy")
+    if hierarchy:
+        assert len(report["sceneTrace"]) == len(report["trace"])
+        update = bind(hierarchy, boolean_nodes | shader_nodes, objects)
     if shade:
         assert len(report["shaderTrace"]) == len(report["trace"])
     if visit:
@@ -288,18 +295,35 @@ def replay(native, load, report, cleanup):
                 counts["true" if item["value"] else "false" if valid else "unset"] += 1
             counts["blends"] += 1
             counts["multiple"] += item["inputs"] > 1
+        checks = []
+        order = report["sceneTrace"][frame]["calls"] if hierarchy else shader_nodes
         if visit:
             assert report["targetTrace"][frame]["frame"] == frame
-            visit(report["targetTrace"][frame], counts)
+            checks.append(visit(report["targetTrace"][frame], counts))
         if shade:
             assert report["shaderTrace"][frame]["frame"] == frame
-            shade(report["shaderTrace"][frame], counts)
+            checks.append(shade(report["shaderTrace"][frame], counts, order))
+        if hierarchy:
+            scene = report["sceneTrace"][frame]
+            assert scene["frame"] == frame
+            entries, dispatched = update(scene, checks)
+            counts["entries"] += len(entries)
+            counts["controllerCalls"] += len(dispatched)
+            counts["inheritedCull"] += len(scene["culled"])
+        else:
+            if visit:
+                assert list(boolean_nodes) == [r["controller"] for r in report["targetTrace"][frame]["writes"]]
+            for check in checks:
+                put(context, "fI", frame, 0)
+                for c, method in check:
+                    native.call(method, c, context)
     assert counts["frames"]
     return counts
 
 
 def compare_controllers(exe, rows):
     native, load = fixture(exe, True, True)
+    traversal = prepare(native, PE(exe))
     counts, excluded = Counter(), {}
     seen = set()
     for line in rows:
@@ -313,7 +337,7 @@ def compare_controllers(exe, rows):
             continue
         try:
             with ExitStack() as cleanup:
-                scene = replay(native, load, report, cleanup)
+                scene = replay(native, load, traversal, report, cleanup)
         except Exception as exc:
             raise RuntimeError(path) from exc
         counts.update(scene)
@@ -335,7 +359,8 @@ if __name__ == "__main__":
     if args.controllers:
         compare_controllers(args.exe, sys.stdin)
     elif args.replay:
+        native, load = fixture(args.exe, True, True)
         with ExitStack() as cleanup:
-            print(json.dumps(replay(*fixture(args.exe, True, True), json.load(sys.stdin), cleanup)))
+            print(json.dumps(replay(native, load, prepare(native, PE(args.exe)), json.load(sys.stdin), cleanup)))
     else:
         run(args.exe, sys.stdin)
