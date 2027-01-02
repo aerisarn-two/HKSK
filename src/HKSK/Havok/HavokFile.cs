@@ -3,7 +3,7 @@ using HKX2;
 namespace HKSK.Havok;
 
 /// <summary>
-/// A loaded Havok packfile, with its objects flattened for lookup.
+/// A loaded Havok packfile or binary tagfile, with its objects flattened for lookup.
 /// </summary>
 /// <remarks>
 /// HKX2 hands back a root container and leaves the graph to the caller. Almost
@@ -39,12 +39,25 @@ public sealed class HavokFile
     /// </remarks>
     public static HavokFile Of(hkRootLevelContainer root, string path = "") => new(path, root);
 
-    public static HavokFile Load(string path)
+    public static HavokFile Load(string path) => new(path, ReadRoot(path));
+
+    internal static hkRootLevelContainer ReadRoot(string path)
     {
-        if (Util.ReadHKX(path) is not hkRootLevelContainer root)
+        using var stream = File.OpenRead(path);
+        using var input = new BinaryReader(stream);
+        if (input.ReadUInt64() == BinaryTagfile.Magic)
+        {
+            try { return new BinaryTagfile(input).Read(); }
+            catch (Exception ex) when (ex is EndOfStreamException or ArgumentException or OverflowException)
+            {
+                throw new InvalidDataException($"Invalid tagfile '{path}' at byte {stream.Position}.", ex);
+            }
+        }
+        stream.Position = 0;
+        if (Util.ReadHKX(stream) is not hkRootLevelContainer root)
             throw new InvalidDataException($"'{path}' is not a Havok root level container");
 
-        return new HavokFile(path, root);
+        return root;
     }
 
     /// <summary>Every object of the given type, in traversal order.</summary>

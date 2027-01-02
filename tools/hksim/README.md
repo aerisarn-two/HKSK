@@ -487,6 +487,34 @@ The comparison matches 4,814 resolved keys, 21,940 updates, 20,060
 controller samples and 5,276 queue entries. The native run also checks
 retirement for each generator. `excluded` reports input failures.
 
+### Binary tagfile verification
+
+`HavokFile.Load` recognizes binary tagfiles by the two magic words
+`CAB00D1E D011FACE`, including files named `.hkx`. `Save` writes an SE
+packfile. The reader covers versions 0 and 3 and the member kinds used
+by the installed files. It does not apply arbitrary class version patches.
+Version 0 embeds objects and indexes remembered instances from zero.
+Version 3 reserves index zero for null and permits forward references.
+Struct arrays have one presence mask and column-major payloads, including
+nested structs. Integer columns add a width in version 3.
+
+```sh
+python3 tools/hksim/native_tagfile.py "$exe" "$meshes" > native-tagfiles.jsonl
+dotnet "$sim" --verify-tagfiles "$meshes" < native-tagfiles.jsonl
+```
+
+The fixture runs the game's `hkMemoryStreamReader` (`CBA4D0`),
+`hkDataWorldDict` (`C5B870`) and `hkBinaryTagfileReader` (`C68420`,
+`C6A190`) with a bounded heap. It checks full stream consumption and
+walks the resulting native dictionaries, including shared identities,
+instead of decoding the input in Python. `C69C20` creates objects;
+`C68730` and `C68880` resolve pointers in arrays and individual members.
+`C698C0` expands presence masks, `C68F20` selects integer column width.
+The installed 58 `.hkt` and six binary tagfiles named `.hkx` match on
+1,185 instances, 1,791 struct rows, 218 repeated references, 1,101 arrays
+and vectors, 10,225 fields and 14,071 scalar values. Float comparisons
+use raw bits. This covers the dictionary stage before runtime versioning.
+
 ### Object graph fixture coverage
 
 The stock archive has 603 sequence generators in 146 behaviors. With

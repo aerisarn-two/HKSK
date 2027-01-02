@@ -9,6 +9,11 @@ var json = new JsonSerializerOptions(JsonSerializerDefaults.Web)
     Converters = { new JsonStringEnumConverter() }
 };
 if (args is ["--verify-native"]) return NativeComparison.Run();
+if (args is ["--verify-tagfiles", var tagMeshes])
+{
+    NativeTagfileComparison.Run(tagMeshes);
+    return 0;
+}
 if (args is ["--verify-splines"]) return NativeComparison.Splines();
 if (args is ["--verify-bank", var directory]) return NativeComparison.Bank(directory);
 if (args is ["--verify-foot-bank"]) return NativeComparison.FootBank();
@@ -22,6 +27,7 @@ if (args.Length != 3 && args is not ["--measure-skin" or "--check-bank" or "--pr
     Console.Error.WriteLine("hksim --play-nif <extracted meshes> <model.nif> < plan.json > sequences.json");
     Console.Error.WriteLine("hksim --probe-nifs <extracted meshes> <model directory> > scenes.json");
     Console.Error.WriteLine("hksim --sample-nifs <extracted meshes> <model directory> > samples.json");
+    Console.Error.WriteLine("hksim --verify-tagfiles <extracted meshes> < native-tagfiles.jsonl");
     Console.Error.WriteLine("hksim --probe-objects <extracted meshes> > objects.json");
     Console.Error.WriteLine("hksim --compare-hle <extracted meshes> <stream.jsonl> < inputs.json");
     Console.Error.WriteLine("hksim --measure-skin <case.json> < capture.json");

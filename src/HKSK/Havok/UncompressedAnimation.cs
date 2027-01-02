@@ -181,7 +181,7 @@ public static class UncompressedAnimation
         blendHint = 0;
         reference = null;
         spline = null;
-        var root = (hkRootLevelContainer)Util.ReadHKX(path);
+        var root = HavokFile.ReadRoot(path);
         hkaAnimationContainer container = ContainerOf(root, path);
         var source = container.m_animations.FirstOrDefault();
         if (source is hkaSplineCompressedAnimation)
@@ -217,7 +217,7 @@ public static class UncompressedAnimation
     /// </summary>
     public static (IReadOnlyList<short> Binding, int Tracks) Shape(string path)
     {
-        var root = (hkRootLevelContainer)Util.ReadHKX(path);
+        var root = HavokFile.ReadRoot(path);
         hkaAnimationContainer container = ContainerOf(root, path);
         hkaAnimation? animation = container.m_animations.FirstOrDefault();
 
@@ -227,14 +227,14 @@ public static class UncompressedAnimation
     /// <summary>The skeleton an animation's binding was made for: <c>PairedRoot</c> for a paired one.</summary>
     public static string? SkeletonNameOf(string path)
     {
-        var root = (hkRootLevelContainer)Util.ReadHKX(path);
+        var root = HavokFile.ReadRoot(path);
         return ContainerOf(root, path).m_bindings.FirstOrDefault()?.m_originalSkeletonName;
     }
 
     /// <summary>An animation's duration and its annotation tracks, whatever its compression.</summary>
     public static (float Duration, IReadOnlyList<HkFbx.AnnotationTrack> Annotations) Events(string path)
     {
-        var root = (hkRootLevelContainer)Util.ReadHKX(path);
+        var root = HavokFile.ReadRoot(path);
         hkaAnimation animation = ContainerOf(root, path).m_animations.FirstOrDefault()
             ?? throw new InvalidDataException($"'{path}' holds no animation");
 
