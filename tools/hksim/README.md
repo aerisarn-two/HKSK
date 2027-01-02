@@ -318,6 +318,9 @@ dotnet "$sim" --play-sequences "$meshes/clutter/eyeofmagnus/eyeofmagnus01.hkx" \
   tools/hksim/cases/object-eye.json > eye.json
 dotnet "$sim" --play-sequences "$meshes/weapons/boundweapons/boundbow/boundbowproject.hkx" \
   tools/hksim/cases/object-bow.json > bow.json
+dotnet "$sim" --play-sequences \
+  "$meshes/dungeons/nordic/doors/animated/rotatingdoor01/norrotatingdoor01.hkx" \
+  tools/hksim/cases/object-door.json > door.json
 dotnet "$sim" --probe-objects "$meshes" > objects.json
 ```
 
@@ -348,6 +351,11 @@ Bound Bow supplies a key at 0.28 s on the zero-weight FX arm. It sends
 `BoundBowFXEnd` at frame 8 and switches to `mLoop` while the skeletal
 arm is in `DrawNock`. After `BowRelease` at 70 the skeletal clip itself
 sends `BowReleaseOut` at 93, returning to `DrawHeavy_Still` by 94.
+On the rotating door, the second arm has no pose weight. It switches
+from `StationaryClip` to `RotateLeftClip` at 3 and back at 35, then
+to `RotateRightClip` at 55 and back at 110. Its expressions drive
+`fRotateSpeed` on the first arm. The stationary phase still drifts
+at the native signed minimum rate.
 
 `--probe-objects` discovers project packfiles by path, excluding stems
 with actor movement caches. It preserves duplicate stems and reports
@@ -805,7 +813,8 @@ their own modifier chains. A fade can keep both child machines active.
 Use distinct active machines, except for the shared paths described below.
 Child transitions must start on dispatch.
 Cuts, independent fades and synchronized fades are tested through three levels.
-Synchronization requires rate magnitudes of at least .001.
+Tree synchronization still requires leaf rate magnitudes of at least .001.
+Direct clip effects also support zero and subminimum signed rates.
 
 The first arm of an independent parametric blender (flags 16, no master)
 can lead to a machine through more first arms and update wrappers.
@@ -5698,6 +5707,14 @@ an exact integer. The third underflow hits the max-cycle branch at
 The elapsed counter is signed, but regular events are visited in sorted
 order within each crossed segment. A completed single play resumes when
 a change of direction points back into the interval.
+
+On a direct synchronized fade, `AE8DED` publishes zero frequency
+for an incoming zero-rate clip before its first update. `B1C26E` and
+`B1C2CA` require both frequencies for the entry seek. Later rebuilds
+use the written-back rate. `native_reverse.slow_fades` compares 480
+schedules with rates 0, ±.0001 and ±.001, with and without markers,
+including immediate transitions and interruptions. All 19,200 updates,
+24,394 clip steps, 5,194 effect steps and 1,288 seeks match 1.7.104.
 
 [Signed playback](native_reverse.py) covers 118 graph schedules, 4,072
 steps, 5,910 clip deltas, 1,562 effect deltas and 168 seeks, including

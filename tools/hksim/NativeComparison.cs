@@ -15427,6 +15427,7 @@ internal static class NativeComparison
         Graphs(data.GetProperty("reparentArms"), rig, Check);
         Graphs(data.GetProperty("directArms"), rig, Check);
         Graphs(data.GetProperty("graphs"), rig, Check);
+        Graphs(data.GetProperty("slowFades"), rig, Check);
         Graphs(data.GetProperty("machineNotifications"), rig, Check);
         Graphs(data.GetProperty("machineTrees"), rig, Check);
         Graphs(data.GetProperty("syncReturns"), rig, Check);

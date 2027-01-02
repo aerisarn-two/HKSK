@@ -892,9 +892,12 @@ public sealed class MotionPlayer
                 if (markers != null && Points(previous.Clip).Select(p => p.Name).Intersect(
                     Points(destination).Select(p => p.Name)).Count() != markers.Count)
                     throw new ArgumentException("Expected distinct markers present in both clips.");
-                if ((previous.Inputs == null && previous.Rate != previous.Clip.Rate) ||
-                    Math.Abs(previous.Rate) < .001 || Math.Abs(next.Rate) < .001)
-                    throw new NotSupportedException("Native sync requires absolute rates >= .001.");
+                // AE8DED publishes an inactive clock at zero on activation.
+                // AE82BD writes the signed minimum back on the first update;
+                // a later transition observes the new rate, not the saved one.
+                if (previous.Inputs == null && previous.Rate != previous.Clip.Rate &&
+                    previous.Rate != ClipClock.UpdateRate((float)previous.Clip.Rate))
+                    throw new NotSupportedException("Native sync after a manual rate override.");
                 if (layers.Count > 1 && markers != null)
                     throw new NotSupportedException("Marker subsets require a direct source clip.");
                 next.Sync = new(fade.Timing == Timing.Duration ? [] : markers);

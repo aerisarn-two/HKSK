@@ -1,0 +1,10 @@
+{
+  "frames": 150,
+  "controllers": {},
+  "events": {
+    "3": ["RotateLeft"],
+    "35": ["Stop"],
+    "55": ["RotateRight"],
+    "110": ["Stop"]
+  }
+}

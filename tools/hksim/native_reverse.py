@@ -22,6 +22,18 @@ def reentries(native):
         yield Tracks(native, [IDENTITY]).reentry(loop, start, rate, .58, modes, .06, keys, crop=crop)
 
 
+def slow_fades(native):
+    """Zero on entry, signed minimum after AE82BD, and a live sync effect."""
+    for speed, dt, seconds, loop, marked, schedule in itertools.product(
+            (0, .0001, -.0001, .001, -.001), (1/30, .0625), (.0133, .25),
+            (False, True), (False, True), ((3, 15, 27), (0, 2, 15))):
+        frames = [([1] if i in schedule else [], dt) for i in range(40)]
+        for rates in ((speed, 1, speed, -1), (1, speed, -1, speed), (speed, speed, 1, 1)):
+            shapes = [(1.375, r, [(0, .125), (1, .75)] if marked else []) for r in rates]
+            yield graph_steps(native, [(0, 5), (.25, 10), (.6, 15)], frames, [0]*4,
+                              loop=loop, seconds=seconds, mode=1, sync=shapes, trace_modes=True)
+
+
 def graphs(native):
     # Riekling MT WalkR: two SyncRight annotations on exactly the same key.
     for rate in (-1, -.02986554615199566):
