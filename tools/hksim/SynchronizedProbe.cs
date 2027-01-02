@@ -93,6 +93,60 @@ internal static class SynchronizedProbe
         }
     }
 
+    internal static IEnumerable<object> Slots(string meshes)
+    {
+        string[] names = ["NPC", "Start", "NPCStart", "Hit", "Hit.Full", "2_Hit", "PairEnd", "2_", "other"];
+        string[] tests = ["NPC", "NPCStart", "Hit", "NPCHit.Full", "NPCHit.My.Sound", "2_Hit.Full", "2_Hit.Other",
+            "2_Hit", "npcStart", "PairEnd", "other.", "NPCMissing.foo", "2_", "NPCStart", "Hit.My.Sound"];
+        var rig = new Skeleton { Name = "scene", Bones = [new Bone("root", -1, BoneTransform.Identity)] };
+        foreach (var prefix in new string?[] { null, "", "2_", "NPC", "N" })
+        {
+            var source = new hkaAnimationBinding { m_animation = new hkaSplineCompressedAnimation
+            {
+                m_numberOfTransformTracks = 2,
+                m_annotationTracks = [new() { m_trackName = "root", m_annotations = tests.Select((text,i) =>
+                    new hkaAnnotationTrackAnnotation { m_text = text, m_time = (i%5)*.25f }).ToList() },
+                    new() { m_trackName = "2_root" }]
+            } };
+            yield return Slot(rig, source, prefix, names, null);
+        }
+        var cache = SkyrimCache.Load(meshes);
+        foreach (var entry in cache.AnimationData.Projects.Where(p => p.Block.HasAnimationCache))
+        {
+            var actor = cache.OpenActor(entry.Stem)!;
+            var project = new SkyrimProject(actor);
+            foreach (var file in actor.Graph.Files)
+            {
+                var graph = file.File.First<hkbBehaviorGraph>()!;
+                foreach (var g in file.File.All<BSSynchronizedClipGenerator>())
+                {
+                    var child = (hkbClipGenerator)g.m_pClipGenerator!;
+                    string? path = HavokPath.Resolve(actor.Folder!, child.m_animationName);
+                    if (path == null) continue;
+                    var source = HavokFile.Load(path).All<hkaAnimationBinding>().Single();
+                    yield return Slot(project.Rig, source, g.m_SyncAnimPrefix, graph.m_data!.m_stringData!.m_eventNames.ToArray(),
+                        Path.GetRelativePath(meshes, path));
+                }
+            }
+        }
+    }
+
+    private static object Slot(Skeleton rig, hkaAnimationBinding source, string? prefix, string[] names, string? path)
+    {
+        var slot = new SynchronizedSlot(rig, prefix);
+        List<string> requests = [];
+        slot.Attach(source, text => { requests.Add(text); return Array.IndexOf(names, text); });
+        var tags = slot.Annotations;
+        var binding = slot.Binding!;
+        slot.Detach();
+        slot.Attach(source, _ => throw new InvalidDataException("Unexpected repeat annotation lookup."));
+        if (slot.Binding != binding || slot.Annotations != tags) throw new InvalidDataException("Lost binding slot.");
+        return new { path, prefix, names, requests, bones = rig.Bones.Select(b => b.Name),
+            tracks = source.m_animation!.m_annotationTracks.Select(t => new { name = t.m_trackName,
+                entries = t.m_annotations.Select(a => new { time = a.m_time, text = a.m_text }) }),
+            binding.TransformCount, binding.TrackToBone, tags = tags.Select(t => new { t.Time, t.EventId, t.Payload }) };
+    }
+
     internal static IEnumerable<object> Bindings(string meshes)
     {
         foreach (string? prefix in new string?[] { null, "2_", "B", "missing", "" })

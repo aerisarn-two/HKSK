@@ -370,6 +370,35 @@ bindings additionally cover duplicate names, absent matches and
 different source map widths. This exercise requests local bindings
 explicitly; runtime selection of a prebound index is a separate step.
 
+### Synchronized character slots
+
+```sh
+dotnet "$sim" --sample-sync-slots "$meshes" |
+  python3 tools/hksim/native_sync.py "$exe" --slots
+```
+
+All 537 saved nodes and their private children start with binding index
+−1. `BE4800` enumerates synchronized nodes after ordinary clip linking.
+With a valid child index, `BE49BB` appends a character slot and replaces
+a wrapper index of −1 with its position. `BBC660` constructs the private
+binding and resolves annotations on the first attachment. `BBC7C0`
+clears the animation pointer; reattachment replaces that pointer while
+retaining both the map and the original annotation objects.
+
+`SynchronizedSlot` models this lifetime. `BBD0A0` strips the exact prefix
+only from a strictly longer annotation, with `NPC` for both null and
+empty prefixes. Other tags go to lookup unchanged. `BBC570` tries the
+whole resulting name before dotted payload fallback. This happens before
+merging with authored triggers and is independent of the later FIFO filter.
+
+With one ordinary slot, reserved capacity and a supplied exact lookup
+against each owning behavior's names, the native append, attach, detach
+and reattach matched 754 stock uses: 126 annotations, 179 lookups, 96
+resolved tags and 43 payloads. Five additional controls cover case,
+prefix-only and nonmatching strings, duplicate tags and dotted names.
+This does not establish project-wide symbol interning, actual slot
+indices or live resource admission and reference-count scheduling.
+
 ### Synchronized participant playback
 
 ```sh

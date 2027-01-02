@@ -22,7 +22,7 @@ class Fixture:
         self.node = 0x1900000
         self.strings = self.node + 0x10000
         u.mem_map(self.node, 0x100000)
-        for page in (0x1a02000, 0xbbc000):
+        for page in (0x1a02000, 0xbbc000, 0xbe4000, 0xb2b000, 0xaf9000):
             if not any(a <= base+page <= b for a,b,_ in u.mem_regions()):
                 u.mem_map(base+page, 4096, UC_PROT_READ | UC_PROT_EXEC)
                 off = pe.va2off(base+page)
@@ -33,6 +33,7 @@ class Fixture:
             assert pe.qword(table+8*slot) == base+method
         assert pe.cstr(pe.qword(base+0x20c59e8)) == "NPC"
         assert pe.cstr(pe.qword(base+0x20c59f0)) == "PairEnd"
+        assert pe.cstr(pe.qword(base+0x20c59f8)) == "NPC"
         assert pe.cstr(base+pe.qword(base+0x17c9120)+2) == "strncmp"
 
     def reset(self, names, prefix):
@@ -159,6 +160,108 @@ class Fixture:
                 counts["locals"] += size
                 counts["written"] += len(frame["valid"])
         assert counts["bindings"]
+        return counts
+
+    def slots(self, rows):
+        counts = Counter()
+        n, put, node = self.n, self.put, self.node
+        u = n.u
+        rig, source, anim, child, holder, original, slot, symbols = (node+i*512 for i in range(1,9))
+        bones, tracks, names = node+0x10000, node+0x20000, node+0x30000
+        records, stub = node+0x40000, node+0x9000
+        put(n.base+0x20bce00, "Q", STUB+64)
+        put(n.base+0x325a808, "Q", node+0x8000)  # single-threaded payload references
+
+        def text(ptr):
+            return bytes(u.mem_read(ptr, 128)).split(b"\0", 1)[0].decode("ascii")
+
+        def lookup(u, pc, length, unused):
+            assert u.reg_read(x.UC_X86_REG_RCX) == symbols
+            name = text(u.reg_read(x.UC_X86_REG_RDX))
+            requests.append(name)
+            u.reg_write(x.UC_X86_REG_EAX, ids.get(name, -1))
+
+        u.hook_add(UC_HOOK_CODE, lookup, begin=stub, end=stub)
+        for row in map(json.loads, rows):
+            self.reset([], row["prefix"])
+            requests = []
+            ids = {s: i for i,s in enumerate(row["names"])}
+            cursor = names
+
+            def string(s):
+                nonlocal cursor
+                p = cursor
+                raw = (s or "").encode("ascii")+b"\0"
+                cursor += (len(raw)+1) & ~1
+                assert cursor <= records
+                u.mem_write(p, raw)
+                return p
+
+            assert len(row["bones"])*16 <= 65536 and len(row["tracks"])*24 <= 65536
+            put(rig+40, "QII", bones, len(row["bones"]), len(row["bones"]))
+            for i, name in enumerate(row["bones"]):
+                put(bones+16*i, "Q", string(name))
+            put(anim+24, "I", row["transformCount"])
+            put(anim+40, "QII", tracks, len(row["tracks"]), len(row["tracks"]))
+            entry = records
+            for i, track in enumerate(row["tracks"]):
+                size = len(track["entries"])
+                put(tracks+24*i, "QQII", string(track["name"]), entry, size, size)
+                for tag in track["entries"]:
+                    assert entry+16 <= node+0x50000
+                    put(entry, "f4xQ", tag["time"], string(tag["text"]) | (i&1))
+                    entry += 16
+                    counts["annotations"] += 1
+            put(symbols, "Q", symbols+64)
+            put(symbols+72, "Q", stub)
+            put(stub, "B", 0xc3)
+            put(node+0x50, "Q", child)
+            put(node+0x128, "h", -1)
+            put(child+0x70, "h", 0)
+            put(source+24, "Q", anim)
+            put(original+16, "Q", source)
+            put(holder+16, "QII", holder+128, 1, 2)
+            put(holder+128, "Q", original)
+            put(CHARACTER+0x50, "Q", CHARACTER+0x100)
+            put(CHARACTER+0x120, "Q", rig)
+            put(CHARACTER+0x68, "Q", holder)
+            # Execute the append with an already reserved array and one
+            # ordinary character slot. The callback supplies name lookup.
+            n.call(0xaf9940, slot)
+            for reg, value in ((x.UC_X86_REG_RSI, holder), (x.UC_X86_REG_R14, slot),
+                               (x.UC_X86_REG_RDI, node), (x.UC_X86_REG_EDX, 1)):
+                u.reg_write(reg, value)
+            u.emu_start(n.base+0xbe49bb, n.base+0xbe49e3, count=32)
+            assert self.get(node+0x128, "h") == (1,)
+            assert self.get(holder+136, "Q") == (slot,) and self.get(holder+24, "I") == (2,)
+            n.call(0xbbc660, CHARACTER, node, symbols, limit=20000000)
+            assert u.reg_read(x.UC_X86_REG_EAX) == 1
+            private, data, size = self.get(slot+16, "QQI")
+            obj, array, length = self.get(private+24, "QQI")
+            assert obj == anim and list(self.get(array, f"{length}h") if length else ()) == row["trackToBone"]
+            assert requests == row["requests"], (row["path"], requests, row["requests"])
+            assert size == len(row["tags"]), (row["path"], size)
+            identity = bytes(u.mem_read(data, 24*size)) if size else b""
+            for i, tag in enumerate(row["tags"]):
+                when, event, payload = self.get(data+24*i, "i4xi4xQ")
+                assert struct.pack("<i", when) == struct.pack("<f", tag["time"])
+                assert event == tag["eventId"]
+                actual = text(self.get(payload+16, "Q")[0] & ~1) if payload else None
+                assert actual == tag["payload"], (tag, actual)
+                counts["payloads"] += payload != 0
+            n.call(0xbbc7c0, CHARACTER, node)
+            assert self.get(private+24, "Q") == (0,)
+            put(source+24, "Q", anim+256)
+            n.call(0xbbc660, CHARACTER, node, symbols)
+            assert self.get(private+24, "QQI") == (anim+256, array, length)
+            assert self.get(slot+16, "QQI") == (private, data, size)
+            assert not size or bytes(u.mem_read(data, 24*size)) == identity
+            assert requests == row["requests"]
+            counts["slots"] += 1
+            counts["stock"] += row["path"] is not None
+            counts["requests"] += len(requests)
+            counts["resolved"] += size
+        assert counts["slots"]
         return counts
 
     def players(self, rows):
@@ -359,5 +462,6 @@ class Fixture:
 
 if __name__ == "__main__":
     fixture = Fixture(Path(sys.argv[1]))
-    run = {"--bindings": fixture.bindings, "--events": fixture.events, "--players": fixture.players}
+    run = {"--bindings": fixture.bindings, "--events": fixture.events, "--players": fixture.players,
+           "--slots": fixture.slots}
     print(json.dumps(run[sys.argv[2] if len(sys.argv) > 2 else "--events"](sys.stdin)))

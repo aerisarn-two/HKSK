@@ -28,19 +28,20 @@ public static class ClipTriggers
     public static (ClipTrigger Trigger, float SyncTime)[] ResolveAnnotations(hkbClipGenerator clip, float assetDuration,
         IEnumerable<(float Time, string Text)> annotations, Func<string, int> lookup)
     {
-        ClipTrigger Resolve((float Time, string Text) a)
-        {
-            int id = lookup(a.Text);
-            int dot = a.Text.IndexOf('.');
-            if (id >= 0 || dot < 0 || dot == a.Text.Length - 1)
-                return new(id, a.Time, false, true);
-            return new(lookup(a.Text[..dot]), a.Time, false, true)
-                { Payload = a.Text[(dot + 1)..], PayloadSource = new object() };
-        }
-        return Merge(clip, assetDuration, annotations.Select(Resolve));
+        return Merge(clip, assetDuration, annotations.Select(a => ResolveAnnotation(a.Time, a.Text, lookup)));
     }
 
-    private static (ClipTrigger Trigger, float SyncTime)[] Merge(hkbClipGenerator clip, float assetDuration,
+    internal static ClipTrigger ResolveAnnotation(float time, string text, Func<string, int> lookup)
+    {
+        int id = lookup(text);
+        int dot = text.IndexOf('.');
+        if (id >= 0 || dot < 0 || dot == text.Length - 1)
+            return new(id, time, false, true);
+        return new(lookup(text[..dot]), time, false, true)
+            { Payload = text[(dot + 1)..], PayloadSource = new object() };
+    }
+
+    internal static (ClipTrigger Trigger, float SyncTime)[] Merge(hkbClipGenerator clip, float assetDuration,
         IEnumerable<ClipTrigger> annotations)
     {
         float head = clip.m_cropStartAmountLocalTime;
