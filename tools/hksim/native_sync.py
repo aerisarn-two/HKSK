@@ -5,9 +5,11 @@ from pathlib import Path
 import struct
 import sys
 
-from unicorn import UC_PROT_EXEC, UC_PROT_READ
-from native_check import Native, PE
+from unicorn import UC_HOOK_CODE, UC_PROT_EXEC, UC_PROT_READ, x86_const as x
+from native_check import Native, PE, STACK, TLS
 from native_machine import HEAP, STUB, allocator
+from native_spline import relocate, spline_scope
+from native_tracks import Tracks, IDENTITY, CONTEXT
 
 
 class Fixture:
@@ -38,7 +40,7 @@ class Fixture:
         put(STUB+32, "Q", HEAP)
         u.mem_write(node, bytes(0x10000))
         put(node, "Q", self.n.base+0x1a02df8)
-        cursor = self.strings+0x10000
+        cursor = self.strings+0x40000
 
         def string(s):
             nonlocal cursor
@@ -57,6 +59,107 @@ class Fixture:
 
     def get(self, ptr, fmt):
         return struct.unpack("<"+fmt, self.n.u.mem_read(ptr, struct.calcsize("<"+fmt)))
+
+    def bindings(self, rows):
+        # A combined pose can be wider than the default 8 KiB slab.
+        # Also relocate the timer stream (+8); C4CD13 writes to it
+        # after decoding and before B1D750 scatters the sampled pose.
+        self.put(TLS+8, "4Q", TLS+0x9000, 0x8000, TLS+0x1000, TLS+0x9000)
+        with spline_scope(self.n):
+            return self.check_bindings(rows, Path(sys.argv[3]).resolve())
+
+    def check_bindings(self, rows, meshes):
+        counts = Counter()
+        n, put, node = self.n, self.put, self.node
+        rig, source, animation, child, control, mark, stub = (node+i*512 for i in range(1,8))
+        bones, tracks, names = node+0x10000, node+0x20000, node+0x30000
+        out = 0x13b000
+        marks = []
+
+        def capture(u, pc, length, unused):
+            assert u.reg_read(x.UC_X86_REG_RCX) == anim
+            assert u.reg_read(x.UC_X86_REG_XMM1) & 0xffffffff == 0
+            assert u.reg_read(x.UC_X86_REG_R9D) == 1
+            assert self.get(u.reg_read(x.UC_X86_REG_RSP)+40, "Q") == (mark,)
+            marks.append(self.get(u.reg_read(x.UC_X86_REG_R8), "H")[0])
+
+        n.u.hook_add(UC_HOOK_CODE, capture, begin=stub, end=stub)
+        n.u.hook_add(UC_HOOK_CODE, capture, begin=n.base+0xc4cd50, end=n.base+0xc4cd50)
+        for row in map(json.loads, rows):
+            counts["nodes"] += row.get("nodes", 0)
+            if row.get("missing"):
+                counts["missing"] += row["nodes"]
+                continue
+            self.reset([], row["prefix"])
+            prefix, = self.get(node+0x58, "Q")
+            cursor = names
+            anim, binding = animation, source
+            if "asset" in row:
+                path = (meshes / row["asset"]).resolve()
+                assert path.is_relative_to(meshes)
+                binding = relocate(n, path.read_bytes(), 0x1010000, 0x100000)
+                anim, = self.get(binding+24, "Q")
+                assert self.get(anim+24, "I") == (row["transforms"],)
+                assert self.get(binding+40, "I") == (row["original"],)
+            for ptr, array, field, stride in ((rig, bones, "bones", 16), (anim, tracks, "tracks", 24)):
+                strings = row[field]
+                assert len(strings)*stride <= 65536
+                put(ptr+40, "QII", array, len(strings), len(strings))
+                for i, name in enumerate(strings):
+                    raw = (name or "").encode("ascii")+b"\0"
+                    put(array+i*stride, "Q", cursor | (i&1))
+                    n.u.mem_write(cursor, raw)
+                    cursor += (len(raw)+1) & ~1
+            assert cursor < self.strings+0x40000
+            width, size = row["transforms"], len(row["bones"])
+            put(animation, "Q", stub+16)
+            put(stub, "B", 0xc3)
+            put(stub+16+48, "Q", stub)
+            put(animation+24, "I", width)
+            put(source+24, "Q8xI", animation, row["original"])
+            n.call(0xbbc840, rig, binding, prefix, limit=20000000)
+            private = n.u.reg_read(x.UC_X86_REG_RAX)
+            obj, array, length = self.get(private+24, "QQI")
+            assert obj == anim and length == len(row["trackToBone"]), (row.get("name"), length)
+            assert self.get(private+56, "I") == (0,)
+            if length:
+                assert list(self.get(array, f"{length}h")) == row["trackToBone"], row.get("name")
+            counts["bindings"] += 1
+            counts["mapWords"] += length
+            counts["implicit"] += length == 0
+            put(node+0x50, "Q", child)
+            put(child+0x88, "Q", control)
+            put(control+56, "Q", private)
+            marks.clear()
+            n.call(0xbb1300, node, 0, mark, limit=500000)
+            assert n.u.reg_read(x.UC_X86_REG_AL) == bool(marks)
+            assert marks == ([] if row["markTrack"] == -1 else [row["markTrack"]]), row.get("name")
+            counts["markSamples"] += len(marks)
+            if marks and "asset" in row:
+                assert list(self.get(mark, "3i4x7i")) == row["mark"], (row["asset"], row["markTrack"])
+                counts["splineMarks"] += 1
+            for frame in row.get("frames", []):
+                t = Tracks(n, [IDENTITY]*size)
+                t.bound_clip(binding, frame["time"], out)
+                n.call(0xbfd590, 0x138200, private)
+                assert n.u.mem_read(0x138200+0x18, 8) != bytes(8)
+                n.offset(0)
+                n.call(0xae87d0, 0x138000, CONTEXT, 0, out, limit=1500000)
+                output = out+176
+                valid = int.from_bytes(n.u.mem_read(output+48*size, 4*(1+size//32)), "little") & ((1 << (size+1))-1)
+                if frame.get("rejected"):
+                    assert any(valid >> i & 1 and any(w & 0x7f800000 == 0x7f800000
+                        for w in self.get(output+48*i, "3i4x7i")) for i in range(size)), row["name"]
+                    counts["nonfinite"] += 1
+                    continue
+                assert valid == sum(1 << i for i in frame["valid"]) | (frame["dense"] << size)
+                for i, t in enumerate(frame["output"]):
+                    assert list(self.get(output+48*i, "3i4x7i")) == t, (row["name"], i)
+                counts["scatters"] += 1
+                counts["locals"] += size
+                counts["written"] += len(frame["valid"])
+        assert counts["bindings"]
+        return counts
 
     def symbols(self, count):
         # A nonidentity permutation lets the same two maps exercise
@@ -114,4 +217,6 @@ class Fixture:
 
 
 if __name__ == "__main__":
-    print(json.dumps(Fixture(Path(sys.argv[1])).events(sys.stdin)))
+    fixture = Fixture(Path(sys.argv[1]))
+    run = {"--bindings": fixture.bindings, "--events": fixture.events}
+    print(json.dumps(run[sys.argv[2] if len(sys.argv) > 2 else "--events"](sys.stdin)))

@@ -11,7 +11,7 @@ from native_tracks import Tracks, IDENTITY, CONTEXT, OUTPUT
 from reference_audit import inspect, members, payload
 
 
-def relocate(native, raw, data):
+def relocate(native, raw, data, capacity=0x10000):
     start, objects, links = inspect(raw)
     anim, = (i for i, t in objects.items() if t == "hkaSplineCompressedAnimation")
     binding, = (i for i, t in objects.items() if t == "hkaAnimationBinding")
@@ -19,10 +19,14 @@ def relocate(native, raw, data):
     struct.pack_into("<Q", body, anim, native.base + 0x1a0bb88)
     for field in (88, 104, 152):
         struct.pack_into("<Q", body, anim+field, data + links[anim+field])
+    # C4CD50 uses the per-track offset tables for selective sampling.
+    for field in (120, 136):
+        if anim+field in links:
+            struct.pack_into("<Q", body, anim+field, data + links[anim+field])
     struct.pack_into("<Q", body, binding+24, data+anim)
     if binding+32 in links:
         struct.pack_into("<Q", body, binding+32, data+links[binding+32])
-    assert len(body) < 0x10000
+    assert len(body) <= capacity
     native.u.mem_write(data, bytes(body))
     return data+binding
 

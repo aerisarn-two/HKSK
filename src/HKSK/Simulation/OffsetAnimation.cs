@@ -94,7 +94,7 @@ public sealed class OffsetAnimation
         for (int i = 0; i < indices.Length; i++)
         {
             int bone = clip.BoundBone(i);
-            indices[i] = NearIdentity(offsets[bone]) ? -1 : bone;
+            indices[i] = bone >= offsets.Length || NearIdentity(offsets[bone]) ? -1 : bone;
             if (indices[i] >= 0) Empty = false;
         }
     }

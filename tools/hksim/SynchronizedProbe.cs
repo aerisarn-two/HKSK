@@ -1,9 +1,66 @@
 using HKSK.Havok;
+using HKFBX.Model;
+using HKSK.Model;
 using HKSK.Simulation;
 using HKX2;
 
 internal static class SynchronizedProbe
 {
+    internal static int[] Raw(BoneTransform t) => ParticleProbe.Words(t.Translation.X, t.Translation.Y, t.Translation.Z,
+        t.Rotation.X, t.Rotation.Y, t.Rotation.Z, t.Rotation.W, t.Scale.X, t.Scale.Y, t.Scale.Z);
+
+    internal static IEnumerable<object> Bindings(string meshes)
+    {
+        foreach (string? prefix in new string?[] { null, "2_", "B", "missing", "" })
+        foreach (int original in new[] { 0, 3, 12 })
+        {
+            string[] bones = ["A", "B", "B", "c"], tracks = ["B", "2_", "2_A", "NPC", "BA", "A", "A", "C", "2_c"];
+            var binding = new SynchronizedBinding(bones, tracks, tracks.Length, original, prefix);
+            yield return new { bones, tracks, prefix, original, transforms = tracks.Length, binding.MarkTrack, binding.TrackToBone };
+        }
+        var cache = SkyrimCache.Load(meshes);
+        foreach (var entry in cache.AnimationData.Projects.Where(p => p.Block.HasAnimationCache))
+        {
+            var actor = cache.OpenActor(entry.Stem)!;
+            var nodes = actor.Graph.Files.SelectMany(f => f.File.All<BSSynchronizedClipGenerator>()).ToArray();
+            if (nodes.Length == 0) continue;
+            var rig = new SkyrimProject(actor).Rig;
+            var bones = rig.Bones.Select(b => b.Name).ToArray();
+            foreach (var group in nodes.GroupBy(n => (n.m_SyncAnimPrefix, ((hkbClipGenerator)n.m_pClipGenerator!).m_animationName)))
+            {
+                var (prefix, name) = group.Key;
+                string? path = HavokPath.Resolve(actor.Folder!, name);
+                if (path == null)
+                {
+                    yield return new { project = actor.Name, name, missing = true, nodes = group.Count() };
+                    continue;
+                }
+                var saved = HavokFile.Load(path).All<hkaAnimationBinding>().Single();
+                var animation = (hkaSplineCompressedAnimation)saved.m_animation!;
+                int transforms = animation.m_numberOfTransformTracks, original = saved.m_transformTrackToBoneIndices.Count;
+                var tracks = animation.m_annotationTracks.Select(t => t.m_trackName).ToArray();
+                var binding = new SynchronizedBinding(bones, tracks, transforms, original, prefix);
+                var clip = MotionClip.FromSpline(name, rig, saved, synchronized: binding);
+                var mark = Raw(binding.StartMark(clip.Spline!));
+                List<object> frames = [];
+                foreach (float time in new[] { 0, animation.m_duration * .41f, animation.m_duration })
+                {
+                    GeneratorPose output;
+                    try { output = clip.Generate(time, BoneTransform.Identity, BoneTransform.Identity); }
+                    catch (InvalidDataException ex) when (ex.Message.StartsWith("Invalid spline transform", StringComparison.Ordinal))
+                    {
+                        frames.Add(new { time, rejected = ex.Message });
+                        continue;
+                    }
+                    frames.Add(new { time, output = output.Local.Select(Raw),
+                        valid = Enumerable.Range(0, rig.Count).Where(output.Has), dense = output.Valid == null });
+                }
+                yield return new { project = actor.Name, name, nodes = group.Count(), bones, tracks, prefix, original,
+                    transforms, binding.MarkTrack, binding.TrackToBone, mark, asset = Path.GetRelativePath(meshes, path), frames };
+            }
+        }
+    }
+
     internal static IEnumerable<object> Events(string meshes)
     {
         string[] names = ["NPCStart", "NPC", "PairEnd", "Start", "NPCPairEnd", "npcStart", "pairEnd",

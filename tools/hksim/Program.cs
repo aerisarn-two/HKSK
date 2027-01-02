@@ -9,6 +9,11 @@ var json = new JsonSerializerOptions(JsonSerializerDefaults.Web)
     Converters = { new JsonStringEnumConverter() }
 };
 if (args is ["--verify-native"]) return NativeComparison.Run();
+if (args is ["--sample-sync-bindings", var syncMeshes])
+{
+    foreach (var row in SynchronizedProbe.Bindings(syncMeshes)) Console.WriteLine(JsonSerializer.Serialize(row, json));
+    return 0;
+}
 if (args is ["--sample-sync-events", var eventMeshes])
 {
     foreach (var row in SynchronizedProbe.Events(eventMeshes)) Console.WriteLine(JsonSerializer.Serialize(row, json));
@@ -65,6 +70,7 @@ if (args.Length != 3 && args is not ["--measure-skin" or "--check-bank" or "--pr
     Console.Error.WriteLine("hksim --check-bank <directory>");
     Console.Error.WriteLine("hksim --probe-roots <extracted meshes> [--ground] > roots.json");
     Console.Error.WriteLine("hksim --sample-sync-events <extracted meshes> > sync-events.jsonl");
+    Console.Error.WriteLine("hksim --sample-sync-bindings <extracted meshes> > sync-bindings.jsonl");
     Console.Error.WriteLine("hksim --probe-events <extracted meshes> <plan.json> > events.json");
     Console.Error.WriteLine("hksim --play-sequences <behavior.hkx | object-project.hkx> <plan.json> > sequences.json");
     Console.Error.WriteLine("hksim --play-nif <extracted meshes> <model.nif> < plan.json > sequences.json");

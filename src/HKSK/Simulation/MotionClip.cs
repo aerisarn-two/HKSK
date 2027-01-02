@@ -28,7 +28,7 @@ public sealed class MotionClip
         short[]? Mapping = null, bool Additive = false, Lazy<SampledAnimation>? Grid = null,
         float CropStart = 0, float CropEnd = 0, bool FillMissing = false,
         ExtractionMode Extraction = ExtractionMode.Normal, float EnforcedDuration = 0,
-        PingPongMode PingPong = PingPongMode.Off, BoneMirror? Mirror = null);
+        PingPongMode PingPong = PingPongMode.Off, BoneMirror? Mirror = null, bool PrivateBinding = false);
     private readonly Asset asset;
     private readonly bool[]? valid;
     public string Name { get; }
@@ -82,16 +82,20 @@ public sealed class MotionClip
     public static MotionClip FromSpline(string name, Skeleton rig, hkaAnimationBinding binding,
         bool loop = true, double start = 0, double rate = 1, IEnumerable<SyncPoint>? points = null,
         IEnumerable<Cue>? cues = null, CacheSampler? cache = null, AnimatedReference? reference = null,
-        RootMotion? rootMotion = null, bool fillMissing = false, float enforcedDuration = 0)
+        RootMotion? rootMotion = null, bool fillMissing = false, float enforcedDuration = 0,
+        SynchronizedBinding? synchronized = null)
     {
         if (binding.m_animation is not hkaSplineCompressedAnimation animation || binding.m_blendHint is not (0 or 1))
             throw new NotSupportedException($"Expected a normal or additive spline binding on {name}.");
         var sampler = new SplineSampler(animation);
-        var map = binding.m_transformTrackToBoneIndices.ToArray();
+        if (synchronized != null && (synchronized.BoneCount != rig.Count || synchronized.TransformCount != sampler.TrackCount))
+            throw new InvalidDataException($"Synchronized binding dimensions differ on {name}.");
+        var map = synchronized?.TrackToBone.Take(sampler.TrackCount).ToArray() ?? binding.m_transformTrackToBoneIndices.ToArray();
         var root = rootMotion ?? RootMotion.None;
         var annotations = UncompressedAnimation.Annotations(animation);
         return new(name, rig, new Asset(null, root, sampler, map, binding.m_blendHint == 1,
-            new(() => sampler.Grid(map, annotations, root)), FillMissing: fillMissing, EnforcedDuration: enforcedDuration),
+            new(() => sampler.Grid(map, annotations, root)), FillMissing: fillMissing, EnforcedDuration: enforcedDuration,
+            PrivateBinding: synchronized != null),
             loop, start, rate, points, cues, cache, reference);
     }
 
@@ -157,15 +161,21 @@ public sealed class MotionClip
                 throw new InvalidDataException($"Expected parents before children in {rig.Name}.");
         // B1D750 scatters by the same binding for interleaved keys and splines.
         var map = asset.Dense?.TrackToBone ?? asset.Mapping!;
+        int mapped = map.Count == 0 ? Math.Min(TrackCount, rig.Count) : map.Count(i => i >= 0 && i < rig.Count);
         if (rig.Count == 0 || TrackCount <= 0 || map.Count != 0 && map.Count != TrackCount ||
-            map.Any(i => (uint)i >= rig.Count) || map.Distinct().Count() != map.Count)
+            map.Any(i => i < 0 || i >= rig.Count && !(asset.PrivateBinding && i == rig.Count + 1)) ||
+            map.Count != 0 && map.Where(i => i < rig.Count).Distinct().Count() != mapped)
             throw new InvalidDataException($"Invalid transform track binding in {name}.");
-        if (TrackCount > rig.Count && source.Mirror != null)
-            throw new NotSupportedException($"Mirroring a wider source skeleton on {name}.");
-        if (TrackCount < rig.Count)
+        if ((TrackCount > rig.Count || asset.PrivateBinding) && source.Mirror != null)
+            throw new NotSupportedException($"Mirroring a wider or privately bound source skeleton on {name}.");
+        if (mapped < rig.Count)
         {
             valid = new bool[rig.Count];
-            for (int i = 0; i < TrackCount; i++) valid[Destination(map.Count == 0 ? i : map[i])] = true;
+            for (int i = 0; i < TrackCount; i++)
+            {
+                int bone = map.Count == 0 ? i : map[i];
+                if (bone < rig.Count) valid[Destination(bone)] = true;
+            }
         }
         if (asset.Dense is not { } animation) return;
         if (animation.FrameCount < 1 || animation.Transforms.Length != (long)animation.FrameCount * TrackCount)
@@ -197,9 +207,11 @@ public sealed class MotionClip
             // AEACD4 -> B1D750 scatters the raw samples without normalizing.
             // With an implicit map B1D834 skips indices outside the pose.
             // Keep the full asset stride (including spline block offsets).
-            for (int i = 0; i < Math.Min(tracks.Length, Rig.Count); i++)
+            for (int i = 0; i < tracks.Length; i++)
             {
-                int bone = Destination(mapping.Length == 0 ? i : mapping[i]);
+                int target = mapping.Length == 0 ? i : mapping[i];
+                if (target >= Rig.Count) continue;
+                int bone = Destination(target);
                 var value = tracks[i];
                 if (!float.IsFinite(value.Translation.LengthSquared() + value.Scale.LengthSquared()) ||
                     !(value.Rotation.LengthSquared() > 0 && float.IsFinite(value.Rotation.LengthSquared())))

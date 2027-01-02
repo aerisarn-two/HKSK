@@ -101,7 +101,8 @@ def allocator(native):
             expression = (length, origin) in ((112, 0xbbafe2), (112, 0xb08aba), (32, 0xb080c1)) or (
                 origin == 0xaa3a28 and 16 < length <= 80)
             trigger_array = length == 32 and origin in (0xae7d6a, 0xae7da5)
-            pointer_map = length == 2048 and origin == 0xaa6d81
+            pointer_map = length in (2048, 4096, 8192, 16384) and origin == 0xaa6d81
+            sync_binding = (length, origin) == (72, 0xbbc87c)
             tag_listener = length == 24 and origin in (0xc44e86, 0xbaf235)  # listener or text-key payload
             mirror = (length == 80 and origin == 0xafff08) or (origin == 0xaa3992 and 32 < length <= 2080)
             atom = origin == 0xb8cac2 and length in (128, 192, 320, 640, 2048, 4096)
@@ -110,7 +111,7 @@ def allocator(native):
             collision |= (length, origin) == (184, 0xb5ff58)
             collision |= (length, origin) == (320, 0xb61784)  # saved dynamic motion
             range_clone = (length, origin) == (112, 0xb0a3ba)
-            if range_clone or time_step or atom or collision or tag_listener or expression or mirror or trigger_array or pointer_map or listener or matching or pose or look or foot or prediction or length in (8, 16, 56, 96, 104, 128, 160, 192, 256, 304, 384, 512, 768, 1024, 1536):
+            if sync_binding or range_clone or time_step or atom or collision or tag_listener or expression or mirror or trigger_array or pointer_map or listener or matching or pose or look or foot or prediction or length in (8, 16, 56, 96, 104, 128, 160, 192, 256, 304, 384, 512, 768, 1024, 1536):
                 cursor, = struct.unpack("<Q", u.mem_read(STUB + 32, 8))
                 assert HEAP <= cursor <= HEAP + HEAP_SIZE - length
                 put(STUB + 32, "Q", cursor + ((length + 15) & ~15))

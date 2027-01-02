@@ -334,6 +334,42 @@ additional synthetic tables, 387 wrapped queue comparisons processed
 91,509 entries, including both mapper directions. This checks supplied
 tables, not live actor symbol linking.
 
+### Synchronized actor bindings and marks
+
+```sh
+dotnet "$sim" --sample-sync-bindings "$meshes" |
+  python3 tools/hksim/native_sync.py "$exe" --bindings "$meshes"
+```
+
+`SynchronizedBinding` reconstructs the local binding created by
+`BBC840 → BBD390`. The first annotation named `prefix + boneName`
+wins; later bones can overwrite the same track. Null means **no**
+bone prefix but selects **NPC** for events and the initial model-space
+mark. `BB1300` samples the first exact mark at zero through slot 6
+(`C4CD50` for splines). A missing mark defaults to identity.
+
+With any matches, the map has the larger of the source transform
+count and the old map length. Unmatched entries are `boneCount + 1`.
+With no matches the binding stays implicit. Pass the private binding
+to `MotionClip.FromSpline` to sample all tracks, including later tracks
+that map to earlier bones. `B1D750` skips out-of-pose destinations
+before setting validity and counts only actual stores for the dense
+bit. The private binding path is unmirrored.
+
+Actor project traversal counts shared files again for each character:
+769 node uses, 754 with resolved files, 737 distinct project/path/prefix
+cases and 297 animation files. Fifteen uses had missing paths. The
+comparison executed native binding construction, selective mark sampling,
+`BFD590` and `AE87D0` on relocated stock spline data: 134,107 map words,
+725 mark transforms, 1,968 finite poses and 185,889 destination slots
+(180,675 written). Twelve cases had no mark and ten retained implicit
+maps. Another 243 samples across 36 assets were rejected for physical
+playback: the first invalid assigned track was `AnimObjectR` in each,
+and native generation also wrote nonfinite data. Fifteen synthetic
+bindings additionally cover duplicate names, absent matches and
+different source map widths. This exercise requests local bindings
+explicitly; runtime selection of a prebound index is a separate step.
+
 ### Object graphs and Gamebryo sequences
 
 ```sh
