@@ -1930,7 +1930,7 @@ def collect(native, args, output):
     result["sharedOverlays"] = list(shared_overlays(native))
     from native_nested import (machine_reentry, child_clip_reentry, transferred_arms, interrupted_returns,
                                deferred_states, machine_bridges, machine_wrappers, reparented_machines, reparent_entries,
-                               reparent_trees, mixed_bridges, outer_bridges, clip_bridges)
+                               reparent_trees, reparent_arms, mixed_bridges, outer_bridges, clip_bridges)
     result["interruptedReturns"] = list(interrupted_returns(native))
     result["transferredArms"] = list(transferred_arms(native))
     result["machineBridges"] = list(machine_bridges(native))
@@ -1941,6 +1941,8 @@ def collect(native, args, output):
     result["reparents"] = list(reparented_machines(native))
     result["reparentEntries"] = list(reparent_entries(native))
     result["reparentTrees"] = list(reparent_trees(native))
+    result["reparentArms"] = list(reparent_arms(native))
+    result["directArms"] = list(reparent_arms(native, direct=True))
     result["machineReentry"] = list(machine_reentry(native))
     result["childClipReentry"] = list(child_clip_reentry(native))
     result["deferredStates"] = list(deferred_states(native))

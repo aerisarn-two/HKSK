@@ -75,6 +75,7 @@ internal sealed class StateModifiers
         ReferenceEquals(wrapper.m_modifier, Saved.m_modifier) ? new(wrapper, this) : null;
 
     public bool HasSharedList => assignments is { Owners: > 1 };
+    internal bool CanTransferArm { get; }
     public bool SharesList(StateModifiers? other) => assignments != null && assignments == other?.assignments;
 
     public StateModifiers(hkbModifierGenerator wrapper, Variables words, GraphEvents events,
@@ -105,6 +106,7 @@ internal sealed class StateModifiers
         bool latchList = wrapper.m_modifier is hkbModifierList { m_enable: true, m_variableBindingSet: null } latches &&
             latches.m_modifiers.All(m => m is BSIsActiveModifier { m_enable: true } &&
                 m.m_variableBindingSet?.m_indexOfBindingToEnable is null or -1);
+        CanTransferArm = inner == null && (fixedWriters || wrapper.m_modifier is BSIsActiveModifier);
         if (!fixedWriters && context != null && wrapper.m_modifier is hkbModifierList { m_enable: true, m_variableBindingSet: null } list &&
             list.m_modifiers.All(m => Writer(m) || m is hkbEventDrivenModifier gate && Writer(gate.m_modifier)))
             assignments = new(words);

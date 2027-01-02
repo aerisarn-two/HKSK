@@ -310,13 +310,15 @@ public sealed class MotionPlayer
     {
         if (DestinationTree is { IndependentMachinePair: true, Machines: [var first, _] } &&
             first.Saved == saved) return first.Runtime;
-        if (NestedMixedTree is { Machines: [var arm] } && arm.Saved == saved) return arm.Runtime;
+        if (ParentTree is { Machines: [var arm], SavedRoot: hkbBlenderGenerator group } &&
+            arm.Saved == saved && ActiveGenerators.FixedSlots(group)) return arm.Runtime;
         return null;
     }
 
-    private BlenderPlayer? NestedTree =>
-        layers is [{ Modifiers: null, Borrowed: false, Nested: { Referenced: false, ChangingState: false } parent }] &&
+    private BlenderPlayer? ParentTree =>
+        layers is [{ Borrowed: false, Nested: { Referenced: false, ChangingState: false } parent }] &&
         parent.Player.layers is [{ Modifiers: null, Tree: { } tree }] ? tree : null;
+    private BlenderPlayer? NestedTree => layers[0].Modifiers == null ? ParentTree : null;
     private BlenderPlayer? NestedMixedTree =>
         NestedTree is { } tree && ActiveGenerators.MixedMachinePair(tree.SavedRoot) ? tree : null;
     internal bool Borrowed => layers[^1].Borrowed;
@@ -522,12 +524,18 @@ public sealed class MotionPlayer
     }
 
     internal bool DispatchModifiers(int global, int id, List<ModifierEvent> trace, out ChildDispatch? received,
-        bool? retainedMask = null, bool muteParent = false)
+        RetainedPath? retained = null, bool muteParent = false)
     {
         received = null;
         Span<bool> suppressed = stackalloc bool[layers.Count];
         Suppression(suppressed);
-        if (retainedMask.HasValue) suppressed[0] = retainedMask.Value;
+        if (retained is { } path && path.Owner == this)
+        {
+            suppressed[0] = path.Muted;
+            muteParent = path.Muted;
+            retained = null;
+        }
+        else if (muteParent) suppressed.Fill(true);
         bool changed = false;
         for (int i = layers.Count - 1; i >= 0; i--)
             if (layers[i].RepeatedBy == null) layers[i].Tree?.SetSuppression(suppressed[i]);
@@ -538,10 +546,12 @@ public sealed class MotionPlayer
                 var child = layers[i].Machines[j];
                 int previous = child.Player.previousParent is { } source ? layers.IndexOf(source) : -1;
                 bool muted = suppressed[MachineMask(i, j)];
-                if (muted && previous < 0) continue;
+                var route = previous < 0 ? retained :
+                    new RetainedPath(child.Player.armOwner ?? child.Player, suppressed[previous]);
+                if (muted && route == null) continue;
                 int local = child.Events.Local(global);
                 changed |= child.Player.DispatchModifiers(global, local, trace, out var descendant,
-                    previous < 0 ? null : suppressed[previous], muted);
+                    route, muted);
                 ChildDispatch? delivery = local < 0 || muted ? descendant : child.Dispatch(local) with { Child = descendant };
                 if (delivery is { } item)
                     received = received is { } prior ? AppendSibling(prior, item) : item;
@@ -1018,14 +1028,23 @@ public sealed class MotionPlayer
         fade is { Timing: Timing.Independent, StartFraction: 0, Reentry: Reentry.Default,
             Live: null or { UsesClock: false, BindsFraction: false } };
 
-    internal bool TakeMachine(hkbStateMachine saved, Fade? fade, int target, Func<StateModifiers?> activate, bool bare)
+    internal bool TakeMachine(hkbStateMachine saved, Fade? fade, int target, Func<StateModifiers?> activate,
+        hkbGenerator? path, MotionPlayer root)
     {
+        if (path is hkbModifierGenerator wrapper && wrapper.m_generator == saved &&
+            fade is null or { Timing: Timing.Independent, StartFraction: 0, Live: null, Reentry: Reentry.Default } &&
+            ParentTree?.ReleaseArm(wrapper, out var group, fade == null && PendingChildren
+                ? child => child.Rebuild(this, root) : null) is { } retained)
+        {
+            // A direct wrapper takes the effect's destination mask.
+            return Adopt(retained, group, false);
+        }
         if (PendingChildren) return false;
         var tree = layers is [{ Tree: { } direct, Modifiers: null }] ? direct : null;
         bool throughParent = tree == null;
         if (throughParent)
         {
-            if (!bare || fade is not (null or { Timing: Timing.Independent, StartFraction: 0, Live: null,
+            if (path != saved || fade is not (null or { Timing: Timing.Independent, StartFraction: 0, Live: null,
                     Reentry: Reentry.Default or Reentry.Blend })) return false;
             tree = NestedMixedTree;
         }
@@ -1035,15 +1054,20 @@ public sealed class MotionPlayer
         // Only the bare destination can restart the descendant controls.
         if (throughParent && fade != null && (fade.Reentry == Reentry.Blend || !child.PublishedClock.Loop))
             child.Reenter(fade with { Reentry = Reentry.Blend }, null);
-        var next = new Layer(null, 0, nested: child) { Fade = fade, TargetState = target, Modifiers = activate(),
-            TransferredFromTree = fade != null };
-        if (fade == null)
+        return Adopt(child, activate(), fade != null);
+
+        bool Adopt(NestedMachine machine, StateModifiers? modifiers, bool fromTree)
         {
-            Deactivate(1);
-            layers.Clear();
+            var next = new Layer(null, 0, nested: machine) { Fade = fade, TargetState = target,
+                Modifiers = modifiers, TransferredFromTree = fromTree };
+            if (fade == null)
+            {
+                Deactivate(1);
+                layers.Clear();
+            }
+            Append(next, notify: false);
+            return true;
         }
-        Append(next, notify: false);
-        return true;
     }
 
     // The effect sees distinct saved generators, but AF14B1 reaches the
@@ -1079,10 +1103,17 @@ public sealed class MotionPlayer
     // AF14B1 keeps the active record. The original parent can still supply
     // the delta and mask until its own effect retires.
     private Layer? previousParent;
+    // A synchronized machine edge wins +78 over an independent descriptor.
+    // The old descriptor still supplies +84 to the shared record only.
+    internal readonly record struct RetainedPath(MotionPlayer Owner, bool Muted, float? Step = null);
+    private MotionPlayer? armOwner;
+    private void ForgetParent() => (previousParent, armOwner) = (null, null);
     internal NestedMachine EnterMachine(NestedMachine.Factory create, hkbStateMachine machine, int? entry,
-        NestedMachine.ForcedEntry? below, Fade? fade, Func<hkbGenerator?, MotionPlayer, StateModifiers?> activate)
+        NestedMachine.ForcedEntry? below, Fade? fade, Func<hkbGenerator?, MotionPlayer, StateModifiers?> activate,
+        MotionPlayer root)
     {
-        MotionPlayer? Reuse(hkbGenerator saved)
+        MotionPlayer? recipient = null;
+        MotionPlayer? Reuse(hkbStateMachine incoming, hkbGenerator saved)
         {
             bool blend = layers.Count == 1 && fade is { Timing: Timing.Independent, StartFraction: 0,
                 Live: null, Reentry: Reentry.Blend };
@@ -1093,6 +1124,18 @@ public sealed class MotionPlayer
             {
                 if (parent.Nested is not { Referenced: false, ChangingState: false } old || parent.Borrowed ||
                     old.Player.layers is not [{ Borrowed: false } arm] || old.Player.previousParent != null) continue;
+                // B2A21E retires the old clips in descriptor order. On a
+                // cut, a concurrent child edge must release its own source
+                // at the arm's position, not after the last ordinary leaf.
+                if (layers.Count == 1 && !blend && fade?.Live == null && arm.Modifiers == null &&
+                    arm.Tree?.ReleaseArm(saved, out var group, fade == null && old.PendingRebuild
+                        ? child => child.Rebuild(recipient!, root) : null) is { } live)
+                {
+                    recipient = new(live, incoming.m_maxSimultaneousTransitions)
+                        { DefaultEvents = DefaultEvents, DestinationModifiers = group };
+                    return recipient;
+                }
+                if (incoming != machine) continue;
                 bool same = arm.Modifiers?.Saved == saved;
                 if (!same && (arm.Modifiers?.Saved.m_modifier is not (null or BSIsActiveModifier) ||
                     saved != target && saved is not hkbModifierGenerator { m_modifier: BSIsActiveModifier })) continue;
@@ -1111,7 +1154,13 @@ public sealed class MotionPlayer
             }
             return null;
         }
-        return create(machine, entry, below: below, reuse: Reuse);
+        var result = create(machine, entry, below: below, reuse: Reuse);
+        if (recipient != null)
+        {
+            result.Player.previousParent = layers[0];
+            result.Player.armOwner = recipient;
+        }
+        return result;
     }
 
     // AF1732 writes +84 independently of the delta parent. A bare direct
@@ -1301,7 +1350,7 @@ public sealed class MotionPlayer
             {
                 // A cut (or a full effect stack) may already have retired
                 // the former parent, but the control did not reactivate.
-                if (!layers.Contains(source)) machine.Player.previousParent = null;
+                if (!layers.Contains(source)) machine.Player.ForgetParent();
                 return;
             }
             initial = machine.Player.layers[^1];
@@ -1437,7 +1486,7 @@ public sealed class MotionPlayer
         layers.RemoveRange(0, count);
         foreach (var layer in layers)
             if (layer.Nested?.Player is { previousParent: { } source } next && !layers.Contains(source))
-                next.previousParent = null;
+                next.ForgetParent();
         layers[0].Sync = null;
         layers[0].Link = null;
         layers[0].Fade = null;
@@ -1534,9 +1583,18 @@ public sealed class MotionPlayer
                 (layers[i].Nested!.ChangingState || layers[i-1].Nested?.ChangingState == true) ||
                 layers[i].ControlSource != null && layers[i-1].Nested?.ChangingState == true)
                 throw new NotSupportedException("Changing a parent of a shared overlay during its fade.");
-            if (layers[i].Nested is { Player.previousParent: { } source } next &&
-                (next.ChangingState || source.Nested!.ChangingState))
-                throw new NotSupportedException("Changing a parent during a nested machine transfer.");
+            if (layers[i].Nested is { Player.previousParent: { } source } next)
+            {
+                if (next.ChangingState || source.Nested!.ChangingState)
+                    throw new NotSupportedException("Changing a parent during a nested machine transfer.");
+                if (next.Player.armOwner is { } owner)
+                    for (var path = next.Player; path != owner;)
+                    {
+                        if (path.layers is not [{ Nested: { ChangingState: false } link }])
+                            throw new NotSupportedException("Changing a machine path during an arm transfer.");
+                        path = link.Player;
+                    }
+            }
         }
         for (int i = layers.Count - 1; i >= 0; i--)
             foreach (var child in layers[i].Machines)
@@ -1660,7 +1718,7 @@ public sealed class MotionPlayer
     internal PoseFrame Step(double dt, bool machine, Span<float> effectSteps, List<ClipUpdate>? updates = null,
         GraphClock? sharedClock = null, bool suppressAll = false, Action? updateMachine = null,
         bool retiringBranch = false, float? frameTime = null, bool deferRetirement = false,
-        (MotionClip Clip, bool Muted)? overlaySuppressed = null, bool wrapper = false, (float Step, bool Muted)? retained = null)
+        (MotionClip Clip, bool Muted)? overlaySuppressed = null, bool wrapper = false, RetainedPath? retained = null)
     {
         if (!double.IsFinite(dt) || dt < 0 || !wrapper && dt == 0) throw new ArgumentOutOfRangeException(nameof(dt));
         // 58383 walks the active list backwards: the outer effect supplies
@@ -1713,6 +1771,11 @@ public sealed class MotionPlayer
         Span<bool> suppressed = stackalloc bool[layers.Count];
         if (suppressAll) suppressed.Fill(true);
         else Suppression(suppressed);
+        if (retained is { Step: null } path && path.Owner == this)
+        {
+            suppressed[0] = path.Muted;
+            retained = null;
+        }
         var shared = retiringBranch ? null : SharedArms();
         // Resolve every parent before updating a shared child. AD0FA4
         // follows the single delta parent published by the last rebuild.
@@ -1776,11 +1839,13 @@ public sealed class MotionPlayer
             bool mutedSource = i > 0 && suppressed[i-1];
             float? sourceStep = i > 0 && layers[i-1] is { TransferredOut: true, Modifiers: not null }
                 ? clipSteps[i-1] : null;
-            (float, bool)? retainedChild = null;
+            RetainedPath? retainedChild = retained?.Owner == this ? null : retained;
             if (layer.Nested?.Player.previousParent is { } parent)
             {
                 int old = layers.IndexOf(parent);
-                retainedChild = (zeroGraphStep ? 0 : parent.Nested!.Player.MapBorrowedStep(clipSteps[old]), suppressed[old]);
+                var next = layer.Nested.Player;
+                retainedChild = next.armOwner != null ? new(next.armOwner, suppressed[old]) :
+                    new(next, suppressed[old], zeroGraphStep ? 0 : parent.Nested!.Player.MapBorrowedStep(clipSteps[old]));
             }
             void AdvanceMachine(int j)
             {
@@ -1791,9 +1856,9 @@ public sealed class MotionPlayer
                 float childStep = layer.Tree?.MachineStep(j, zeroGraphStep) ?? step;
                 if (sourceStep.HasValue && child == layers[i-1].Nested) childStep = sourceStep.Value;
                 bool mutedChild = MachineMask(i, j) == i ? mutedLayer : mutedSource;
-                if (retained is { } source)
+                if (retained is { Step: { } sourceStepOverride } source)
                 {
-                    if (layer.Tree == null) childStep = source.Step;
+                    if (layer.Tree == null) childStep = sourceStepOverride;
                     mutedChild = source.Muted;
                 }
                 bool leaving = !retiring && layer.Tree?.LeavingSelectedMachine() == true;

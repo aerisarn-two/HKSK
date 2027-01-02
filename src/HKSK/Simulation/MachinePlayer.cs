@@ -289,7 +289,7 @@ public sealed class MachinePlayer
     }
 
     private NestedMachine CreateNested(hkbStateMachine machine, int? entry, NestedMachine? sibling = null,
-        NestedMachine.ForcedEntry? below = null, Func<hkbGenerator, MotionPlayer?>? reuse = null)
+        NestedMachine.ForcedEntry? below = null, NestedMachine.Lookup? reuse = null)
     {
         // AD022D writes the dormant machine itself. A later cut can remove
         // its layer before AF8D6A consumes it. AF7339 may overwrite it.
@@ -418,7 +418,7 @@ public sealed class MachinePlayer
             bool direct = saved == nested && below == null;
             if (entry == null && below == null &&
                 (player.RewrapMachine(saved, fade, edge.m_toStateId, player, () => Activate(saved)) ||
-                 player.TakeMachine(nested, fade, edge.m_toStateId, () => Activate(saved), direct)))
+                 player.TakeMachine(nested, fade, edge.m_toStateId, () => Activate(saved), saved, player)))
             {
                 peak = Math.Max(peak, Runtime.ActiveCount);
                 return;
@@ -426,7 +426,7 @@ public sealed class MachinePlayer
             if (direct && player.ReenterMachine(nested, fade, entry, player, CreateNested) is { } clock)
                 sharedClock = clock;
             else if (!direct || state == Runtime.Current || !player.RepeatMachine(nested, fade, edge.m_toStateId, entry))
-                player.Transition(player.EnterMachine(CreateNested, nested, entry, below, fade, Activate),
+                player.Transition(player.EnterMachine(CreateNested, nested, entry, below, fade, Activate, player),
                     fade, edge.m_toStateId, Activate(saved));
             peak = Math.Max(peak, Runtime.ActiveCount);
             return;

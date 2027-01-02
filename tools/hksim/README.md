@@ -252,6 +252,14 @@ The effects retire on frames 8 and 83. This brings the expanded plan
 to 48 of 50 completed runs, 43 selecting both immediate transitions
 (7,548 frames, 11,624 clocks and 464 queued deliveries).
 
+SteamProject completes the two transitions as well. On frame 62
+`Combat_iStateModifierGenerator` moves from `Weap_Equip_Blend` to the
+path through `Weap_Readied_Behavior` and `H2H_Behavior`. On frame 137
+`Default_iStateModifierGenerator` moves from `Weap_Unequip_Blend` to
+the direct root state. The last effect retires on frame 143. This brings
+the plan to 49 of 50 completed runs, 44 selecting both transitions
+(7,637 frames, 11,786 clocks and 471 queued deliveries).
+
 | Scope | Evidence | What a pass does not establish |
 |---|---|---|
 | Assets and caches | Packfile round trips, stock spline and movement sampling | Activation of a reachable branch |
@@ -807,6 +815,19 @@ cover 8,640 generated frames, 1,350 overlap frames, 14,930 clocks and
 movement entries, 41,105 deliveries, 28,800 machine writes and 5,892
 latch writes. Transfers here use cuts or fixed, independent default
 effects with zero start fraction and stable parent states.
+
+`reparentArms` and `directArms` transfer an individual machine or its
+saved wrapper out of a fixed independent blender. A synchronized edge
+from the new machine path supplies the delta (`AF175D`), even when
+`AF1732` keeps the old blender's suppression bit. A direct effect
+destination instead gets its own event mask. On a simultaneous child
+cut, `B2A21E` releases the old clip at the arm's position in the old
+active list. The tests vary descriptor order, nested depth, event
+masks, cuts and fixed-duration fades. Across 160 schedules they cover
+6,400 generated frames, 9,960 clocks and visitor entries, 10,320 clip
+updates, 18,580 deliveries, 18,400 machine writes and 3,504 latch
+writes. The native wrapper here is a latch; the stock SteamProject
+probe uses the saved expression lists.
 
 With the same fixed weights and timing, a **machine followed by a clip**
 keeps the first arm as the nested target. Both masks affect the pose;

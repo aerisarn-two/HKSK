@@ -26,8 +26,9 @@ internal sealed class NestedMachine
     private readonly hkbStateMachine machine;
     private readonly Func<State, StateClip> clip;
     internal sealed record ForcedEntry(int State, ForcedEntry? Child = null);
+    internal delegate MotionPlayer? Lookup(hkbStateMachine parent, hkbGenerator saved);
     internal delegate NestedMachine Factory(hkbStateMachine machine, int? entry, NestedMachine? sibling = null,
-        ForcedEntry? below = null, Func<hkbGenerator, MotionPlayer?>? reuse = null);
+        ForcedEntry? below = null, Lookup? reuse = null);
     internal delegate BlenderPlayer TreeFactory(hkbGenerator group, Factory create, int? entry,
         MotionPlayer? owner = null);
     private readonly TreeFactory tree;
@@ -86,7 +87,7 @@ internal sealed class NestedMachine
         Action<MotionClip, bool> activation, Func<hkbGenerator?, MotionPlayer, StateModifiers?> activate,
         hkbStateMachine[] ancestors, HashSet<hkbStateMachine>? pendingChanges, BehaviorLinks? links,
         ModifierContext context, HashSet<State> cachedPairs, NestedMachine? sibling = null, ForcedEntry? below = null,
-        Func<hkbGenerator, MotionPlayer?>? reuse = null)
+        Lookup? reuse = null)
     {
         if (ancestors.Any(a => ReferenceEquals(a, machine)))
             throw new NotSupportedException($"Recursive state machine {machine.m_name}.");
@@ -113,7 +114,7 @@ internal sealed class NestedMachine
             machine.m_states.TakeWhile(s => s.m_stateId != entry).Count()));
         Drain(false);
         var saved = MachineRuntime.Playback(Runtime.Current);
-        if (saved != null && below == null && reuse?.Invoke(saved) is { } existing)
+        if (saved != null && below == null && reuse?.Invoke(machine, saved) is { } existing)
         {
             Player = existing;
             Player.ActivationChanged = activation;
@@ -144,7 +145,9 @@ internal sealed class NestedMachine
             throw new NotSupportedException("Global entry requires a direct, unshared machine chain.");
         Player = borrowed != null ? new(borrowed, machine.m_maxSimultaneousTransitions, borrowed: true) { DefaultEvents = mode }
             : generator is hkbStateMachine nested
-            ? new(create(nested, below?.State, below: below?.Child), machine.m_maxSimultaneousTransitions) { DefaultEvents = mode }
+            ? new(create(nested, below?.State, below: below?.Child,
+                reuse: below == null && !Referenced && ActiveGenerators.Unwrap(saved!) == nested ? reuse : null),
+                machine.m_maxSimultaneousTransitions) { DefaultEvents = mode }
             : BlenderPlayer.IsTree(generator)
             ? new(tree(generator!, create, null), machine.m_maxSimultaneousTransitions) { DefaultEvents = mode }
             : new(clip(Runtime.Current), machine.m_maxSimultaneousTransitions)
@@ -248,7 +251,7 @@ internal sealed class NestedMachine
         {
             if (entry == null && pendingBelow == null &&
                 (Player.RewrapMachine(saved, fade, pending.m_toStateId, root, () => activate(saved, Player)) ||
-                 Player.TakeMachine(nested, fade, pending.m_toStateId, () => activate(saved, Player), saved == nested))) return;
+                 Player.TakeMachine(nested, fade, pending.m_toStateId, () => activate(saved, Player), saved, root))) return;
             if (saved == nested && pendingBelow == null && state != Runtime.Current &&
                 Player.RepeatMachine(nested, fade, pending.m_toStateId, entry)) return;
             if (saved == nested && pendingBelow == null && Player.ReenterMachine(nested, fade, entry, root, create) is { } clock)
@@ -256,7 +259,7 @@ internal sealed class NestedMachine
                 sharedClock = clock;
                 return;
             }
-            var child = Player.EnterMachine(create, nested, entry, pendingBelow, fade, activate);
+            var child = Player.EnterMachine(create, nested, entry, pendingBelow, fade, activate, root);
             if (child.Player.ActiveLeaves.Any(c => root.IsActive(c) && !Player.IsActive(c)))
                 throw new NotSupportedException($"Shared descendant clip in {machine.m_name}.");
             Player.Transition(child, fade, pending.m_toStateId, activate(saved, Player));
@@ -294,7 +297,7 @@ internal sealed class NestedMachine
 
     public IReadOnlyList<Crossing> Advance(float dt, float frameTime, bool suppressed, bool retiringBranch, List<ClipUpdate>? clips,
         Action<Crossing>? cue, bool deferRetirement, (MotionClip Clip, bool Muted)? overlaySuppressed = null, bool wrapper = false,
-        (float Step, bool Muted)? retained = null)
+        MotionPlayer.RetainedPath? retained = null)
     {
         // When both levels retire together the old active list determines
         // the order, including the child's destination before its source.

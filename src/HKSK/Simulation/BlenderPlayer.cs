@@ -187,6 +187,7 @@ public sealed partial class BlenderPlayer
         public bool AfterLeaves { get; set; }
         public MachineArm? Previous { get; private set; }
         public bool Retained { get; private set; }
+        public Action<NestedMachine>? OnRelease;
         public hkbStateMachine Saved => saved;
 
         public void TakeOver(NestedMachine target)
@@ -221,13 +222,15 @@ public sealed partial class BlenderPlayer
             Live = target;
             Borrowed = true;
         }
-        public void Enter(NestedMachine? sibling = null, Func<hkbGenerator, MotionPlayer?>? reuse = null)
+        public void Enter(NestedMachine? sibling = null, NestedMachine.Lookup? reuse = null)
         {
             Live ??= create(saved, entry, sibling, reuse: reuse);
             entry = null;
         }
         public void Leave()
         {
+            OnRelease?.Invoke(Live!);
+            OnRelease = null;
             if (!Borrowed) Live!.Deactivate();
             Live = null;
             Retained = false;
@@ -566,6 +569,26 @@ public sealed partial class BlenderPlayer
         if (!(IndependentMachinePair && liveArms.Length == 2 ||
               ActiveGenerators.MixedMachinePair(SavedRoot) && liveArms.Length == 1) ||
             Array.Find(liveArms, a => a.Saved == next) is not { } arm) return null;
+        var child = arm.Release();
+        RefreshMachines();
+        return child;
+    }
+
+    // The destination reuses the saved generator, including the wrapper
+    // itself. Leave its pose visible to the blender, but move the modifier
+    // lifetime and the single child visit to the new machine path.
+    internal NestedMachine? ReleaseArm(hkbGenerator saved, out StateModifiers? modifiers, Action<NestedMachine>? onRelease = null)
+    {
+        modifiers = null;
+        if (SavedRoot is not hkbBlenderGenerator group || !ActiveGenerators.FixedSlots(group) ||
+            liveArms is not [{ SharedPath: false, Live: { Referenced: false } } arm] ||
+            !group.m_children.Any(c => ReferenceEquals(c.m_generator, saved)) ||
+            !ReferenceEquals(arm.Wrapper ?? (hkbGenerator)arm.Saved, saved) ||
+            arm.Modifiers is { CanTransferArm: false }) return null;
+        modifiers = arm.Modifiers;
+        if (modifiers != null) exclusive.ExceptWith(modifiers.ExclusiveNodes);
+        arm.Modifiers = null;
+        arm.OnRelease = onRelease;
         var child = arm.Release();
         RefreshMachines();
         return child;
@@ -1218,8 +1241,9 @@ public sealed partial class BlenderPlayer
             }
             else if (node is MachineArm machine)
             {
-                MotionPlayer? Reuse(hkbGenerator saved)
+                MotionPlayer? Reuse(hkbStateMachine parent, hkbGenerator saved)
                 {
+                    if (parent != machine.Saved) return null;
                     if (next.Find(n => n is Branch { Master: -1, Synchronized: false } b &&
                         (ReferenceEquals(b.SharedKey, saved) ||
                          machine.Wrapper == null && b.Wrapper == null && ReferenceEquals(b.Selector, saved) &&
