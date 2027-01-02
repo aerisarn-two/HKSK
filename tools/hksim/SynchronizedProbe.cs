@@ -1,6 +1,7 @@
 using HKSK.Havok;
 using HKFBX.Model;
 using HKSK.Model;
+using System.Numerics;
 using HKSK.Simulation;
 using HKX2;
 
@@ -8,6 +9,89 @@ internal static class SynchronizedProbe
 {
     internal static int[] Raw(BoneTransform t) => ParticleProbe.Words(t.Translation.X, t.Translation.Y, t.Translation.Z,
         t.Rotation.X, t.Rotation.Y, t.Rotation.Z, t.Rotation.W, t.Scale.X, t.Scale.Y, t.Scale.Z);
+
+    private sealed class Scene(List<string> calls) : SynchronizedScene
+    {
+        public bool Ready, Present;
+        public override void Enter(SynchronizedClipPlayer actor) => calls.Add("enter");
+        public override bool AllAtMarks { get { calls.Add("marks"); return Ready; } }
+        public override bool AllInScene { get { calls.Add("present"); return Present; } }
+        public override float Prediction(float offset) { calls.Add("prediction"); return offset * .5f; }
+        public override void Interrupted(SynchronizedClipPlayer actor) => calls.Add("interrupt");
+        public override void Leave(SynchronizedClipPlayer actor) => calls.Add("leave");
+    }
+
+    internal static IEnumerable<object> Players()
+    {
+        string[] names = ["NPCStart", "Start", "PairEnd", "other", "2_Start", "NPCother", "2_other"];
+        int[] ids = [0, 4, 3, 5, 6, 2];
+        float[] times = [0, .0625f, .125f, .25f, .375f, .5f];
+        var rig = new Skeleton { Name = "scene", Bones = [new Bone("root", -1, BoneTransform.Identity)] };
+        BoneTransform[] keys = [new(new(1, 2, 3), new(.5f, -.5f, .5f, .5f), new(1, 2, 1)),
+            new(new(3, -2, 1), Quaternion.Identity, new(1, 1, .25f))];
+        var start = new BoneTransform(new(1, 2, -3), new(0, .6f, 0, .8f), new(1, 2, 1));
+        var initial = new GeneratorPose(start, BoneTransform.Identity, [default], Valid: [false]);
+        for (int seed = 0; seed < 384; seed++)
+        {
+            bool mapped = (seed & 1) != 0, reorient = (seed & 2) != 0, root = (seed & 4) != 0;
+            bool loop = (seed & 8) != 0, negative = (seed & 16) != 0;
+            int delay = new[] { 0, 2, 12 }[seed / 32 % 3];
+            bool motion = seed >= 192;
+            int length = seed % 192 >= 96 ? 3 : motion ? 15 : 12;
+            string? prefix = seed % 3 == 0 ? null : "2_";
+            float duration = new[] { 0, .25f, .43f }[seed % 3];
+            const float tolerance = .125f;
+            var end = new BoneTransform(new(4, -1, 2), new(0, 0, negative ? -.8f : .8f, negative ? -.6f : .6f), new(.5f, 1, 1));
+            Vector4[] samples = [new(0, 0, 0, 0), new(1, .5f, -2, .5f), new(-3, 5, 1, 1)];
+            float speed = motion && negative ? -1.5f : 1;
+            var clip = new MotionClip("private", rig, new SampledAnimation { FrameCount = 2, FrameDuration = 1,
+                Duration = 1, TrackCount = 1, Transforms = keys }, loop,
+                rate: speed, cues: ids.Select((id,i) => new Cue(names[id], times[i])),
+                reference: motion ? new(1, Vector3.UnitZ, samples) : null);
+            if (motion && mapped) clip = clip.WithExtraction(ExtractionMode.ContinueAtEnd);
+            var node = new BSSynchronizedClipGenerator { m_pClipGenerator = new hkbClipGenerator { m_mode = (sbyte)(loop ? 1 : 0) },
+                m_SyncAnimPrefix = prefix!, m_fGetToMarkTime = duration, m_fMarkErrorThreshold = tolerance,
+                m_bReorientSupportChar = reorient, m_bApplyMotionFromRoot = root, m_sAnimationBindingIndex = 0 };
+            List<string> calls = [];
+            var scene = new Scene(calls);
+            int retries = 0;
+            var player = new SynchronizedClipPlayer(node, clip, start, BoneTransform.Identity, names, mapped, scene,
+                new(() => { calls.Add("acquire"); return delay == 0; },
+                    () => { calls.Add("retry"); return ++retries >= delay; }, () => calls.Add("release")));
+            var entered = calls.ToArray();
+            player.End = end;
+            List<object> frames = [];
+            for (int i = 0; i < length; i++)
+            {
+                calls.Clear();
+                float delta = i switch { 0 or 6 => 0, 2 or 3 => .0625f, 8 => .5f, _ => .125f };
+                var world = i switch
+                {
+                    2 or 3 => end with { Translation = end.Translation + new Vector3(.126f, 0, 0) },
+                    4 => end with { Rotation = start.Rotation },
+                    5 => end with { Scale = start.Scale },
+                    6 or 7 => end with { Translation = end.Translation + new Vector3(tolerance), Rotation = -end.Rotation },
+                    _ => start
+                };
+                scene.Present = i != 0 && i != 9;
+                scene.Ready = i != 1 && i != 5 && i != 7;
+                int[] before = i % 3 == 2 ? [0, 3] : [];
+                Queue<GraphEvent> fifo = new(before.Select(id => new GraphEvent(id)));
+                player.Update(delta, world, fifo);
+                float offset = motion ? i switch { 10 => -.125f, 11 => 0, 12 => 1.5f, _ => .25f } : 0;
+                var pose = player.Generate(world, initial, offset);
+                frames.Add(new { delta, offset, world = Raw(world), scene.Present, scene.Ready, before, calls = calls.ToArray(),
+                    player.Local, player.Fraction, player.AtMark, player.AllInScene, player.AllAtMarks,
+                    events = fifo.Select(e => e.EventId).ToArray(), output = Raw(pose.World), extracted = Raw(pose.Extracted),
+                    bone = Raw(pose.Local[0]), valid = pose.Has(0), dense = pose.Valid == null });
+            }
+            calls.Clear();
+            player.Deactivate();
+            yield return new { seed, names, ids, times, prefix, duration, tolerance, delay, mapped, loop, reorient, root,
+                speed, motion, samples = samples.Select(v => new[] { v.X, v.Y, v.Z, v.W }),
+                keys = keys.Select(Raw), start = Raw(start), end = Raw(end), entered, frames, exit = calls };
+        }
+    }
 
     internal static IEnumerable<object> Bindings(string meshes)
     {

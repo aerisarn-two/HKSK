@@ -7,9 +7,9 @@ import sys
 
 from unicorn import UC_HOOK_CODE, UC_PROT_EXEC, UC_PROT_READ, x86_const as x
 from native_check import Native, PE, STACK, TLS
-from native_machine import HEAP, STUB, allocator
+from native_machine import HEAP, STUB, QUEUE, allocator, graph_nodes, effect_registry
 from native_spline import relocate, spline_scope
-from native_tracks import Tracks, IDENTITY, CONTEXT
+from native_tracks import Tracks, IDENTITY, CONTEXT, CHARACTER, REFERENCE, OUTPUT
 
 
 class Fixture:
@@ -161,7 +161,148 @@ class Fixture:
         assert counts["bindings"]
         return counts
 
-    def symbols(self, count):
+    def players(self, rows):
+        counts = Counter()
+        n, node, put = self.n, self.node, self.put
+        scene, provider, stub = node+512, node+1024, node+2048
+        clip, graph, anim, data = 0x13c010, 0x131000, 0x13e500, 0x139000
+        calls = []
+        methods = ["acquire", "retry", "release", "present", "marks", "prediction",
+                   "setOffset", "leave", "enter", "interrupt"]
+
+        def service(u, pc, length, unused):
+            nonlocal retries
+            op = methods[pc-stub]
+            if op != "setOffset":
+                calls.append(op)
+            if op in ("acquire", "retry", "release"):
+                assert u.reg_read(x.UC_X86_REG_R9) == node
+                assert u.reg_read(x.UC_X86_REG_R8) == clip
+                if op == "release":
+                    assert self.get(clip+0x30, "Q") == (8 if retries < row["delay"] else 1,)
+                    return
+                retries += op == "retry"
+                ok = retries >= row["delay"]
+                put(clip+0x30, "Q", 1 if ok else 8)
+                u.reg_write(x.UC_X86_REG_EAX, int(ok))
+            elif op in ("present", "marks"):
+                u.reg_write(x.UC_X86_REG_EAX, int(step["ready" if op == "marks" else "present"]))
+            elif op == "setOffset":
+                assert u.reg_read(x.UC_X86_REG_XMM1) & 0xffffffff == struct.unpack("<I", struct.pack("<f", step["offset"]))[0]
+                counts["offsets"] += 1
+            elif op == "prediction":
+                u.reg_write(x.UC_X86_REG_XMM0, struct.unpack("<I", struct.pack("<f", step["offset"]*.5))[0])
+            elif op == "interrupt":
+                assert u.reg_read(x.UC_X86_REG_RDX) == CHARACTER
+
+        def child(u, pc, length, unused):
+            if pc == n.base+0xae7b20:
+                assert self.get(clip+0x70, "h") == (0,)
+                counts["activations"] += 1
+            elif pc == n.base+0xae85b0:
+                assert self.get(clip+0x30, "Q") == (0,)
+                counts["retirements"] += 1
+            elif pc == n.base+0xae8210:
+                counts["advances"] += 1
+            else:
+                counts["generations"] += 1
+
+        n.u.hook_add(UC_HOOK_CODE, service, begin=stub, end=stub+len(methods)-1)
+        for rva in (0xae7b20, 0xae85b0, 0xae8210, 0xae87d0):
+            n.u.hook_add(UC_HOOK_CODE, child, begin=n.base+rva, end=n.base+rva)
+        for row in map(json.loads, rows):
+            self.reset(row["names"], row["prefix"])
+            t = Tracks(n, [IDENTITY])
+            t.graph([clip])
+            effect_registry(n)
+            put(CONTEXT+8, "Q", graph)
+            put(CHARACTER+128, "Q", QUEUE)
+            cues = list(zip(row["times"], row["ids"], strict=True))
+            graph_nodes(n, graph, [clip], [clip], [0], row["loop"], [(1,row["speed"],[])], cues, False)
+            if row["motion"]:
+                frame = data + 512
+                put(anim + 0x20, "Q", frame)
+                put(frame, "Q8x4f4ff4xQII", n.base + 0x1a0c048, 0,0,1,0, 0,1,0,0,
+                    1, frame+128, len(row["samples"]), len(row["samples"]))
+                for j, sample in enumerate(row["samples"]):
+                    put(frame+128+16*j, "4f", *sample)
+                put(clip+0x73, "B", row["mapped"])
+            put(graph+0x678, "Q", self.strings)
+            put(CHARACTER+0x22, "h", -1)
+            put(CHARACTER+0x140, "Q", 0x138800)
+            put(0x1388a8, "f", 1)
+            put(CHARACTER+0x180, "I", 1)
+            put(CHARACTER+0x158, "QI", data+256, 1)
+            put(data+256, "h", -1)
+            put(REFERENCE-48, "3i4x7i4x", *row["start"])
+            put(anim+56, "QII", data, 2, 2)
+            for i, key in enumerate(row["keys"]):
+                put(data+48*i, "3i4x7i4x", *key)
+            put(node+0x50, "Q", clip)
+            put(node+0x64, "ffxBB", row["duration"], row["tolerance"], row["reorient"], row["root"])
+            put(node+0x128, "h", 0)
+            put(clip+0x70, "h", 3)  # restored after private slot zero activates
+            put(node+0x70, "Q", scene)
+            put(scene, "Q", scene+64)
+            put(provider, "Q", provider+64)
+            put(n.base+0x325bb90, "Q", provider)
+            n.u.mem_write(stub, b"\xc3"*len(methods))
+            for i in range(len(methods)):
+                obj, slot = (provider, i+1) if i < 3 else (scene, i)
+                put(obj+64+slot*8, "Q", stub+i)
+            mapper = self.symbols(len(row["names"]), shift=0) if row["mapped"] else 0
+            put(QUEUE, "QIIIIQB", QUEUE+64, 128, 0, 0, 0, mapper, 0)
+            retries = 0
+            calls.clear()
+            n.call(0xbb0910, node, CONTEXT)
+            assert calls == row["entered"], calls
+            assert self.get(clip+0x70, "h") == (3,)
+            for offset in (0x80, 0xb0):
+                assert list(self.get(node+offset, "3i4x7i")) == row["start"]
+            assert self.get(node+0xe0, "3f4x7f") == tuple(IDENTITY[:3]+IDENTITY[4:11])
+            put(node+0xb0, "3i4x7i4x", *row["end"])
+            for i, step in enumerate(row["frames"]):
+                key = row["seed"], i
+                calls.clear()
+                before = step["before"]
+                put(QUEUE, "QIIIIQB", QUEUE+64, 128, 0, len(before), len(before), mapper, 0)
+                for j, event in enumerate(before):
+                    put(QUEUE+64+24*j, "i20x", event)
+                put(REFERENCE-48, "3i4x7i4x", *step["world"])
+                n.call(0xbb0c80, node, CONTEXT, xmm2=step["delta"])
+                assert self.get(clip+0x70, "h") == (3,)
+                if step["local"] is not None:
+                    assert self.get(clip+0xf0, "f") == (step["local"],), (key, self.get(clip+0xf0, "f"), step["local"])
+                assert n.u.mem_read(node+0x110, 4) == struct.pack("<f", step["fraction"]), key
+                assert self.get(node+0x12a, "3B") == (step["atMark"], step["allInScene"], step["allAtMarks"]), key
+                head, _, length = self.get(QUEUE+12, "iii")
+                actual = [self.get(QUEUE+64+24*((head+j)%128), "i")[0] for j in range(length)]
+                assert actual == step["events"], (key, actual, step["events"])
+                t.output(OUTPUT)
+                put(OUTPUT+80, "3i4x7i4x", *row["start"])
+                put(OUTPUT+128, "12f", *IDENTITY)
+                put(OUTPUT+176, "48xQ", 0)
+                n.offset(step["offset"])
+                n.call(0xbb11f0, node, CONTEXT, 0, OUTPUT)
+                assert calls == step["calls"], (key, calls, step["calls"])
+                for j, field in enumerate(("output", "extracted", "bone")):
+                    words = list(self.get(OUTPUT+80+48*j, "3i4x7i"))
+                    assert words == step[field], (key, field, words, step[field])
+                assert self.get(OUTPUT+224, "I")[0] & 3 == step["valid"] | (step["dense"] << 1), key
+                counts["frames"] += 1
+                counts["waits"] += step["local"] is None
+                counts["atMark"] += step["atMark"]
+                counts["events"] += length
+                counts["root"] += row["root"] and (step["atMark"] or not step["allInScene"])
+            calls.clear()
+            n.call(0xbb0b90, node, CONTEXT)
+            assert calls == row["exit"], (key, calls, row["exit"])
+            counts["interruptions"] += "interrupt" in calls
+            counts["schedules"] += 1
+        assert counts["schedules"]
+        return counts
+
+    def symbols(self, count, shift=3):
         # A nonidentity permutation lets the same two maps exercise
         # both orientations of hkbEventQueue's translation byte.
         ptr = self.node+0x60000
@@ -169,7 +310,7 @@ class Fixture:
         self.n.u.mem_write(table, b"\xff"*0x20000)
         self.put(ptr+16, "QIIQII", values, count, count, table, 0, 8191)
         for i in range(count):
-            key = (i+3) % count
+            key = (i+shift) % count
             self.put(values+i*4, "i", key)
             self.n.call(0xaa6a60, ptr+32, 0, key+1, i)
         return ptr
@@ -218,5 +359,5 @@ class Fixture:
 
 if __name__ == "__main__":
     fixture = Fixture(Path(sys.argv[1]))
-    run = {"--bindings": fixture.bindings, "--events": fixture.events}
+    run = {"--bindings": fixture.bindings, "--events": fixture.events, "--players": fixture.players}
     print(json.dumps(run[sys.argv[2] if len(sys.argv) > 2 else "--events"](sys.stdin)))

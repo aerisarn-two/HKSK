@@ -370,6 +370,40 @@ bindings additionally cover duplicate names, absent matches and
 different source map widths. This exercise requests local bindings
 explicitly; runtime selection of a prebound index is a separate step.
 
+### Synchronized participant playback
+
+```sh
+dotnet "$sim" --sample-sync-players |
+  python3 tools/hksim/native_sync.py "$exe" --players
+```
+
+`SynchronizedClipPlayer` owns a private control for one activation. Supply
+the resolved child, initial character and model marks, character event
+names and symbol-map availability. `SynchronizedResource` models acquisition,
+pending user data 8, retries and release. `SynchronizedScene.Enter` can set
+the destination mark. Each update queries `AllAtMarks` before `AllInScene`.
+The former gates the child clock; the latter affects world generation.
+Mark progress continues during waits and the proximity test latches.
+Pass the **shared** event queue to `Update`, including any prior entries.
+
+`Generate` needs initialized destination tracks during pending playback.
+Before reaching the mark in scene, the wrapper replaces world motion with
+the approach transform. Once ready, a positive scene prediction changes
+the embedded motion interval, not the skeletal sample or the live clock
+(`AE8837 → AEA1B0 → AEA3C0`). Root application composes the first parentless
+local with the end mark, then clears that local independently of track 1.
+`Deactivate` reports an interruption below 20% of the asset duration
+before releasing the provider and leaving the scene.
+
+The native comparison executes `BB0910`, `BB0C80`, `BB11F0` and `BB0B90`
+with real interleaved child activation, triggers, clocks and generation,
+including temporary index 0 over saved child index 3. Across 384 schedules
+it matched 3,168 frames, 1,024 pending outputs, 1,632 advances, 2,144 child
+generations, 1,120 prediction exchanges, 992 root applications and 176
+interruptions. Provider decisions, character transforms, readiness, queue
+input, prediction exchange and destination marks are fixture inputs.
+This tests participant behavior, not Skyrim's scene ownership policy.
+
 ### Object graphs and Gamebryo sequences
 
 ```sh

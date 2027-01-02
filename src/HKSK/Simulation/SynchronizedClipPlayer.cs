@@ -1,0 +1,167 @@
+using System.Numerics;
+using HKFBX.Model;
+using HKSK.Behavior;
+using HKX2;
+
+namespace HKSK.Simulation;
+
+/// <summary>Scene slots used by one synchronized participant. The default
+/// scene is the always-ready fallback installed at BB0A98.</summary>
+public class SynchronizedScene
+{
+    public virtual void Enter(SynchronizedClipPlayer actor) { }
+    public virtual bool AllAtMarks => true;
+    public virtual bool AllInScene => true;
+    public virtual float Prediction(float offset) => offset;
+    public virtual void Interrupted(SynchronizedClipPlayer actor) { }
+    public virtual void Leave(SynchronizedClipPlayer actor) { }
+}
+
+/// <summary>Provider slots 1–3. A refused acquisition here denotes the
+/// pending child state (user data 8); retry precedes the scene queries.</summary>
+public sealed record SynchronizedResource(Func<bool> Acquire, Func<bool> Retry, Action Release);
+
+/// <summary>One activation of a BSSynchronizedClipGenerator, using a
+/// resolved private clip and the participant's character event table.</summary>
+public sealed class SynchronizedClipPlayer
+{
+    private readonly SynchronizedScene scene;
+    private readonly SynchronizedResource? provider;
+    private readonly SynchronizedEvents events;
+    private readonly bool hasSymbolMap;
+    private readonly float scale;
+    private readonly MotionClip clip;
+    private ClipClock? clock;
+    private float rate;
+    private bool retired;
+
+    public BSSynchronizedClipGenerator Node { get; }
+    public BoneTransform Start { get; }
+    public BoneTransform End { get; set; }
+    public BoneTransform StartModel { get; }
+    public float Fraction { get; private set; }
+    public bool AtMark { get; private set; }
+    public bool AllInScene { get; private set; }
+    public bool AllAtMarks { get; private set; }
+    public float? Local => clock?.Local;
+
+    public SynchronizedClipPlayer(BSSynchronizedClipGenerator node, MotionClip child, BoneTransform character,
+        BoneTransform startModel, IReadOnlyList<string> names, bool hasSymbolMap,
+        SynchronizedScene? scene = null, SynchronizedResource? provider = null, float scale = 1)
+    {
+        if (node.m_pClipGenerator is not hkbClipGenerator saved || (ClipMode)saved.m_mode == ClipMode.UserControlled ||
+            node.m_variableBindingSet?.m_bindings.Count > 0 || saved.m_variableBindingSet?.m_bindings.Count > 0)
+            throw new NotSupportedException($"Expected an unbound synchronized clip: {node.m_name}.");
+        if (!(scale > 0 && float.IsFinite(scale))) throw new ArgumentOutOfRangeException(nameof(scale));
+        Node = node;
+        clip = child;
+        rate = (float)child.Rate;
+        this.scale = scale;
+        events = new(names, node.m_SyncAnimPrefix);
+        this.hasSymbolMap = hasSymbolMap;
+        this.provider = provider;
+        if (provider?.Acquire() != false) clock = new(child);
+        this.scene = scene ?? new();
+        StartModel = startModel;
+        Start = End = character;
+        if (node.m_fGetToMarkTime == 0) Fraction = 1;
+        this.scene.Enter(this);
+    }
+
+    // BB0C80: scene flags are queried independently even on refusal.
+    // The local latch is evaluated last and never cleared during update.
+    public void Update(float delta, BoneTransform character, Queue<GraphEvent> queue)
+    {
+        if (retired) throw new InvalidOperationException("Retired synchronized participant.");
+        if (!(delta >= 0 && float.IsFinite(delta))) throw new ArgumentOutOfRangeException(nameof(delta));
+        if (clock == null && provider!.Retry()) clock = new(clip);
+        AllAtMarks = scene.AllAtMarks;
+        AllInScene = scene.AllInScene;
+        if (clock != null && AllAtMarks)
+        {
+            int previous = queue.Count;
+            List<Crossing> crossings = [];
+            rate = ClipClock.UpdateRate(rate);
+            clock.Advance(delta, rate, crossings, scale);
+            foreach (var cue in crossings)
+                if (events.Index(cue.Event) is int id && id >= 0)
+                    queue.Enqueue(new(id, cue.Payload) { PayloadSource = cue.PayloadSource });
+            events.Filter(queue, previous, hasSymbolMap);
+        }
+        if (Fraction < 1)
+            Fraction = Math.Min(1, Fraction + delta / Node.m_fGetToMarkTime);
+        if (!AtMark && Fraction == 1)
+            AtMark = Near(End, character, Node.m_fMarkErrorThreshold, Node.m_bReorientSupportChar);
+    }
+
+    // AA8470 compares lanes, not distance or angular error.
+    private static bool Near(BoneTransform a, BoneTransform b, float tolerance, bool reorient)
+    {
+        bool Close(Vector3 v) => MathF.Abs(v.X) <= tolerance && MathF.Abs(v.Y) <= tolerance && MathF.Abs(v.Z) <= tolerance;
+        if (!Close(a.Translation - b.Translation)) return false;
+        if (!reorient) return true;
+        if (!Close(a.Scale - b.Scale)) return false;
+        var q = MotionClip.Dot4(a.Rotation, b.Rotation) < 0 ? -a.Rotation : a.Rotation;
+        var d = q - b.Rotation;
+        return Close(new(d.X, d.Y, d.Z)) && MathF.Abs(d.W) <= tolerance;
+    }
+
+    /// <summary>A pending child copies reference locals but leaves world,
+    /// extracted motion and validity in the supplied destination untouched.</summary>
+    public GeneratorPose Generate(BoneTransform character, GeneratorPose? destination = null, float offset = 0)
+    {
+        if (retired) throw new InvalidOperationException("Retired synchronized participant.");
+        float prediction = AllInScene && AtMark && AllAtMarks ? scene.Prediction(offset) : 0;
+        GeneratorPose pose;
+        if (clock == null)
+        {
+            if (destination == null)
+                throw new InvalidOperationException("A waiting synchronized clip requires initialized output tracks.");
+            var locals = destination.Local.ToArray();
+            for (int i = 0; i < Math.Min(locals.Length, clip.Rig.Count); i++)
+                locals[i] = clip.Rig.Bones[i].ReferencePose;
+            pose = destination with { Local = locals };
+        }
+        else
+        {
+            if (!float.IsFinite(prediction)) throw new ArgumentOutOfRangeException(nameof(offset));
+            pose = clip.Generate(clock.Local, character, clock.PredictMotion(prediction, rate, scale), scale);
+        }
+        if (AllInScene && !AtMark)
+        {
+            var world = Node.m_bReorientSupportChar ? Interpolate() : Start with { Translation = End.Translation };
+            return pose with { World = world };
+        }
+        if (!Node.m_bApplyMotionFromRoot) return pose;
+        // BBCD70 uses the first parentless local. A root is returned
+        // to identity without changing validity or extracted motion.
+        for (int i = 0; i < clip.Rig.Count; i++)
+        {
+            if (clip.Rig.Bones[i].ParentIndex != -1) continue;
+            var world = RagdollMapper.Compose(End, pose.Local[i]);
+            pose.Local[i] = BoneTransform.Identity;
+            return pose with { World = world };
+        }
+        return pose;
+    }
+
+    private BoneTransform Interpolate()
+    {
+        float t = Fraction, s = 1 - t;
+        var a = Start.Rotation;
+        var b = End.Rotation;
+        float weight = MotionClip.Dot4(a, b) < 0 ? 0f - t : t;
+        return new(Start.Translation * s + End.Translation * t, MotionClip.Unit(a * s + b * weight),
+            Start.Scale * s + End.Scale * t);
+    }
+
+    public void Deactivate()
+    {
+        if (retired) return;
+        if (clock != null && clock.Local < .2f * clip.AssetDuration) scene.Interrupted(this);
+        clock = null;
+        provider?.Release();
+        scene.Leave(this);
+        retired = true;
+    }
+}

@@ -210,22 +210,12 @@ public sealed class ClipClock
         rate = UpdateRate(rate);
         if (Returning) rate = -rate;
         float delta = dt * clip.ControlRate(rate);
-        float end = Predict(delta, out int wraps);
-        // AEA30D reflects the already predicted endpoint about the trim.
-        if (ping && (wraps & 1) != 0) end = (clip.PlayDuration - end) + 2 * clip.CropStart;
         float elapsed = Elapsed + delta;
         if (!float.IsFinite(elapsed + Local + delta)) throw new ArgumentOutOfRangeException(nameof(dt));
         // AEB5FB/AEB610: a completed control resumes when its direction
         // points into the interval from the head, or backward from above it.
         if (Finished && (Local <= clip.CropStart) == (rate > 0)) Finished = false;
-        // AEA2CC compares absolute seconds to AE9710's independently rounded duration.
-        float limit = clip.CropStart + clip.PlayDuration;
-        bool done = !clip.Loop && !ping && (Local + delta >= limit || Local + delta <= clip.CropStart);
-        if (done || Finished)
-        {
-            end = Local + delta >= limit ? limit : clip.CropStart;
-            wraps = 0;
-        }
+        var (end, wraps, done) = Interval(delta);
         if (clip.Cues.Count > 0)
         {
             // AE9C37 and AE9CE0 split at PlayDuration and zero, not at
@@ -250,16 +240,7 @@ public sealed class ClipClock
                 if (cue.Once && Elapsed <= (float)cue.Time && (float)cue.Time < elapsed)
                     events.Add(cue.Crossing(clip.Name));
         }
-        // AEA340: once already finished, flag 1 repeats the final dt
-        // of embedded motion. This window does not use playback speed.
-        // AEA4D3 passes no cycles to the reference frame for mode 3.
-        if (!Finished) Extracted = Extract(Local, end, ping ? 0 : wraps, scale);
-        else if (clip.Extraction == ExtractionMode.ContinueAtEnd)
-        {
-            Extracted = rate > 0 ? Extract(Math.Max(0, limit - dt), limit, 0, scale)
-                : Extract(Math.Min(limit, dt), 0, 0, scale);
-        }
-        else Extracted = BoneTransform.Identity;
+        Extracted = Motion(dt, rate, end, wraps, scale);
         // AE835A and AE83D3 skip the local store and regular trigger
         // pass after completion, even if a matcher has sought backwards.
         if (!Finished) Local = end;
@@ -275,6 +256,45 @@ public sealed class ClipClock
             if (w <= 0) echoes.RemoveAt(i);
             else echoes[i] = e with { Weight = w };
         }
+    }
+
+    // AE8837 predicts only the extracted delta. The pose still uses +F0;
+    // neither the completion latch nor the trigger cursor is advanced.
+    internal BoneTransform PredictMotion(float offset, float rate, float scale)
+    {
+        if (offset <= 0) return Extracted;
+        if (Returning) rate = -rate;
+        var (end, wraps, _) = Interval(offset * clip.ControlRate(rate));
+        return Motion(offset, rate, end, wraps, scale);
+    }
+
+    private (float End, int Wraps, bool Done) Interval(float delta)
+    {
+        if (Finished) return (Local, 0, true);
+        float end = Predict(delta, out int wraps);
+        // AEA30D reflects the already predicted endpoint about the trim.
+        if (clip.PingPong != PingPongMode.Off && (wraps & 1) != 0)
+            end = (clip.PlayDuration - end) + 2 * clip.CropStart;
+        // AEA2CC compares absolute seconds to AE9710's independently rounded duration.
+        if (!clip.Loop && clip.PingPong == PingPongMode.Off)
+        {
+            float limit = clip.CropStart + clip.PlayDuration;
+            if (Local + delta >= limit) return (limit, 0, true);
+            if (Local + delta <= clip.CropStart) return (clip.CropStart, 0, true);
+        }
+        return (end, wraps, false);
+    }
+
+    private BoneTransform Motion(float dt, float rate, float end, int wraps, float scale)
+    {
+        // AEA4D3 passes no cycles to the reference frame for mode 3.
+        if (!Finished) return Extract(Local, end, clip.PingPong == PingPongMode.Off ? wraps : 0, scale);
+        // AEA340: once already finished, flag 1 repeats the final dt
+        // of embedded motion. This window does not use playback speed.
+        if (clip.Extraction != ExtractionMode.ContinueAtEnd) return BoneTransform.Identity;
+        float limit = clip.CropStart + clip.PlayDuration;
+        return rate > 0 ? Extract(Math.Max(0, limit - dt), limit, 0, scale)
+            : Extract(Math.Min(limit, dt), 0, 0, scale);
     }
 
     // AEA490 skips even the completed-control path for flag 32.

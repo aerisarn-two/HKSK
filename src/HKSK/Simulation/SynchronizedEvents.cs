@@ -5,13 +5,14 @@ namespace HKSK.Simulation;
 public sealed class SynchronizedEvents
 {
     private readonly Dictionary<int, int> remap = [];
+    private readonly Dictionary<string, int> first = new(StringComparer.Ordinal);
+    internal int Index(string name) => first.GetValueOrDefault(name, -1);
     public string Prefix { get; }
     public int Target(int id) => remap.GetValueOrDefault(id, -1);
 
     public SynchronizedEvents(IReadOnlyList<string> names, string? prefix)
     {
         Prefix = prefix ?? "NPC";
-        Dictionary<string, int> first = new(StringComparer.Ordinal);
         for (int i = 0; i < names.Count; i++) first.TryAdd(names[i], i);
         for (int i = 0; i < names.Count; i++)
         {
