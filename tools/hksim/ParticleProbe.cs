@@ -63,7 +63,29 @@ internal static class ParticleProbe
             radius = p.Radius is float r ? BitConverter.SingleToInt32Bits(r) : (int?)null, p.Size, p.Image };
     }
 
-    internal enum Schedule { Life, Feedback, Rotation, Atlas, Gravity, Drag, Bomb, Inherit, Recycle, Wind, Colliders }
+    internal static object[]? StripState(SequenceParticleSystem system)
+    {
+        if (system.StripSettings == null) return null;
+        static int[] Section(SequenceStripSection s) => Words(s.Left.X, s.Left.Y, s.Left.Z, s.Right.X, s.Right.Y, s.Right.Z,
+            s.Top.X, s.Top.Y, s.Top.Z, s.Bottom.X, s.Bottom.Y, s.Bottom.Z);
+        static object Point(SequenceStripPoint p) => new
+        {
+            position = Words(p.Position.X, p.Position.Y, p.Position.Z),
+            values = Words(p.Size, p.Radius, p.Time),
+            color = p.Color is { } c ? Words(c.X, c.Y, c.Z, c.W) : null,
+            axes = p.Section == null ? null : Words(p.Tangent.X, p.Tangent.Y, p.Tangent.Z, p.Up.X, p.Up.Y, p.Up.Z,
+                p.Side.X, p.Side.Y, p.Side.Z),
+            section = p.Section is { } s ? Section(s) : null,
+            original = p.Original is { } o ? Section(o) : null
+        };
+        return system.Strips.ToArray().Select(s => (object)new
+        {
+            s.Peak, s.First, s.Next, clock = Words(s.LastUpdate, s.LastAppend),
+            points = Enumerable.Range(0, s.Count).Select(i => Point(s[i])).ToArray()
+        }).ToArray();
+    }
+
+    internal enum Schedule { Life, Feedback, Rotation, Atlas, Gravity, Drag, Bomb, Inherit, Recycle, Wind, Colliders, Strips }
 
     internal static IEnumerable<object> Life(Schedule schedule)
     {
@@ -107,7 +129,9 @@ internal static class ParticleProbe
             SequenceInheritedVelocity? inheritance = schedule == Schedule.Inherit
                 ? new(new float[] { 0, .5f, 27, 100, 101 }[i % 5], .25f + i / 37f, i % 3 * .71f) : null;
             bool linked = inheritance != null && i % 11 != 0;
-            var particles = new SequenceParticleSystem(capacity, channels, imageCount, skip)
+            SequenceStripSettings? strip = schedule == Schedule.Strips
+                ? new((ushort)(2 + i % 8), i % 3 == 0 ? 0 : .033333f) : null;
+            var particles = new SequenceParticleSystem(capacity, channels, imageCount, skip, strip: strip)
                 { Lod = lod, Rotation = rotation, Atlas = atlas, Random = random, Inheritance = inheritance };
             float frequency = new float[] { 1, .73f, 0, -.5f }[(i / 3) % 4];
             float phase = (i % 5) * .083f;
@@ -126,6 +150,13 @@ internal static class ParticleProbe
                 modifiers = [.. modifiers[..at], Rotation, .. modifiers[at..]];
             }
             if (atlas != null) modifiers = [.. modifiers, SubTexture];
+            if (strip != null)
+            {
+                if (i % 3 == 0) frequency = .25f;
+                controller = new(frequency, phase);
+                modifiers = i % 2 == 0 ? [AgeDeath, Lod, Emitter, Position, BoundUpdate, StripUpdate]
+                    : [AgeDeath, Lod, Position, StripUpdate, BoundUpdate];
+            }
             if (inheritance != null)
             {
                 int at = i % 2 == 0 ? 0 : Array.IndexOf(modifiers, Rotation);
@@ -272,7 +303,7 @@ internal static class ParticleProbe
                 visits.Add(new { time = clock, ages, draws, first, count, particles = pending,
                     emitter.Remainder, limit, factor, birthDraws, update = new { time, reset, view, visited, particles.First,
                         enabled, force, published, pending = particles.Pending.Length, systemTime = particles.Time,
-                        sceneDraws = random?.Draws, wind, impacts,
+                        sceneDraws = random?.Draws, wind, impacts, strips = StripState(particles),
                         inheritance = InheritState(inheritance), source = source is { } pos ? Words(pos.X, pos.Y, pos.Z) : null,
                         clock = Words(controller.StartTime, controller.LastTime, controller.Accumulated, controller.ScaledTime),
                         changed = published && particles.BoundPresenceChanged,
@@ -281,7 +312,7 @@ internal static class ParticleProbe
                         scales = Words(particles.Scale, particles.PreviousScale, particles.RadiusScale),
                         active = particles.Active.ToArray().Select(Record) } });
             }
-            yield return new { i, shape, skip, modifiers, clocked, frequency, phase, loop,
+            yield return new { i, shape, skip, modifiers, clocked, frequency, phase, loop, strip,
                 rotation = RotationSettings(rotation, channels),
                 atlas = AtlasSettings(atlas), sceneSeed = random?.Seed,
                 inheritance = InheritSettings(inheritance), linked,

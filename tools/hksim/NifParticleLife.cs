@@ -47,7 +47,8 @@ internal sealed class NifParticleLife(NifHierarchy hierarchy, NifBounds bounds, 
             Excluded.Add(new { target.Object, reason });
             return null;
         }
-        if (data.Name != "NiPSysData" || batch.Active != 0) return Exclude(data.Name + " or initial occupancy");
+        if (data.Name is not ("NiPSysData" or "BSStripPSysData") || batch.Active != 0)
+            return Exclude(data.Name + " or initial occupancy");
         Dictionary<Kind, NifItem> byKind = [];
         List<Kind> order = [];
         List<FieldSlot> fields = [];
@@ -72,6 +73,7 @@ internal sealed class NifParticleLife(NifHierarchy hierarchy, NifBounds bounds, 
                 "NiPSysColliderManager" => Kind.ColliderManager,
                 "NiPSysPositionModifier" => Kind.Position,
                 "NiPSysBoundUpdateModifier" => Kind.BoundUpdate,
+                "BSPSysStripUpdateModifier" => Kind.StripUpdate,
                 _ => null
             };
             if (kind == null) return Exclude(m.Type);
@@ -207,7 +209,16 @@ internal sealed class NifParticleLife(NifHierarchy hierarchy, NifBounds bounds, 
                 model.GetUInt(rot, "Random Axis") != 0, model.GetUInt(rot, "Random Rot Speed Sign") != 0);
             rotationBlock = model.IndexOf(rot);
         }
-        var system = new SequenceParticleSystem(batch.Capacity, channels, batch.ImageCount, skip, bounds.Model(target.Object))
+        SequenceStripSettings? strip = null;
+        if (byKind.TryGetValue(Kind.StripUpdate, out var stripUpdate))
+        {
+            if (data.Name != "BSStripPSysData") return Exclude("Strip modifier without strip data");
+            strip = new(checked((ushort)model.GetUInt(data, "Max Point Count")),
+                model.FindItem(stripUpdate, "Update Delta Time")?.Value.ToFloat()
+                    ?? throw new InvalidDataException("Missing strip update delta."));
+        }
+        else if (data.Name == "BSStripPSysData") return Exclude("Missing strip update modifier");
+        var system = new SequenceParticleSystem(batch.Capacity, channels, batch.ImageCount, skip, bounds.Model(target.Object), strip)
         {
             Lod = settings, ColorCurve = curve, SizeCurve = scales == null ? null : new(scales), Rotation = rotation,
             Atlas = atlas, Random = random, Inheritance = inheritance
@@ -217,7 +228,7 @@ internal sealed class NifParticleLife(NifHierarchy hierarchy, NifBounds bounds, 
         return new { skip, order, lod = Words(settings.Begin, settings.End, settings.Emission, settings.Radius),
             forces = fields.Select(f => f.Source),
             inheritance = InheritSettings(inheritance), inheritObject, inheritFlags,
-            colliders = colliders?.Select(c => c.Source()),
+            colliders = colliders?.Select(c => c.Source()), strip,
             rotation = RotationSettings(rotation, channels), atlas = AtlasSettings(atlas),
             colors = curve is { } color ? NifParticleAppearance.Raw(color) : null, scales = scales == null ? null : Words(scales) };
     }
@@ -247,7 +258,7 @@ internal sealed class NifParticleLife(NifHierarchy hierarchy, NifBounds bounds, 
             if (system.BoundPresenceChanged) hierarchy.MarkParticleBoundTransition(id);
         }
         return new { visited, system.First, pending = system.Pending.Length, bound = NifBounds.Raw(system.Bound),
-            draws = draws.Since(first), skipped, impacts,
+            draws = draws.Since(first), skipped, impacts, strips = StripState(system),
             sceneDraws = system.Atlas == null && system.Inheritance == null ? null : random?.Draws,
             inheritance = InheritState(system.Inheritance),
             dataBound = NifBounds.Raw(system.DataBound), system.UpdateSkip, system.Cursor,

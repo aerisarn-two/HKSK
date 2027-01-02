@@ -159,6 +159,46 @@ def bind_math(native, stub, slot, name, registers):
     return native.u.hook_add(UC_HOOK_CODE, invoke, begin=stub, end=stub)
 
 
+def bind_strips(native, data, modifier, settings, alloc):
+    # FBD5CB expands Max Point Count by three *after* computing duration.
+    put = native.movement.put
+    points = settings["maxPoints"]
+    capacity, = struct.unpack("<H", native.u.mem_read(data+0x12, 2))
+    headers = alloc(capacity*40)
+    duration = points * struct.unpack("<f", struct.pack("<f", 1/60))[0]
+    put(data, "Q", native.base+0x1a675c0)
+    put(data+0xa8, "Q8xfH", headers, duration, points+3)
+    put(modifier+48, "f", settings["updateDelta"])
+    for i in range(capacity):
+        put(headers+40*i, "Q8xiiiI8x", alloc((points+3)*184), points+3, -1, 0, 0xff7fffff)
+
+
+def check_strips(u, data, step, counts, key):
+    if step.get("strips") is None:
+        return
+    headers, = struct.unpack("<Q", u.mem_read(data+0xa8, 8))
+    assert len(step["strips"]) == len(step["active"])
+    for i, strip in enumerate(step["strips"]):
+        ptr, count, peak, capacity, first, tip, last, append = struct.unpack("<Q7i", u.mem_read(headers+40*i, 36))
+        assert (count, peak, first, tip, last, append) == (len(strip["points"]), strip["peak"], strip["first"],
+            strip["next"], *strip["clock"]), (key, i, count, peak, first, tip, last, append, strip["clock"])
+        counts["stripRows"] += 1
+        counts["wrappedStrips"] += count > 0 and first > tip
+        age, span = struct.unpack("<2f", struct.pack("<2i", *step["active"][i]["info"][3:5]))
+        counts["expiredStrips"] += age > span
+        for j, p in enumerate(strip["points"]):
+            raw = u.mem_read(ptr+184*((first+j) % capacity), 184)
+            for name, offset in (("position", 0), ("axes", 108), ("section", 12), ("original", 60),
+                                 ("color", 156), ("values", 172)):
+                if p[name] is None:
+                    continue
+                words = list(struct.unpack_from(f"<{len(p[name])}i", raw, offset))
+                assert words == p[name], (key, i, j, name, words, p[name])
+            counts["stripPoints"] += 1
+            counts["orientedSections"] += p["section"] is not None
+            counts["clippedSections"] += p["original"] is not None and p["section"] != p["original"]
+
+
 def bind_expf(native, stub):
     return bind_math(native, stub, 0x17c8e30, "expf", (x.UC_X86_REG_XMM0,))
 
@@ -231,6 +271,10 @@ def volume_visits(native, alloc, cleanup, volumes, targets, owner):
 
     if chains:
         cleanup.callback(u.hook_del, bind_expf(native, alloc(16)))
+    if any((row.get("simulation") or {}).get("strip") for row in volumes):
+        slot = 0x17c8de8
+        cleanup.callback(u.mem_write, base+slot, bytes(u.mem_read(base+slot, 8)))
+        cleanup.callback(u.hook_del, bind_math(native, alloc(16), slot, "acosf", (x.UC_X86_REG_XMM0,)))
     rand = alloc(16)
     put(base+0x17c9280, "Q", rand)
     put(rand, "B", 0xc3)
@@ -387,7 +431,8 @@ MODIFIERS = {
     "InheritVelocity": ("BSPSysInheritVelocityModifier", 0x1a679c8, 0xfbffa0),
     "Recycle": ("BSPSysRecycleBoundModifier", 0x1a677f8, 0xfbf350),
     "Wind": ("BSWindModifier", 0x1a6b2d8, 0xfd8e40),
-    "ColliderManager": ("NiPSysColliderManager", 0x1a62418, 0xfa9e10)
+    "ColliderManager": ("NiPSysColliderManager", 0x1a62418, 0xfa9e10),
+    "StripUpdate": ("BSPSysStripUpdateModifier", 0x1a72fa8, 0x1002be0)
 }
 
 
@@ -441,7 +486,7 @@ def map_life(native, pe):
     for page in (0xf14000, 0xf15000, 0xfab000, 0xfa6000, 0xfb7000, 0xfa8000,
                  0x157e000, 0x14e7000, 0x1b2e000, 0x1b4e000, 0x1b4000, 0xfb8000, 0x2b6000, 0xfac000,
                  0xfa7000, 0xfbf000, 0x1a67000, 0x1a6b000, 0xfd8000, 0xfb5000, 0xfb6000, 0xfc1000,
-                 0x20ce000, 0xef7000):
+                 0x20ce000, 0xef7000, 0xfbd000, 0xfbe000, 0x1002000, 0x1a72000, 0x1815000, 0x18d5000):
         if not any(a <= base+page <= b for a, b, _ in u.mem_regions()):
             u.mem_map(base+page, 4096, UC_PROT_READ | UC_PROT_EXEC)
             off = pe.va2off(base+page)
@@ -450,6 +495,10 @@ def map_life(native, pe):
         u.mem_map(base+0x332d000, 4096, UC_PROT_READ | UC_PROT_WRITE)
     assert pe.qword(base+0x1a628d8+42*8) == base+0xfab490
     assert pe.qword(base+0x1a628d8+39*8) == base+0xfab3c0
+    assert base+0x1a675c0 in pe.rtti_vftables("BSStripPSysData")
+    assert pe.qword(base+0x1a675c0+39*8) == base+0xfbd9e0
+    assert pe.qword(base+0x1a72fa8+38*8) == base+0x1002c80
+    assert pe.cstr(base+pe.qword(base+0x17c8de8)+2) == "acosf"
     assert pe.qword(base+0x1a66a20+38*8) == base+0xfb8d60
     assert pe.qword(base+0x1a679c8+38*8) == base+0xfc0050
     assert pe.qword(base+0x1a679c8+39*8) == base+0xfc0100
@@ -507,6 +556,8 @@ class SceneLife:
                 put(ptr+48, "7i", *source["atlas"])
             elif kind == "ColliderManager":
                 self.colliders = bind_colliders(native, ptr, source["colliders"], alloc, owner)
+            elif kind == "StripUpdate":
+                bind_strips(native, data, ptr, source["strip"], alloc)
             elif kind == "InheritVelocity":
                 self.inheritance = ptr
                 origin = 0 if source["inheritObject"] is None else owner(
@@ -554,6 +605,7 @@ class SceneLife:
         check_scene_cursor(self.native, step, key)
         check_inheritance(u, self.inheritance, step, counts, key)
         check_impacts(self.colliders, hits, step, counts, key)
+        check_strips(u, data, step, counts, key)
         skipped = step.get("skipped", [])
         if calls:
             assert skipped == [i for i, p in enumerate(self.nodes) if not u.mem_read(p+40, 1)[0]], key
@@ -596,6 +648,7 @@ class Life:
         base, u, put = native.base, native.u, native.movement.put
         map_life(native, pe)
         bind_expf(native, arena+0x1900)
+        bind_math(native, arena+0x1920, 0x17c8de8, "acosf", (x.UC_X86_REG_XMM0,))
         bind_math(native, arena+0x1910, 0x17c8e58, "fmodf", (x.UC_X86_REG_XMM0, x.UC_X86_REG_XMM1))
         self.parent, self.prop, self.view = arena+0x1000, arena+0x1200, arena+0x1300
         self.rate, self.controller, self.context = arena+0x1500, arena+0x1600, arena+0x1700
@@ -707,6 +760,16 @@ class Life:
                     return cursor-size
 
                 self.colliders = bind_colliders(n, ptr, row["colliders"], alloc)
+            elif kind == "StripUpdate":
+                cursor = self.arena+0x9000
+
+                def alloc(size):
+                    nonlocal cursor
+                    cursor += size
+                    assert cursor <= self.arena+0x89000
+                    return cursor-size
+
+                bind_strips(n, self.data, ptr, row["strip"], alloc)
             elif kind == "InheritVelocity":
                 self.inheritance = ptr
                 self.source = self.arena+0x1a00 if row["linked"] else 0
@@ -751,6 +814,7 @@ class Life:
             n.call(0xf99510, obj, xmm1=step["time"], limit=500000)
         assert self.calls == self.nodes[:step["visited"]], (key, self.calls)
         check_impacts(self.colliders, self.hits, step, counts, key)
+        check_strips(u, data, step, counts, key)
         check_scene_cursor(n, step, key)
         check_inheritance(u, self.inheritance, step, counts, key)
         assert u.mem_read(obj+0x180, 17) == struct.pack("<3ifB", *step["scales"], step["systemTime"],
@@ -789,7 +853,7 @@ def run(exe, rows):
     tables = map_particles(native, pe)
     base, u, put = native.base, native.u, native.movement.put
     arena = 0x1900000
-    u.mem_map(arena, 0x10000)
+    u.mem_map(arena, 0x90000)
     rand, callback, mod, link, table = [arena+i for i in (0, 16, 32, 64, 128)]
     obj, node, emitter, data, ages = [arena+i for i in (512, 1024, 1536, 1792, 2048)]
     positions, info, color, radius, size, image = [arena+i*4096 for i in range(1, 7)]

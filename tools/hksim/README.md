@@ -1305,6 +1305,36 @@ moving-parent contacts. The full moving run matched 27,210 frames across
 installed contacts were finite. At this stage the remaining exclusions
 were 449 mesh emitters and seven volume systems with strip data.
 
+### Particle strips
+
+```sh
+dotnet "$sim" --sample-particle-strips | python3 tools/hksim/native_particles.py "$exe"
+```
+
+`BSStripPSysData` keeps a separate ring per reserved row. `FBD5CB`
+uses the saved point count times 1/60 for duration and adds three to
+the storage count. `1002C80` resets the header at birth. `1002BE0`
+tests the `+1C` timestamp, while `FBDB20` updates `+20` on append;
+replacing a tip leaves that clock alone. `FBE3D0` and `FBED60` orient
+the previous and new sections. A partially expired head interpolates
+from its original four edges; a single initial point has no section.
+`FBD9E0` retains expired rows with more than one sample, then swaps
+ring headers when the particle is finally removed.
+
+`FA8800` samples the first edge of each section in rings of at least
+two points. It uses groups of ten particles for the bound update stride.
+Saved order matters: a bound modifier preceding `StripUpdate` reads
+the previous ribbon. `simulation.strips` exposes headers, sample times,
+colors, sizes, axes, current and original edges. The native fixture
+supplies ring storage and host `acosf`; renderer cap and depth passes
+are outside this comparison.
+
+The 36 schedules matched 81,613 particle records, 235,196 point
+observations, 222,416 oriented sections, 27,401 clipped heads and
+4,340 retained expired rows. Each of the stationary and moving-parent
+replays of seven installed volume systems in four scenes matched
+121 births, 536 strip records, 1,749 points and 202 clipped heads.
+
 ### Sequence linking and object examples
 
 The manager links sequences in storage order (`F4F46B`). `F501F0`

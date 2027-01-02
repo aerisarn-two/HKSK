@@ -5,7 +5,7 @@ namespace HKSK.Simulation;
 public enum SequenceParticleModifier
 {
     AgeDeath, Lod, Emitter, Spawn, Position, BoundUpdate, SimpleColor, Scale, Rotation, SubTexture, Gravity, Drag, Bomb,
-    InheritVelocity, Recycle, Wind, ColliderManager
+    InheritVelocity, Recycle, Wind, ColliderManager, StripUpdate
 }
 
 /// <summary>A resolved slot-37 field. Repeated occurrences may use different
@@ -19,12 +19,14 @@ public interface ISequenceParticleForce : ISequenceParticleField { }
 public readonly record struct SequenceParticleLod(float Begin, float End, float Emission, float Radius);
 public readonly record struct SequenceParticleView(float Distance, bool IgnoreDistance);
 
-/// <summary>Ordinary NiPSysData with a persistent particle array, one bound
-/// updater and an ordered slot-37 schedule. Death spawning and strip data
-/// require different retirement paths.</summary>
+/// <summary>NiPSysData or BSStripPSysData with a persistent particle array,
+/// one bound updater and an ordered slot-37 schedule.</summary>
 public sealed class SequenceParticleSystem
 {
     private readonly SequenceParticle[] records;
+    private readonly SequenceParticleStrip[]? strips;
+    public SequenceStripSettings? StripSettings { get; }
+    public ReadOnlySpan<SequenceParticleStrip> Strips => strips == null ? [] : strips.AsSpan(0, batch.Active);
     private SequenceBound[] history;
     private readonly SequenceParticleBatch batch;
     public ReadOnlySpan<SequenceParticle> Active => records.AsSpan(0, batch.Active);
@@ -49,10 +51,17 @@ public sealed class SequenceParticleSystem
     public SequenceInheritedVelocity? Inheritance { get; init; }
 
     public SequenceParticleSystem(ushort capacity, SequenceParticleChannels channels, uint imageCount = 0,
-        short updateSkip = -1, SequenceBound initialBound = default)
+        short updateSkip = -1, SequenceBound initialBound = default, SequenceStripSettings? strip = null)
     {
         batch = new(capacity, 0, channels, imageCount);
         records = new SequenceParticle[capacity];
+        if (strip is { } settings)
+        {
+            if (!channels.HasFlag(SequenceParticleChannels.Radius | SequenceParticleChannels.Size))
+                throw new ArgumentException("Strip particles require radius and size.", nameof(channels));
+            StripSettings = settings;
+            strips = new SequenceParticleStrip[capacity];
+        }
         UpdateSkip = updateSkip;
         Bound = initialBound;
         history = new SequenceBound[Math.Max(1, (int)updateSkip)];
@@ -65,6 +74,8 @@ public sealed class SequenceParticleSystem
     {
         emitter.Emit(request, settings, volume, batch, budget.Factor, RadiusScale, random, p =>
         {
+            if (strips != null)
+                (strips[p.Index] ??= new(StripSettings!.Value.MaxPoints)).Reset();
             if (Inheritance != null)
                 p = Inheritance.Initialize(p, Random ?? throw new InvalidOperationException("Missing scene random stream."));
             records[p.Index] = Rotation?.Initialize(p, batch.Channels, random) ?? p;
@@ -97,6 +108,11 @@ public sealed class SequenceParticleSystem
             switch (modifier)
             {
                 case SequenceParticleModifier.AgeDeath: Age(time); break;
+                case SequenceParticleModifier.StripUpdate:
+                    if (strips == null) throw new InvalidOperationException("Missing strip particle data.");
+                    for (int i = 0; i < batch.Active; i++)
+                        strips[i].Update(records[i], time, StripSettings!.Value.UpdateDelta);
+                    break;
                 case SequenceParticleModifier.ColliderManager:
                     if (colliders == null || manager >= colliders.Count)
                         throw new InvalidOperationException("Missing particle collider chain.");
@@ -205,17 +221,17 @@ public sealed class SequenceParticleSystem
         {
             var p = records[i];
             float age = Delta(time, p) + p.Age;
-            if (age > p.LifeSpan)
-            {
-                Remove(i);
-            }
-            else records[i] = p with { Age = age };
+            records[i] = p with { Age = age };
+            if (age > p.LifeSpan) Remove(i);
         }
     }
 
     private void Remove(int index)
     {
+        // FBD9E0 keeps expired strips alive, then swaps whole ring headers.
+        if (strips != null && strips[index].Count > 1) return;
         int tail = batch.RemoveLast();
+        if (strips != null) (strips[index], strips[tail]) = (strips[tail], strips[index]);
         if (index != tail) records[index] = records[tail] with { Index = index };
     }
 
@@ -230,8 +246,8 @@ public sealed class SequenceParticleSystem
             if (hit is { } h)
             {
                 impact?.Invoke(h);
+                records[i] = records[i] with { Position = h.Position, Velocity = h.Velocity };
                 if (h.Die) Remove(i);
-                else records[i] = records[i] with { Position = h.Position, Velocity = h.Velocity };
             }
             records[i] = records[i] with { Born = hit?.Time ?? Time };
         }
@@ -260,23 +276,47 @@ public sealed class SequenceParticleSystem
         }
         if (records[0].Radius == null || records[0].Size == null)
             throw new NotSupportedException("Particle bounds require radius and size arrays.");
+        int divisor = strips == null ? 50 : 10;
         if (UpdateSkip == -1)
         {
-            UpdateSkip = (short)(1 + batch.Capacity / 50);
+            UpdateSkip = (short)(1 + batch.Capacity / divisor);
             history = new SequenceBound[UpdateSkip];
         }
-        int stride = Math.Min(history.Length, 1 + batch.Active / 50);
-        Vector3 min = records[0].Position, max = min;
-        for (int i = Cursor; i < batch.Active; i += stride)
+        int stride = Math.Min(history.Length, 1 + batch.Active / divisor);
+        Vector3 min = strips == null ? records[0].Position : new(float.MaxValue);
+        Vector3 max = strips == null ? min : new(float.MinValue);
+        void Include(Vector3 position, float radius)
         {
-            var p = records[i];
-            var r = new Vector3(p.Size!.Value * p.Radius!.Value);
+            var r = new Vector3(radius);
             // MINSS/MAXSS leave the previous extent on an unordered
             // comparison (including a nonfinite collider response).
-            var lo = p.Position - r;
-            var hi = p.Position + r;
+            var lo = position - r;
+            var hi = position + r;
             min = new(lo.X < min.X ? lo.X : min.X, lo.Y < min.Y ? lo.Y : min.Y, lo.Z < min.Z ? lo.Z : min.Z);
             max = new(hi.X > max.X ? hi.X : max.X, hi.Y > max.Y ? hi.Y : max.Y, hi.Z > max.Z ? hi.Z : max.Z);
+        }
+        for (int i = Cursor; i < batch.Active; i += stride)
+        {
+            if (strips == null)
+            {
+                var p = records[i];
+                Include(p.Position, p.Size!.Value * p.Radius!.Value);
+                continue;
+            }
+            // FA8800 visits the first edge, not the sample center.
+            var strip = strips[i];
+            if (strip.Count < 2) continue;
+            for (int j = 0; j < strip.Count; j++)
+            {
+                var point = strip[j];
+                Include(point.Section!.Value.Left, point.Radius * point.Size);
+            }
+        }
+        if (strips != null && min.X == float.MaxValue)
+        {
+            Bound = DataBound = default;
+            if (++Cursor >= stride) Cursor = 0;
+            return;
         }
         var d = max - min;
         history[Cursor] = new((max + min) * .5f, MathF.Sqrt(d.Y*d.Y + d.X*d.X + d.Z*d.Z) * .5f);
@@ -285,7 +325,7 @@ public sealed class SequenceParticleSystem
         for (int i = 1; i < stride; i++)
             if (history[i].Radius != 0 && !float.IsNaN(history[i].Radius)) bound = bound.Merge(history[i]);
         if (bound.Radius == 0 || float.IsNaN(bound.Radius))
-            bound = bound with { Radius = records[0].Size!.Value * records[0].Radius!.Value };
+            bound = bound with { Radius = strips == null ? records[0].Size!.Value * records[0].Radius!.Value : 1 };
         DataBound = Bound = bound;
         if (++Cursor >= stride) Cursor = 0;
     }
