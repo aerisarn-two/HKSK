@@ -279,7 +279,7 @@ internal sealed class NestedMachine
         }
         else
         {
-            var (target, inputs) = clip(state);
+            var (target, inputs, rates) = clip(state);
             if (Player.Destination == target)
             {
                 sharedClock = Player.ReenterClip(fade, saved is hkbModifierGenerator, inputs);
@@ -288,7 +288,7 @@ internal sealed class NestedMachine
             if (root.IsActive(target) && !Player.ReturningClip(target) &&
                 !(saved is hkbClipGenerator && inputs == null && Player.CanTakeControl(target, fade)))
                 throw new NotSupportedException($"Shared child clip in {machine.m_name}.");
-            Player.Transition(target, fade, activate(saved, Player), pending.m_toStateId, inputs: inputs);
+            Player.Transition(target, fade, activate(saved, Player), pending.m_toStateId, inputs: inputs, rates: rates);
         }
 
         bool CanShare(Fade? effect) => effect == null ||

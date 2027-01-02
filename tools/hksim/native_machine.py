@@ -530,6 +530,15 @@ def graph_steps(native, cues, frames, starts=None, loop=True, rate=1, markers=()
                   for slot, text in zip(slots, modifiers["strings"], strict=True)]
         strings = NotificationProbe(native, values)
         strings.install_slots(slots)
+    clones = None
+    if tree and tree.get("cloneClips"):
+        from native_modifiers import Probe
+        assert states[0] in nodes and probe is None
+        clones = Probe(native, None, [], [])
+        # AF1188 adds each new runtime pointer to this index. The group
+        # and machine are fixture-owned; every clip uses the real maps.
+        clones.clip_map = {clip: i for i, clip in enumerate(clips)}
+        clones.clone_nodes(graph, {SM, *nodes}, clones.clip_map, 0)
     put(CONTEXT + 8, "Q", graph)
     if states[0] in clips:
         if direct:
@@ -547,7 +556,7 @@ def graph_steps(native, cues, frames, starts=None, loop=True, rate=1, markers=()
                             trace_modes or tree and tree.get("returning"),
                             bound_effect or nested and nested.get("parallel", {}).get("bridge", {}).get("bound"),
                             collect=cycle != 4,
-                            strings=strings, horizons=horizons)
+                            strings=strings, horizons=horizons, clones=clones)
     if bound_effect:
         u.hook_del(hook)
     if payloads:
@@ -700,7 +709,7 @@ def graph_nodes(native, graph, active, clips, starts, loop, specs, cues, distinc
 
 
 def machine_frames(native, graph, clips, frames, starts, seconds, words, tracks, probe=None, controls=False,
-                   bound_effect=False, collect=False, strings=None, horizons=False):
+                   bound_effect=False, collect=False, strings=None, horizons=False, clones=None):
     u, put, clip = native.u, native.movement.put, clips[0]
     def word(address):
         return struct.unpack("<i", u.mem_read(address, 4))[0]
@@ -709,6 +718,7 @@ def machine_frames(native, graph, clips, frames, starts, seconds, words, tracks,
     activated, deactivated, updates = [], [], []
     clip_steps, effect_steps, seeks = [], [], []
     linked = getattr(probe, "linked", False)
+    slot = clones.clip_map.__getitem__ if clones else clips.index
     def observe(u, address, size, data):
         if address == native.base + 0xacd4b0:
             passes.append([])
@@ -717,17 +727,17 @@ def machine_frames(native, graph, clips, frames, starts, seconds, words, tracks,
                 passes[-1].append(word(u.reg_read(x.UC_X86_REG_R8)))
         elif address == native.base + 0xae90a0:
             target, = struct.unpack("<f", struct.pack("<I", u.reg_read(x.UC_X86_REG_XMM1) & 0xffffffff))
-            seeks.append((clips.index(u.reg_read(x.UC_X86_REG_RCX)), target))
+            seeks.append((slot(u.reg_read(x.UC_X86_REG_RCX)), target))
         elif address in (native.base + 0xae8210, native.base + 0xb1b7c0):
             delta, = struct.unpack("<f", struct.pack("<I", u.reg_read(x.UC_X86_REG_XMM2) & 0xffffffff))
             if address == native.base + 0xae8210:
-                updates.append(clips.index(u.reg_read(x.UC_X86_REG_RCX)))
+                updates.append(slot(u.reg_read(x.UC_X86_REG_RCX)))
                 clip_steps.append(delta)
             else:
                 effect_steps.append(delta)
         else:
             log = activated if address == native.base + 0xae7b20 else deactivated
-            log.append(clips.index(u.reg_read(x.UC_X86_REG_RCX)))
+            log.append(slot(u.reg_read(x.UC_X86_REG_RCX)))
     hooks = [u.hook_add(UC_HOOK_CODE, observe, begin=native.base+a, end=native.base+a)
              for a in (0xacd4b0, 0xacfc70 if linked else 0xaf2940, 0xae7b20, 0xae85b0, 0xae8210, 0xb1b7c0, 0xae90a0)]
     if horizons:
@@ -736,6 +746,8 @@ def machine_frames(native, graph, clips, frames, starts, seconds, words, tracks,
         hooks.append(scan.hook)
         scan.sample()
     for events, dt, *inputs in frames:
+        if clones:
+            clones.begin()
         if strings:
             strings.begin()
         if probe:
@@ -760,11 +772,13 @@ def machine_frames(native, graph, clips, frames, starts, seconds, words, tracks,
         array, = struct.unpack("<Q", u.mem_read(graph+0x98, 8))
         records, count = struct.unpack("<QI", u.mem_read(array, 12))
         clocks = []
+        live_clips = []
         for i in range(count):
             node, = struct.unpack("<Q", u.mem_read(records + 144*i + 0x58, 8))
-            if node in clips:
+            if node in (clones.clones if clones else clips):
+                live_clips.append(node)
                 local, = struct.unpack("<f", u.mem_read(node+0xf0, 4))
-                clocks.append([clips.index(node), local])
+                clocks.append([slot(node), local])
         time, = struct.unpack("<f", u.mem_read(SM+0xf0, 4))
         assert len(passes) == 2
         targets = [word(0x13b020 + 40*i) for i in range(word(SM+0xb8))]
@@ -804,8 +818,7 @@ def machine_frames(native, graph, clips, frames, starts, seconds, words, tracks,
                 row[3] = [word(QUEUE+64+((head+i) % 128)*24) for i in range(count)]
         if controls:
             samples = []
-            for index, _ in clocks:
-                node = clips[index]
+            for node in live_clips:
                 data, size = struct.unpack("<QI", u.mem_read(node+0xe0, 12))
                 assert 0 <= size <= 2
                 samples.append([struct.unpack("<f", u.mem_read(node+0xf4, 4))[0],
@@ -820,6 +833,8 @@ def machine_frames(native, graph, clips, frames, starts, seconds, words, tracks,
             scan.sample()
     for hook in hooks:
         u.hook_del(hook)
+    if clones:
+        clones.close()
     if probe:
         probe.close()
     if strings:

@@ -1846,6 +1846,7 @@ def collect(native, args, output):
     import native_reverse
     result["graphs"].extend(native_reverse.graphs(native))
     result["slowFades"] = list(native_reverse.slow_fades(native))
+    result["slowTrees"] = list(native_reverse.slow_trees(native))
     result["clocks"].extend(native_reverse.clocks(native))
     result["reentries"].extend(native_reverse.reentries(native))
     import native_ping_pong

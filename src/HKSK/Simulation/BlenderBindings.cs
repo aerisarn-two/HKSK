@@ -9,7 +9,20 @@ public sealed record BlenderInputs(float Threshold, float Parameter, float[] Key
     public float TransitionDuration { get; init; }
 }
 
-internal readonly record struct StateClip(MotionClip Clip, BlenderBindings? Inputs);
+internal readonly record struct StateClip(MotionClip Clip, BlenderBindings? Inputs, ClipRates? Rates);
+
+// AE82CF writes playbackSpeed into the runtime generator. Without clone
+// maps this survives B2A24B; keep writes local to this graph, not the asset.
+internal sealed class ClipRates
+{
+    private readonly Dictionary<MotionClip, float> writes = [];
+    public float Read(MotionClip clip) => writes.GetValueOrDefault(clip, (float)clip.Rate);
+    public void Write(MotionClip clip, float rate)
+    {
+        if (rate == (float)clip.Rate) writes.Remove(clip);
+        else writes[clip] = rate;
+    }
+}
 
 /// <summary>AE 58522 → 59467 → 60016. Resolve paths once, then read the live word table
 /// in binding-set order, including descriptors for inactive children.</summary>

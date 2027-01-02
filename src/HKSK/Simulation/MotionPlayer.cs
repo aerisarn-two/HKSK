@@ -217,7 +217,6 @@ public sealed class MotionPlayer
         public MotionClip Clip => Leaf ?? throw new InvalidOperationException("Expected a direct clip.");
         public bool RepeatedClip => Leaf != null && RepeatedBy != null;
         public IEnumerable<MotionClip> ActiveClips => Borrowed || RepeatedClip || UnwrappedBy != null ? [] : Nested?.Player.ActiveLeaves ?? Tree?.ActiveClips ?? [Clip];
-        public IEnumerable<MotionClip> Clips => Tree?.Clips ?? ActiveClips;
         public GraphClock Published(IReadOnlyCollection<string>? markers) =>
             SeekClocks?[0] ?? SharedGroup?.Published ?? Nested?.PublishedClock ?? OutputTree?.Sync ??
                 GraphClock.From(Clip, Clock!.Local, markers, (float)Rate, Start, Clock.Returning);
@@ -226,6 +225,7 @@ public sealed class MotionPlayer
         public float Start = (float)(clip?.Start ?? 0);
         public float? Fraction;
         public BlenderBindings? Inputs;
+        public ClipRates? Rates;
         public void CopyInputs()
         {
             if (Inputs == null) return;
@@ -665,7 +665,7 @@ public sealed class MotionPlayer
         Rig = initial.Clip.Rig;
         limit = capacity;
         nativeClocks = true;
-        layers.Add(Create(initial.Clip, null, initial.Inputs));
+        layers.Add(Create(initial.Clip, null, initial.Inputs, initial.Rates));
     }
 
     internal MotionPlayer(BlenderPlayer initial, int capacity)
@@ -693,15 +693,16 @@ public sealed class MotionPlayer
         layers.Add(new(null, 0, nested: target, borrowed: true) { SharedGroup = shared });
     }
 
-    private Layer Create(MotionClip clip, double? start, BlenderBindings? inputs = null)
+    private Layer Create(MotionClip clip, double? start, BlenderBindings? inputs = null, ClipRates? rates = null)
     {
         if (clip.Additive && !mixerInput) throw new NotSupportedException($"Additive clip without base: {clip.Name}.");
         if ((clip.Cropped || clip.EnforcedDuration != 0 || clip.Rate <= 0 || clip.PingPong != PingPongMode.Off) && !nativeClocks)
             throw new NotSupportedException($"Trimmed, retimed, reversed or ping-pong controls require native clocks: {clip.Name}.");
-        var layer = new Layer(clip, start ?? clip.Start) { Inputs = inputs };
+        var layer = new Layer(clip, start ?? clip.Start) { Inputs = inputs, Rates = rates };
         if (nativeClocks)
         {
-            if (inputs != null)
+            if (rates != null) layer.Rate = rates.Read(clip);
+            if (inputs != null || rates != null)
             {
                 layer.CopyInputs();
                 start ??= layer.Fraction is float fraction ? ClipClock.ControlledStart(clip, fraction)
@@ -796,16 +797,18 @@ public sealed class MotionPlayer
         if (inputs != null || source.Inputs != null || fade.Live?.UsesClock == true)
             throw new NotSupportedException("Bound clip re-entry requires a distinct generator.");
         var clock = source.Clock!;
-        var before = GraphClock.From(clip, clock.Local, returning: clock.Returning);
+        GraphClock Published() => GraphClock.From(clip, clock.Local, rate: (float)source.Rate, returning: clock.Returning);
+        var before = Published();
         if (fade.Reentry == Reentry.Reset) ActivationChanged?.Invoke(clip, false);
         clock.Reenter(fade.Reentry, (float)fade.Seconds, source.Start, (float)source.Rate);
         if (fade.Reentry == Reentry.Reset) ActivationChanged?.Invoke(clip, true);
         source.Time = clock.Local;
-        return fade.Reentry == Reentry.Reset ? GraphClock.From(clip, clock.Local, returning: clock.Returning) : before;
+        return fade.Reentry == Reentry.Reset ? Published() : before;
     }
 
     internal void Transition(MotionClip destination, Fade? fade, StateModifiers? modifiers, int? targetState,
-        IReadOnlyCollection<string>? markers = null, double? entry = null, BlenderBindings? inputs = null)
+        IReadOnlyCollection<string>? markers = null, double? entry = null, BlenderBindings? inputs = null,
+        ClipRates? rates = null)
     {
         if (destination.Rig != Rig) throw new ArgumentException("Bind clips to the same rig.");
         if (destination.Additive && !mixerInput) throw new NotSupportedException($"Additive clip without base: {destination.Name}.");
@@ -821,7 +824,7 @@ public sealed class MotionPlayer
             CanTakeControl(destination, fade))
         {
             var source = layers[0].Tree ?? NestedTree!;
-            var direct = Create(destination, null);
+            var direct = Create(destination, null, rates: rates);
             var retained = source.YieldControl(destination, direct.Clock!);
             if (retained != null)
             {
@@ -847,7 +850,7 @@ public sealed class MotionPlayer
                 throw new NotSupportedException("A cut to a still-fading clip is not verified.");
             Deactivate(layers.Count);
             layers.Clear();
-            layers.Add(Create(destination, null, inputs));
+            layers.Add(Create(destination, null, inputs, rates));
             DestinationModifiers = modifiers;
             ActivationChanged?.Invoke(destination, true);
             return;
@@ -869,7 +872,7 @@ public sealed class MotionPlayer
             ReenterClip(fade, modifiers != null, inputs);
             return;
         }
-        var next = Create(destination, entry, inputs);
+        var next = Create(destination, entry, inputs, rates);
         next.SeekOnEntry = entry == null && fade.Timing == Timing.Independent;
         if (!nativeClocks && entry == null && fade.StartFraction != 0)
             next.Time = destination.Duration * fade.StartFraction;
@@ -880,7 +883,7 @@ public sealed class MotionPlayer
         if (nativeClocks && active != null)
             throw new NotSupportedException("Native effects require distinct active generators.");
         if (fade.Timing != Timing.Independent && (previous.Tree != null || previous.Nested != null))
-            ConnectTree(previous, next);
+            ConnectTree(next);
         else if (fade.Timing != Timing.Independent)
         {
             if (!nativeClocks && (!previous.Clip.Loop || !destination.Loop))
@@ -953,9 +956,9 @@ public sealed class MotionPlayer
         var clock = old.Clock!;
         if (fade.Reentry == Reentry.Reset) ActivationChanged?.Invoke(clip, false);
         clock.Reenter(fade.Reentry, (float)fade.Seconds, old.Start, (float)old.Rate);
-        var next = new Layer(clip, clock.Local) { Clock = clock, Rate = old.Rate, Fade = fade, TargetState = target,
+        var next = new Layer(clip, clock.Local) { Clock = clock, Rate = old.Rate, Rates = old.Rates, Fade = fade, TargetState = target,
             Modifiers = modifiers };
-        if (fade.Timing != Timing.Independent) ConnectTree(layers[^1], next);
+        if (fade.Timing != Timing.Independent) ConnectTree(next);
         foreach (var layer in layers)
             if (layer.Leaf == clip)
             {
@@ -975,7 +978,7 @@ public sealed class MotionPlayer
             child.PendingRebuild || fade is not { StartFraction: 0, Live: null, Reentry: Reentry.Default } ||
             first != fade || !child.PublishedClock.Loop) return false;
         var next = new Layer(null, 0, nested: child, borrowed: true) { Fade = fade, TargetState = target };
-        if (fade.Timing != Timing.Independent) ConnectTree(previous, next);
+        if (fade.Timing != Timing.Independent) ConnectTree(next);
         previous.TransferTo(next);
         Append(next, notify: false);
         return true;
@@ -1234,7 +1237,7 @@ public sealed class MotionPlayer
         var next = new Layer(null, 0, nested: nested, borrowed: borrowed) { Fade = fade, TargetState = targetState, Modifiers = modifiers,
             CarriedOverlay = overlay,
             SeekOnEntry = fade?.Timing == Timing.Independent };
-        if (fade != null && fade.Timing != Timing.Independent) ConnectTree(layers[^1], next);
+        if (fade != null && fade.Timing != Timing.Independent) ConnectTree(next);
         if (deferRebuild) layers.Add(next);
         else Append(next);
     }
@@ -1317,7 +1320,7 @@ public sealed class MotionPlayer
             Deactivate(layers.Count, shared);
             layers.Clear();
         }
-        else if (fade.Timing != Timing.Independent) ConnectTree(layers[^1], next);
+        else if (fade.Timing != Timing.Independent) ConnectTree(next);
         if (fade != null) next.ClipPeer = carried?.layers[0];
         if (shared != null && carried != null) shared.SiblingControl = carried.Destination;
         Append(next, shared, notify: carried == null);
@@ -1329,13 +1332,12 @@ public sealed class MotionPlayer
         }
     }
 
-    private static void ConnectTree(Layer from, Layer to)
+    private static void ConnectTree(Layer to)
     {
-        if (to.Fade is not { Timing: Timing.Markers } ||
-            from.Tree?.Sync.Frequency == 0 || to.Tree?.Sync.Frequency == 0)
+        if (to.Fade is not { Timing: Timing.Markers })
             throw new NotSupportedException("Expected synchronized trees.");
-        if (from.Clips.Concat(to.Clips).Any(c => Math.Abs(c.Rate) < .001))
-            throw new NotSupportedException("Expected leaves with absolute rates >= .001.");
+        // A synchronized tree can have an inactive publication on entry.
+        // SyncPair tests both live frequencies again on every rebuild.
         to.Sync = new();
     }
 
@@ -1917,6 +1919,7 @@ public sealed class MotionPlayer
                 // publication. The local advance consumes this pass's inputs.
                 layer.CopyInputs();
                 layer.Rate = ClipClock.UpdateRate((float)layer.Rate);
+                layer.Rates?.Write(layer.Clip, (float)layer.Rate);
                 layer.BeforeCycles = clock.Cycles;
                 if (layer.Fraction is float fraction) clock.SetFraction(fraction, events);
                 else clock.Advance(step, (float)layer.Rate, events);

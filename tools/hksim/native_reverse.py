@@ -34,6 +34,34 @@ def slow_fades(native):
                               loop=loop, seconds=seconds, mode=1, sync=shapes, trace_modes=True)
 
 
+def slow_trees(native):
+    """Signed minimum-rate controls under B0212A and a synchronized effect."""
+    for speed, dt, marked, bound, reverse, schedule in itertools.product(
+            (0, .0001, -.0001), (1/30, .0625), (False, True), (False, True),
+            (False, True), ((0, 3, 17), (3, 15, 27))):
+        for rates in ((speed, 1, -1, 1), (1, speed, 1, -1), (1, 1, speed, -1), (1, speed, speed, 1)):
+            shapes = [(d, r, [(0, .125), (1, .75)] if marked else [])
+                      for d, r in zip((1, 1.25, 1.375, 1.5), rates)]
+
+            def values(i):
+                position = [.375, 0, .5, 1, .625][(i//3) % 5]
+                return [position] + (list(rates) if bound else [])
+
+            frames = [([1] if i in schedule else [], dt, values(i)) for i in range(40)]
+            states = [-1, 0, 3, -1] if reverse else [0, -1, 3, 0]
+            yield graph_steps(native, [(0, 5), (.25, 10), (.6, 15)], frames, [0]*4,
+                              seconds=.25, mode=1, sync=shapes, trace_modes=True,
+                              tree=dict(groups=[[1, 2]], states=states, blendFlags=17, initial=values(0), rates=bound))
+            if reverse:
+                # The initialized group owns the first record; every leaf
+                # goes through ACE3F0, including the direct return to 0.
+                for last in (-1, 0):
+                    yield graph_steps(native, [(0, 5), (.25, 10), (.6, 15)], frames, [0]*4,
+                                      seconds=.25, mode=1, sync=shapes, trace_modes=True,
+                                      tree=dict(groups=[[1, 2]], states=[-1, 0, 3, last], blendFlags=17,
+                                                initial=values(0), rates=bound, cloneClips=True))
+
+
 def graphs(native):
     # Riekling MT WalkR: two SyncRight annotations on exactly the same key.
     for rate in (-1, -.02986554615199566):

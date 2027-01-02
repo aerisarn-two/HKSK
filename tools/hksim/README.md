@@ -665,7 +665,7 @@ children. Use zero destination start fraction for shared trees or
 trees with machine arms. A cut
 with no active effect may keep the same tree root under a new wrapper.
 Identity is the saved generator pointer, not a matching name or clip.
-Synchronized effects require synchronized tree roots with leaf rates of magnitude at least .001.
+A synchronized effect skips its entry seek if either root has zero frequency.
 Independent and synchronized effects can
 interrupt one another. Unsupported active paths stop the run before
 report creation. `machine.destinationElapsed` is null for a tree.
@@ -907,8 +907,8 @@ their own modifier chains. A fade can keep both child machines active.
 Use distinct active machines, except for the shared paths described below.
 Child transitions must start on dispatch.
 Cuts, independent fades and synchronized fades are tested through three levels.
-Tree synchronization still requires leaf rate magnitudes of at least .001.
-Direct clip effects also support zero and subminimum signed rates.
+Direct clips and synchronized blender trees support zero and subminimum
+signed rates, including reactivation after a fade.
 
 The first arm of an independent parametric blender (flags 16, no master)
 can lead to a machine through more first arms and update wrappers.
@@ -5342,8 +5342,8 @@ uses `meshes/actors/canine/wolfproject.hkx`: on row 9 the face layer leaves;
 on row 15 it returns at its cropped head while `GetUpLeft` reaches 0.5 s.
 This is a directed blend, separate from the saved recovery matcher.
 Sparse normal clips retain their bone validity through the tree.
-Synchronization and explicit masters require looping
-clips at absolute rates ≥0.001. `AE902F` publishes the binding hint at
+Synchronization and explicit masters use looping
+clips. `AE902F` publishes the binding hint at
 sync offset `+4F`. Without an explicit master, `B02085` gives additive
 clips zero timing weight. They still participate in marker intersection,
 seeks and mapped updates. `mix.live` requires an absolute output. The
@@ -5387,8 +5387,8 @@ variable writes (use `{}` to keep the initial values). See
 graph's initial words. Changes persist; input N first affects row N+1.
 The adapter checks every child, including inactive ones. It supports
 graph-local REAL bindings to `blendParameter`, `referencePoseWeightThreshold`,
-ordinary child `weight`, `worldFromModelWeight`, clip `playbackSpeed`
-(≥0.001) and `startTime` (0 through clip duration). A changed start shifts
+ordinary child `weight`, `worldFromModelWeight`, finite signed clip `playbackSpeed`
+and `startTime` (0 through clip duration). A changed start shifts
 the synchronization origin; it does not restart an already playing clip.
 Explicit `mix.live` uses fixed rates and starts. The `blender.inputs`
 trace records the published fields before smoothing or parameter selection.
@@ -5809,6 +5809,24 @@ use the written-back rate. `native_reverse.slow_fades` compares 480
 schedules with rates 0, ±.0001 and ±.001, with and without markers,
 including immediate transitions and interruptions. All 19,200 updates,
 24,394 clip steps, 5,194 effect steps and 1,288 seeks match 1.7.104.
+
+For synchronized blenders, `B021B7`/`B021BD` also skip a fresh child's
+seek when either frequency is zero. `AE82CF` writes the signed minimum
+into the live generator. In-place playback keeps this value on return.
+With Skyrim's clone maps, `B2A24B` → `ACE5D0` removes the retired instance;
+`AF1183` → `ACE3F0` → `AE8780` copies a fresh clip on reactivation.
+Bindings then replace the input before activation. `MachinePlayer` uses
+clone semantics by default; `cloneModifiers: false` selects in-place
+playback, with writes scoped to the player.
+
+`native_reverse.slow_trees` exercises 768 schedules, half using native
+clip clones with a fixture-owned machine and blender. It checks signed
+rates 0 and ±.0001, bound and unbound, with marker and duration clocks,
+changing weights, interruptions and returns to a clip or group. In 72
+of 192 otherwise identical pairs, cloning changes the result. All 30,720
+updates, 53,404 clip deltas, 13,819 effect deltas and 4,371 seeks match.
+The 50,044 visitor entries match in rate and time; maximum weight error
+is below 1.8e-7.
 
 [Signed playback](native_reverse.py) covers 118 graph schedules, 4,072
 steps, 5,910 clip deltas, 1,562 effect deltas and 168 seeks, including

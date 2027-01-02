@@ -72,6 +72,7 @@ public sealed partial class BlenderPlayer
     private sealed class Leaf(int index, MotionClip clip, BlenderBindings? bindings, int slot) : Node(index, clip.Name)
     {
         public readonly MotionClip Clip = clip;
+        public ClipRates? Rates;
         public float Rate = (float)clip.Rate, Start = (float)clip.Start;
         public float? Fraction;
         public ClipClock Clock = null!;
@@ -285,10 +286,6 @@ public sealed partial class BlenderPlayer
             if (Terminal) return;
             if ((needsSync || master >= 0 || Synchronized) && Matching != null)
                 throw new NotSupportedException($"Expected an independent pose matcher: {Name}.");
-            if (needsSync || Synchronized || master >= 0)
-                foreach (var leaf in Children.OfType<Leaf>())
-                    if (Math.Abs(leaf.Clip.Rate) < .001)
-                        throw new NotSupportedException("Clock propagation requires absolute rates >= .001.");
             if (Selector != null)
             {
                 if (Children.Length is < 1 or > 128)
@@ -611,14 +608,14 @@ public sealed partial class BlenderPlayer
         Func<hkbClipGenerator, OffsetBinding>? offsetBinding = null, Skeleton? characterRig = null,
         SequenceService? sequences = null) =>
         FromState(root, variables, resolve, ragdoll, null, null, properties: properties, offsetBinding: offsetBinding,
-            characterRig: characterRig, sequences: sequences);
+            characterRig: characterRig, sequences: sequences, rates: new());
 
     internal static BlenderPlayer FromState(hkbGenerator root, Variables variables,
         Func<hkbClipGenerator, MotionClip> resolve, RagdollInput? ragdoll,
         NestedMachine.Factory? create, int? entry,
         Func<hkbModifierGenerator, Skeleton, StateModifiers>? modifiers = null, MotionPlayer? owner = null,
         Properties? properties = null, BehaviorLinks? links = null, Func<hkbClipGenerator, OffsetBinding>? offsetBinding = null,
-        Skeleton? characterRig = null, SequenceService? sequences = null)
+        Skeleton? characterRig = null, SequenceService? sequences = null, ClipRates? rates = null)
     {
         if (!IsTree(root))
             throw new NotSupportedException($"Unsupported live tree root: {root.m_name}.");
@@ -690,7 +687,7 @@ public sealed partial class BlenderPlayer
             }
             if (node is hkbClipGenerator clip)
             {
-                var result = new Leaf(leaf++, resolve(clip), parent, slot);
+                var result = new Leaf(leaf++, resolve(clip), parent, slot) { Rates = rates };
                 controls?.Add(clip, result);
                 return result;
             }
@@ -1272,6 +1269,10 @@ public sealed partial class BlenderPlayer
         node.Fresh = !node.Active;
         if (node.Fresh && node != directDestination)
         {
+            // ACE5D0 removes a retired clone. A new clone starts from
+            // the saved speed before ADBA30 copies any bound override.
+            if (node is Leaf fresh)
+                fresh.Rate = fresh.Rates?.Read(fresh.Clip) ?? (float)fresh.Clip.Rate;
             node.Copy(order);
             order.Add(new(BlenderAction.Activate, node.Index));
             if (node is Branch group)
@@ -1375,6 +1376,8 @@ public sealed partial class BlenderPlayer
                 b.Sync = GraphClock.Blend(b.Slots.Select(i => b.Children[i].Sync).ToArray(), weights,
                     b.Fresh || b.RestartSync ? null : b.Sync.Advanced(b.Step), b.Inputs.Threshold);
                 b.RestartSync = false;
+                // B021B7/B021BD skip the initial seek if either clock is
+                // inactive, even when AE82BD will clamp a zero rate on update.
                 if (!b.KeepActive && b.Sync.Frequency != 0)
                     foreach (int i in b.Slots)
                     {
@@ -1720,6 +1723,7 @@ public sealed partial class BlenderPlayer
             long cycles = c.Clock.Cycles;
             int first = events.Count;
             c.Rate = ClipClock.UpdateRate(c.Rate);
+            c.Rates?.Write(c.Clip, c.Rate);
             if (c.Fraction is float fraction) c.Clock.SetFraction(fraction, events);
             else c.Clock.Advance(c.Step, c.Rate, events);
             // The next sibling may immediately read a word written here.

@@ -770,10 +770,11 @@ internal static class NativeComparison
             bool sharedDrives = wrapped && spec.TryGetProperty("sharedDrives", out _);
             bool driveArms = sharedDrives && trees;
             hkbModifierGenerator[] driveWrappers = [];
-            bool clone = blendLatch ? hierarchy.GetProperty("parallel").GetProperty("clone").GetBoolean() :
+            bool cloneClips = trees && tree.TryGetProperty("cloneClips", out var cloneLeaves) && cloneLeaves.GetBoolean();
+            bool clone = cloneClips || (blendLatch ? hierarchy.GetProperty("parallel").GetProperty("clone").GetBoolean() :
                 machineWrapper ? wrapConfig.GetProperty("clone").GetBoolean() : reparent ? reparentDuration :
                 wrappedGlobals ? hierarchy.GetProperty("wild").GetProperty("clone").GetBoolean() :
-                (wrapped || siblingAssignments) && spec.TryGetProperty("clone", out var copy) && copy.GetBoolean();
+                (wrapped || siblingAssignments) && spec.TryGetProperty("clone", out var copy) && copy.GetBoolean());
             Properties? properties = null;
             if (evaluate)
             {
@@ -2840,7 +2841,7 @@ internal static class NativeComparison
                         sequenceProbe.Compare(player, row[14], check);
                         check("BAF4F0 sequence output", result.Pose.Local[0].Translation.X, row[14][2].GetSingle(), 0);
                     }
-                    string label = sequenceProbe != null ? "sequence" : referenceState ? "reference state" :
+                    string label = cloneClips ? "cloned clips" : sequenceProbe != null ? "sequence" : referenceState ? "reference state" :
                         clipReturn ? "wrapped clip return" : syncReturn ? "synchronized return" :
                         cycle < 4 ? "returning clip" : returning ? "returning tree" : trees && tree.TryGetProperty("sharedGroup", out _) ? "shared group" :
                         trees && tree.TryGetProperty("sharedLeaf", out _) ? "shared arm" :
@@ -15478,6 +15479,7 @@ internal static class NativeComparison
         Graphs(data.GetProperty("directArms"), rig, Check);
         Graphs(data.GetProperty("graphs"), rig, Check);
         Graphs(data.GetProperty("slowFades"), rig, Check);
+        Graphs(data.GetProperty("slowTrees"), rig, Check);
         Graphs(data.GetProperty("machineNotifications"), rig, Check);
         Graphs(data.GetProperty("machineTrees"), rig, Check);
         Graphs(data.GetProperty("syncReturns"), rig, Check);
@@ -16724,7 +16726,7 @@ internal static class NativeComparison
         Console.WriteLine($"PE {data.GetProperty("sha256")}");
         foreach (var (key, stat) in stats)
             Console.WriteLine($"{key}: {stat.Count} comparisons, peak error {stat.Peak:G6}");
-        return stats.Count == (stock ? 1339 : 1315) && stats.All(s => s.Value.Count > 0 &&
+        return stats.Count == (stock ? 1342 : 1318) && stats.All(s => s.Value.Count > 0 &&
             s.Value.Peak < (s.Key == "composed clocks" ? 1e-5 : 2e-6)) ? 0 : 1;
     }
 

@@ -106,6 +106,7 @@ public sealed class MachinePlayer
     public IEnumerable<CyclicState> CyclicTransitions => player.CyclicTransitions;
     public IEnumerable<SequenceState> Sequences => player.Sequences;
     private readonly Dictionary<hkbClipGenerator, MotionClip> clips = new(ReferenceEqualityComparer.Instance);
+    private readonly ClipRates? inPlaceRates;
     private readonly HashSet<MotionClip> live = [];
     private readonly HashSet<MotionClip> updating = [];
     private readonly HashSet<hkbStateMachine>? pendingChanges;
@@ -200,7 +201,11 @@ public sealed class MachinePlayer
         this.sequences = sequences;
         this.variables = variables;
         // AF1C20 clears the change byte in a new clone.
-        if (!cloneModifiers) pendingChanges = new(ReferenceEqualityComparer.Instance);
+        if (!cloneModifiers)
+        {
+            pendingChanges = new(ReferenceEqualityComparer.Instance);
+            inPlaceRates = new();
+        }
         this.ragdoll = ragdoll;
         if (ragdollBoneCount.HasValue && ragdoll != null && ragdollBoneCount != ragdoll.Mapper.TargetCount)
             throw new ArgumentException("Control track capacity and ragdoll skeleton disagree.");
@@ -376,7 +381,7 @@ public sealed class MachinePlayer
             throw new NotSupportedException($"Expected a clip in state {state.m_name}.");
         BlenderBindings? inputs = clip.m_mode == 2 || clip.m_variableBindingSet?.m_bindings.Count > 0 ?
             new(clip, links?.Of(clip).Words ?? variables) : null;
-        return new(Resolve(clip, inputs == null ? resolve : resolveLeaf), inputs);
+        return new(Resolve(clip, inputs == null ? resolve : resolveLeaf), inputs, inPlaceRates);
     }
 
     private BlenderPlayer Tree(hkbGenerator group, NestedMachine.Factory create, int? entry,
@@ -395,7 +400,7 @@ public sealed class MachinePlayer
                     throw new NotSupportedException($"Shared active modifiers on {wrapper.m_name}.");
                 return modifiers;
             }, owner, modifierContext.Cloned ? modifierContext.Properties : null, links, offsetBinding,
-            characterRig ?? player?.Rig, sequences);
+            characterRig ?? player?.Rig, sequences, inPlaceRates);
     }
 
     private MotionClip Resolve(hkbClipGenerator clip, Func<hkbClipGenerator, MotionClip> read)
@@ -464,7 +469,7 @@ public sealed class MachinePlayer
             peak = Math.Max(peak, Runtime.ActiveCount);
             return;
         }
-        var (target, inputs) = Clip(state);
+        var (target, inputs, rates) = Clip(state);
         if (player.Destination == target)
             sharedClock = player.ReenterClip(fade, saved is hkbModifierGenerator, inputs);
         else
@@ -473,7 +478,7 @@ public sealed class MachinePlayer
                 !(saved is hkbClipGenerator && inputs == null && player.CanTakeControl(target, fade)))
                 throw new NotSupportedException("Cannot reuse a generator in a live transition chain.");
             // AF133C publishes new outputs before B2A240 clears retiring branches.
-            player.Transition(target, fade, Activate(saved), edge.m_toStateId, inputs: inputs);
+            player.Transition(target, fade, Activate(saved), edge.m_toStateId, inputs: inputs, rates: rates);
         }
         peak = Math.Max(peak, Runtime.ActiveCount);
     }
