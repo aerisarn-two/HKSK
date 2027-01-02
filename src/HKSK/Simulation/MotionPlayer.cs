@@ -314,10 +314,11 @@ public sealed class MotionPlayer
         return null;
     }
 
-    private BlenderPlayer? NestedMixedTree =>
+    private BlenderPlayer? NestedTree =>
         layers is [{ Modifiers: null, Borrowed: false, Nested: { Referenced: false, ChangingState: false } parent }] &&
-        parent.Player.layers is [{ Modifiers: null, Tree: { } tree }] &&
-        ActiveGenerators.MixedMachinePair(tree.SavedRoot) ? tree : null;
+        parent.Player.layers is [{ Modifiers: null, Tree: { } tree }] ? tree : null;
+    private BlenderPlayer? NestedMixedTree =>
+        NestedTree is { } tree && ActiveGenerators.MixedMachinePair(tree.SavedRoot) ? tree : null;
     internal bool Borrowed => layers[^1].Borrowed;
     internal BlenderPlayer.Node? SharedGroup => layers[^1].SharedGroup;
     private ClipClock? SingleControl(MotionClip clip)
@@ -580,8 +581,9 @@ public sealed class MotionPlayer
         l.Tree?.ActiveClips.Contains(clip) == true || !l.TransferredOut && l.Nested?.Player.IsActive(clip) == true);
     internal bool ReturningClip(MotionClip clip) => Destination != clip && layers.Exists(l => l.Leaf == clip);
     internal bool CanTakeControl(MotionClip clip, Fade? fade) =>
-        layers is [{ Tree: { } source, Modifiers: null }] && source.CanYieldControl(clip) &&
-        (fade == null || fade is { Timing: Timing.Independent, StartFraction: 0, Live: null });
+        layers is [{ Tree: { } source, Modifiers: null }]
+            ? source.CanYieldControl(clip) && fade is null or { Timing: Timing.Independent, StartFraction: 0, Live: null }
+            : CanTransfer(fade) && NestedTree?.HasFixedControl(clip) == true;
     internal bool OwnsArm(MotionClip clip) => layers.Any(l => l.Tree?.Clips.Contains(clip) == true &&
         l.Tree.ActiveClips.Contains(clip));
 
@@ -788,7 +790,7 @@ public sealed class MotionPlayer
         if (nativeClocks && markers == null && entry == null && modifiers == null && inputs == null &&
             CanTakeControl(destination, fade))
         {
-            var source = layers[0].Tree!;
+            var source = layers[0].Tree ?? NestedTree!;
             var direct = Create(destination, null);
             var retained = source.YieldControl(destination, direct.Clock!);
             if (retained != null)
@@ -1133,7 +1135,17 @@ public sealed class MotionPlayer
         MotionClip? overlay = null;
         if (nested.Player.ActiveLeaves.FirstOrDefault(IsActive) is { } overlap)
         {
-            if (deferRebuild || layers.Count != 1 || layers[0].Nested is not { } source ||
+            if (!deferRebuild && !borrowed && modifiers == null && !nested.Referenced && CanTransfer(fade) &&
+                layers is [{ Leaf: not null, Inputs: null, Modifiers: null, Borrowed: false } direct] &&
+                nested.Player.layers is [{ Tree: { } destination, Modifiers: null }] && destination.HasFixedControl(overlap))
+            {
+                // AF14B1 keeps the original control. The new descriptor
+                // owns the visit, while the direct source still samples it.
+                destination.RestoreControls(new() { [overlap] = new(direct.Clock!, LastDelta, direct.Speed) }, publish: true);
+                nested.Player.LastDelta = destination.LastDelta;
+                direct.ReleaseChild();
+            }
+            else if (deferRebuild || layers.Count != 1 || layers[0].Nested is not { } source ||
                 source.ChangingState || source.Player.ActiveTransitions != 0 ||
                 source.Player.DestinationTree is not { } from || nested.Player.DestinationTree is not { } to ||
                 fade is { Timing: not Timing.Independent } or { StartFraction: not 0 } ||
@@ -1519,7 +1531,8 @@ public sealed class MotionPlayer
         for (int i = 1; i < layers.Count; i++)
         {
             if (layers[i].CarriedOverlay != null &&
-                (layers[i].Nested!.ChangingState || layers[i-1].Nested!.ChangingState))
+                (layers[i].Nested!.ChangingState || layers[i-1].Nested?.ChangingState == true) ||
+                layers[i].ControlSource != null && layers[i-1].Nested?.ChangingState == true)
                 throw new NotSupportedException("Changing a parent of a shared overlay during its fade.");
             if (layers[i].Nested is { Player.previousParent: { } source } next &&
                 (next.ChangingState || source.Nested!.ChangingState))
@@ -1647,7 +1660,7 @@ public sealed class MotionPlayer
     internal PoseFrame Step(double dt, bool machine, Span<float> effectSteps, List<ClipUpdate>? updates = null,
         GraphClock? sharedClock = null, bool suppressAll = false, Action? updateMachine = null,
         bool retiringBranch = false, float? frameTime = null, bool deferRetirement = false,
-        bool? overlaySuppressed = null, bool wrapper = false, (float Step, bool Muted)? retained = null)
+        (MotionClip Clip, bool Muted)? overlaySuppressed = null, bool wrapper = false, (float Step, bool Muted)? retained = null)
     {
         if (!double.IsFinite(dt) || dt < 0 || !wrapper && dt == 0) throw new ArgumentOutOfRangeException(nameof(dt));
         // 58383 walks the active list backwards: the outer effect supplies
@@ -1692,6 +1705,7 @@ public sealed class MotionPlayer
             // A newly contributing ladder can seek a direct destination
             // during the preceding rebuild, after its own update.
             if (l.ControlSource != null) l.Time = l.Clock!.Local;
+            if (l.TransferredOut && l.Leaf != null) l.BeforeCycles = l.Clock!.Cycles;
             l.Before = l.Time;
         }
         List<Crossing> events = [];
@@ -1752,9 +1766,13 @@ public sealed class MotionPlayer
                 layer.BeforeCycles = layer.RepeatedBy.BeforeCycles;
                 continue;
             }
+            // A nested fixed blender is mapped when its parent is visited,
+            // after the direct destination. Resolve its +78 step now.
             float step = layer.ControlSource?.DestinationStep ?? clipSteps[i];
+            if (layer.ControlSource != null && layers[i-1].Nested is { } previous)
+                step = zeroGraphStep ? 0 : previous.Player.MapBorrowedStep(clipSteps[i-1]);
             bool mutedLayer = suppressed[i], retiring = retiringBranch || i < retire;
-            bool? overlayMute = layer.CarriedOverlay == null ? null : suppressed[i-1];
+            (MotionClip, bool)? overlayMute = layer.CarriedOverlay == null ? null : (layer.CarriedOverlay, suppressed[i-1]);
             bool mutedSource = i > 0 && suppressed[i-1];
             float? sourceStep = i > 0 && layers[i-1] is { TransferredOut: true, Modifiers: not null }
                 ? clipSteps[i-1] : null;
@@ -1785,6 +1803,11 @@ public sealed class MotionPlayer
             }
             if (layer.Nested != null || layer.UnwrappedBy != null || layer.TransferredOut)
             {
+                if (layer.Leaf != null)
+                {
+                    layer.Time = clock.Local;
+                    continue;
+                }
                 if (layer.Machines.Length != 0) AdvanceMachine(0);
                 ModifierRecord(i, suppressed, out bool muted)?.Run(ModifierPass.Update, muted);
                 continue;

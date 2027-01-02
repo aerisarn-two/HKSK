@@ -245,6 +245,13 @@ zero on frame 169 and reach a single control on frame 172. The expanded
 plan completes 47 of 50 runs, 42 with both transitions (7,400 frames,
 11,172 clocks and 461 queued deliveries).
 
+HorseProject now completes both `DefaultBlend` transitions. The `Idle`
+control is at 0.13333334 on frame 3 and 2.6333323 on frame 78, when
+`TailBehavior` and `HeadBehavior` return with their own fresh controls.
+The effects retire on frames 8 and 83. This brings the expanded plan
+to 48 of 50 completed runs, 43 selecting both immediate transitions
+(7,548 frames, 11,624 clocks and 464 queued deliveries).
+
 | Scope | Evidence | What a pass does not establish |
 |---|---|---|
 | Assets and caches | Packfile round trips, stock spline and movement sampling | Activation of a reachable branch |
@@ -741,6 +748,17 @@ include another machine below the transferred arm, both descriptor
 orders and all three event masks. Across 152 schedules there are 5,472
 generated frames, 8,732 clocks and visitor entries, 9,274 clip updates,
 18,326 deliveries, 24,448 machine writes and 336 overlapping frames.
+
+`clipBridges` bypasses an enclosing machine and returns to it while
+retaining one looping clip in an independent fixed blender. The clip
+may precede or follow a machine, or follow two machines. `AF175D` keeps
+the blender as delta parent in both directions. `AF1732` applies the
+direct path's event mask, including to cues crossed during overlap.
+Only the destination visits and advances the control. The 78 schedules
+use cuts, fixed and bound durations, all three event masks and child
+transitions. They check 3,120 generated frames, 6,694 clocks and visitor
+entries, 6,922 clip updates, 11,716 deliveries, 16,800 ordered machine
+writes and 612 frames with two references to the same active clip.
 
 `machineWrappers` follows a machine across a direct path and a path
 through an enabled or disabled `BSIsActiveModifier`. `AF14B1` retains

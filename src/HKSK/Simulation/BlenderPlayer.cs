@@ -442,6 +442,11 @@ public sealed partial class BlenderPlayer
         leaf.CueSuppressed = suppressed;
     }
     internal bool Primary(int index) => leaves[index] != directDestination && leaves[index].Alias == null;
+    internal bool HasFixedControl(MotionClip clip) =>
+        clip.Loop && SavedRoot is hkbBlenderGenerator group && ActiveGenerators.FixedSlots(group) &&
+        group.m_children.All(c => c.m_generator is hkbStateMachine or hkbClipGenerator { m_variableBindingSet: null }) &&
+        leaves is [{ Active: true, Independent: true, Wrapper: null, Alias: null, SharedPath: false } leaf] &&
+        leaf.Clip == clip && directDestination == null;
     internal BoneTransform LastDelta { get; private set; }
     internal ModifierTracks GeneratedTracks => root.Controls;
 
@@ -1043,10 +1048,10 @@ public sealed partial class BlenderPlayer
     }
 
     // AD0EA0 walks the published records backwards. No binding has been copied yet.
-    internal void MapSteps(float dt, bool suppressed, bool? overlaySuppressed = null, bool zeroGraphStep = false)
+    internal void MapSteps(float dt, bool suppressed, (MotionClip Clip, bool Muted)? overlay = null, bool zeroGraphStep = false)
     {
         SetSuppression(suppressed);
-        if (overlaySuppressed.HasValue) ((Leaf)root.Children[1]).CueSuppressed = overlaySuppressed.Value;
+        if (overlay is { } retained) leaves.Single(c => c.Clip == retained.Clip).CueSuppressed = retained.Muted;
         root.Step = dt;
         for (int j = active.Count - 1; j >= 0; j--)
         {

@@ -282,7 +282,8 @@ internal sealed class NestedMachine
                 sharedClock = Player.ReenterClip(fade, saved is hkbModifierGenerator, inputs);
                 return;
             }
-            if (root.IsActive(target) && !Player.ReturningClip(target))
+            if (root.IsActive(target) && !Player.ReturningClip(target) &&
+                !(saved is hkbClipGenerator && inputs == null && Player.CanTakeControl(target, fade)))
                 throw new NotSupportedException($"Shared child clip in {machine.m_name}.");
             Player.Transition(target, fade, activate(saved, Player), pending.m_toStateId, inputs: inputs);
         }
@@ -292,7 +293,7 @@ internal sealed class NestedMachine
     }
 
     public IReadOnlyList<Crossing> Advance(float dt, float frameTime, bool suppressed, bool retiringBranch, List<ClipUpdate>? clips,
-        Action<Crossing>? cue, bool deferRetirement, bool? overlaySuppressed = null, bool wrapper = false,
+        Action<Crossing>? cue, bool deferRetirement, (MotionClip Clip, bool Muted)? overlaySuppressed = null, bool wrapper = false,
         (float Step, bool Muted)? retained = null)
     {
         // When both levels retire together the old active list determines

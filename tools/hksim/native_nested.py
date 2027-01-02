@@ -45,6 +45,13 @@ def build_table(native, graph, deep, siblings, assign_ids=False, parallel=False,
     descriptors, count = struct.unpack("<QI", u.mem_read(ptr(graph + 0xb0) + 16, 12))
     if isinstance(transfer, dict) and transfer.get("outer"):
         order = [SM, GRAND, CHILD]
+        if transfer.get("clip"):
+            if transfer.get("extra"):
+                order.append(COMMON)
+            assert [ptr(descriptors+48*i) for i in range(count)] == order
+            assert struct.unpack("<4i", u.mem_read(ptr(ptr(descriptors+32)), 16)) == (-1, 1, -1, -1)
+            assert struct.unpack("<2i", u.mem_read(ptr(ptr(descriptors+48+32)), 8)) == (count-1, -1)
+            return
         if transfer.get("deep"):
             order.append(COMMON)
             assert struct.unpack("<2i", u.mem_read(ptr(ptr(descriptors+96+32)), 8)) == (3, -1)
@@ -679,15 +686,22 @@ class ParallelJob(MachineWords):
             array, = struct.unpack("<Q", read(self.graph+0x98, 8))
             start, count = struct.unpack("<QI", read(array, 12))
             nodes = [struct.unpack("<Q", read(start+144*i+0x58, 8))[0] for i in range(count)]
+            shared = CHILD
             expected = read(SM+0x80, 1)[0] != 0
-            if self.bridge.get("outer"):
+            if self.bridge.get("clip"):
+                shared, = struct.unpack("<Q", read(0x138558+256, 8))
+                assert nodes.count(CHILD) == int(self.blend in nodes)
+            elif self.bridge.get("outer"):
                 expected |= read(SM+0xb8, 1)[0] != 0
-            assert nodes.count(CHILD) == int(expected)
-            if CHILD in nodes:
-                record = start+144*nodes.index(CHILD)
+            assert nodes.count(shared) == int(expected)
+            if shared in nodes:
+                record = start+144*nodes.index(shared)
                 refs, parent, muted = struct.unpack("<i8xi8xB", read(record+0x6c, 25))
                 assert refs in (1, 2)
-                if refs == 2:
+                if refs == 2 and self.bridge.get("clip"):
+                    assert nodes[parent] == self.blend
+                    assert muted == (read(0x13bd49, 1)[0] == (3 if read(SM+0x80, 1)[0] == 2 else 2))
+                elif refs == 2:
                     assert nodes[parent] == (0x134d00 if self.timer else self.blend)
                     to_pair = not self.bridge.get("outer") and struct.unpack("<i", read(SM+0x80, 4))[0] == 2
                     assert muted == (read(0x13bd49, 1)[0] == (2 if self.timer or to_pair else 3))
@@ -1227,6 +1241,15 @@ def install(native, graph, states, spec, tracks):
             put(0x138558+128, "Q", GRAND)
             put(0x138558+256, "Q", CHILD)
             put(0x139f20+52, "i", 0)
+            if bridge.get("clip"):
+                put(0x138558+256, "Q", states[3])
+                put(0x139f20+52, "i", 1)
+                put(descriptor+68, "f", int(bridge["reverse"]))
+                put(descriptor+128+68, "f", int(not bridge["reverse"]))
+                if bridge["extra"]:
+                    machine(native, COMMON, [states[4], states[5]], 96, 17, 68, False)
+                    put(descriptor+128+48, "Q8xff", COMMON, 1, 0)
+                    put(descriptor+256+48, "Q8xff", states[3], 1, 1)
     if "deferState" in spec:
         # Delay the state ID, not the activation of the target generator.
         for at in ([0x139520, 0x139a20] if spec["deferState"] == "root" else
@@ -1329,7 +1352,7 @@ def install(native, graph, states, spec, tracks):
             assert u.reg_read(x.UC_X86_REG_RAX) == GRAND
         at = native.base+0xaf58a6
         probe.hooks.append(native.u.hook_add(UC_HOOK_CODE, guarded_child, begin=at, end=at))
-    if triple or spec.get("parallel", {}).get("choices") == "nested" or bridge and bridge.get("deep"):
+    if triple or spec.get("parallel", {}).get("choices") == "nested" or bridge and (bridge.get("deep") or bridge.get("extra")):
         probe.nodes.append(COMMON)
     if "deferState" in spec:
         probe.deferred = (SM, CHILD) if spec["deferState"] == "root" else (CHILD, GRAND)
@@ -2660,6 +2683,34 @@ def outer_bridges(native):
     try:
         yield from mixed_bridges(native, outer=True)
         yield from mixed_bridges(native, outer=True, deep=True)
+    finally:
+        native.u.mem_unmap(COMMON-16, 4096)
+
+
+def clip_bridges(native):
+    """Keep the loop when an effect bypasses and then restores its parent machine."""
+    native.u.mem_map(COMMON-16, 4096)
+    try:
+        for layout, dt, mode, seconds, bound, fade in itertools.product(
+                ("first", "last", "third"), (1/30, .0625), (1, 2, 3), (0, .1875), (False, True), (False, True)):
+            if not seconds and (mode != 1 or bound or fade):
+                continue
+            extra = layout == "third"
+            tree = dict(groups=[[1, 3, 5] if extra else [1, 3]], states=[0, -1, 2, 3, 4, 5], blendFlags=0, initial=[0])
+            bridge = dict(timer=False, reverse=layout == "first", bound=bound, mixed=True, duration=seconds,
+                          reentry=0, outer=True, clip=True, extra=extra)
+            config = dict(master=-1, event=16, fade=False, masks=[.25, .75, .5] if extra else [.25, .75],
+                          bridge=bridge, mixed=True, world=0)
+            spec = dict(target=-1, guard=-1, event=4, seconds=seconds, childFade=fade,
+                        wrapper=None, timers=None, arm=True, parallel=config,
+                        machineWords=dict(fields=["isActive", "currentStateId"], mode=0))
+            shapes = [(d, r, []) for d, r in (
+                (1, 1), (1.2, .75), (1.375, 1.3), (.625, 1), (.875, 1.1), (1.5, .9))]
+            events = {1: [1], 9: [2], 11: [4], 13: [17], 24: [3], 25: [2], 28: [17]}
+            frames = [(events.get(i, []), dt, [.25 if i % 12 < 6 else .1875] if bound else []) for i in range(40)]
+            yield graph_steps(native, [(.35, 40), (.5, 50), (.6, 85)], frames, [0, .125, .2, .25, .3, 0],
+                              seconds=seconds, mode=mode, flags=[0]*4, sync=shapes, nested=spec, tree=tree,
+                              trace_modes=True)
     finally:
         native.u.mem_unmap(COMMON-16, 4096)
 
