@@ -29,6 +29,9 @@ internal static class ParticleProbe
     internal static int[] RecycleSettings(SequenceParticleRecycle r) =>
         Words(r.Offset.X, r.Offset.Y, r.Offset.Z, r.Extent.X, r.Extent.Y, r.Extent.Z);
 
+    internal static object WindSettings(SequenceWind wind, Vector3 value) =>
+        new { wind.Speed, wind.Angle, vector = Words(value.X, value.Y, value.Z) };
+
     internal static object BombSettings(SequenceParticleBomb b) => new { decay = (int)b.DecayType,
         symmetry = (int)b.Symmetry, values = Words(b.Axis.X, b.Axis.Y, b.Axis.Z, b.Decay, b.DeltaV) };
 
@@ -60,7 +63,7 @@ internal static class ParticleProbe
             radius = p.Radius is float r ? BitConverter.SingleToInt32Bits(r) : (int?)null, p.Size, p.Image };
     }
 
-    internal enum Schedule { Life, Feedback, Rotation, Atlas, Gravity, Drag, Bomb, Inherit, Recycle }
+    internal enum Schedule { Life, Feedback, Rotation, Atlas, Gravity, Drag, Bomb, Inherit, Recycle, Wind }
 
     internal static IEnumerable<object> Life(Schedule schedule)
     {
@@ -190,6 +193,14 @@ internal static class ParticleProbe
                 }
             }
             var fields = forces.ToArray();
+            float strength = (i % 7 - 2) * .51f;
+            if (schedule == Schedule.Wind)
+            {
+                int at = Array.IndexOf(modifiers, Position) + i % 2;
+                modifiers = [.. modifiers[..at], Wind, .. modifiers[at..]];
+                sources.Add(new { world = (int[]?)null, settings = Words(strength) });
+                fields = new ISequenceParticleField[1];
+            }
             var settings = new SequenceBirthSettings(7, 3, 1.57f, 1, 0, 3, new(.5f, 1, .84f, 1),
                 .9f, i % 3 == 2 ? 1.3f : .45f, .51f, .57f);
             var volume = new SequenceEmissionVolume(shape, new(3, 4, .45f), identity);
@@ -221,13 +232,22 @@ internal static class ParticleProbe
                 bool enabled = frame != 6, force = frame == 12 || frame == 23;
                 bool published = !clocked || controller.Advance(time, loop ? settings.LifeSpan : null, enabled, force);
                 int birthDraws = draws.Count;
+                object? wind = null;
+                if (schedule == Schedule.Wind)
+                {
+                    SequenceWind input = new((frame % 6 - 1) * .32f,
+                        frame switch { 0 => 0, 1 => -.00001f, 2 => .0001220703125f, _ => (frame - 9) * (i + 1) * .37f });
+                    var vector = input.Resolve();
+                    wind = WindSettings(input, vector);
+                    fields[0] = new SequenceParticleWind(strength, vector);
+                }
                 Vector3? source = linked ? new Vector3(frame * .37f, i - frame * frame * .006f, frame % 3) : null;
                 int visited = published ? particles.Update(clocked ? controller.ScaledTime : time, modifiers, budget,
                     view, reset, forces: fields, draw: Draw, inheritPosition: source) : 0;
                 visits.Add(new { time = clock, ages, draws, first, count, particles = pending,
                     emitter.Remainder, limit, factor, birthDraws, update = new { time, reset, view, visited, particles.First,
                         enabled, force, published, pending = particles.Pending.Length, systemTime = particles.Time,
-                        sceneDraws = random?.Draws,
+                        sceneDraws = random?.Draws, wind,
                         inheritance = InheritState(inheritance), source = source is { } pos ? Words(pos.X, pos.Y, pos.Z) : null,
                         clock = Words(controller.StartTime, controller.LastTime, controller.Accumulated, controller.ScaledTime),
                         changed = published && particles.BoundPresenceChanged,

@@ -5,7 +5,7 @@ namespace HKSK.Simulation;
 public enum SequenceParticleModifier
 {
     AgeDeath, Lod, Emitter, Spawn, Position, BoundUpdate, SimpleColor, Scale, Rotation, SubTexture, Gravity, Drag, Bomb,
-    InheritVelocity, Recycle
+    InheritVelocity, Recycle, Wind
 }
 
 /// <summary>A resolved slot-37 field. Repeated occurrences may use different
@@ -111,6 +111,7 @@ public sealed class SequenceParticleSystem
                 case SequenceParticleModifier.Drag:
                 case SequenceParticleModifier.Bomb:
                 case SequenceParticleModifier.Recycle:
+                case SequenceParticleModifier.Wind:
                     if (field == forces.Length || forces[field].Kind != modifier)
                         throw new InvalidOperationException($"Missing {modifier} field at slot {field}.");
                     forces[field++].Apply(records.AsSpan(0, batch.Active), time, draw);

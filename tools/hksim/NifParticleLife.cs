@@ -6,7 +6,7 @@ using Kind = HKSK.Simulation.SequenceParticleModifier;
 /// <summary>Bind only complete modifier lists. Each unbound system keeps
 /// its previous probe boundary and reports the missing operation.</summary>
 internal sealed class NifParticleLife(NifHierarchy hierarchy, NifBounds bounds, NifWorld world,
-    NifParticleDraws draws, NifBoolWrites? targets, SceneRandom? random)
+    NifParticleDraws draws, NifBoolWrites? targets, SceneRandom? random, SequenceWind[]? wind)
 {
     private sealed record FieldSlot(int Index, int Block, bool Active, object Source,
         Func<NifScalarWrites, ISequenceParticleField> Resolve);
@@ -15,6 +15,18 @@ internal sealed class NifParticleLife(NifHierarchy hierarchy, NifBounds bounds, 
     private readonly Dictionary<int, Slot> slots = [];
     internal SequenceParticleBudget Budget { get; } = new();
     internal List<object> Excluded { get; } = [];
+    internal List<object> WindTrace { get; } = [];
+    private System.Numerics.Vector3 currentWind;
+
+    internal void BeginFrame(int frame)
+    {
+        if (wind == null || !HasWind) return;
+        var input = wind[frame];
+        currentWind = input.Resolve();
+        WindTrace.Add(WindSettings(input, currentWind));
+    }
+
+    private bool HasWind { get; set; }
     internal SequenceParticleSystem? Find(int id) => slots.GetValueOrDefault(id)?.System;
 
     internal SequenceParticleSystem? BeforeEmission(int id, NifScalarWrites scalars)
@@ -56,6 +68,7 @@ internal sealed class NifParticleLife(NifHierarchy hierarchy, NifBounds bounds, 
                 "NiPSysBombModifier" => Kind.Bomb,
                 "BSPSysInheritVelocityModifier" => Kind.InheritVelocity,
                 "BSPSysRecycleBoundModifier" => Kind.Recycle,
+                "BSWindModifier" => Kind.Wind,
                 "NiPSysPositionModifier" => Kind.Position,
                 "NiPSysBoundUpdateModifier" => Kind.BoundUpdate,
                 _ => null
@@ -63,7 +76,17 @@ internal sealed class NifParticleLife(NifHierarchy hierarchy, NifBounds bounds, 
             if (kind == null) return Exclude(m.Type);
             var item = model.Blocks[m.Block];
             bool active = model.GetUInt(item, "Active") != 0;
-            if (kind is Kind.Gravity or Kind.Drag or Kind.Bomb or Kind.Recycle)
+            if (kind == Kind.Wind)
+            {
+                if (wind == null) return Exclude("Missing wind");
+                if (targets == null) return Exclude("Wind requires writeBools");
+                float strength = model.FindItem(item, "Strength")?.Value.ToFloat()
+                    ?? throw new InvalidDataException("Missing wind strength.");
+                fields.Add(new(order.Count, m.Block, active,
+                    new { m.Block, origin = -1, active, settings = Words(strength) },
+                    _ => new SequenceParticleWind(strength, currentWind)));
+            }
+            else if (kind is Kind.Gravity or Kind.Drag or Kind.Bomb or Kind.Recycle)
             {
                 if (kind != Kind.Gravity && targets == null) return Exclude($"{kind} requires writeBools");
                 var node = model.GetRef(item, kind == Kind.Recycle ? "Bound Object" : $"{kind} Object");
@@ -173,6 +196,7 @@ internal sealed class NifParticleLife(NifHierarchy hierarchy, NifBounds bounds, 
             Atlas = atlas, Random = random, Inheritance = inheritance
         };
         slots.Add(target.Object, new(system, [.. order], rotationBlock, [.. fields], inheritObject));
+        HasWind |= order.Contains(Kind.Wind);
         return new { skip, order, lod = Words(settings.Begin, settings.End, settings.Emission, settings.Radius),
             forces = fields.Select(f => f.Source),
             inheritance = InheritSettings(inheritance), inheritObject, inheritFlags,

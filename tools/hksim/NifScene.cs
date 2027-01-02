@@ -283,6 +283,8 @@ internal sealed record NifScene(string Project, int? Manager, NifScene.Entry[] C
         var plan = new SequenceReplay.Plan(30, WriteBools: true, WriteShaders: true, SceneVisits: true, SceneTimes: times,
             ParticleUpdates: stage >= ProbeStage.Updates,
             ParticleLife: stage >= ProbeStage.Particles,
+            Wind: stage >= ProbeStage.Particles ? Enumerable.Range(0, 30)
+                .Select(i => new SequenceWind(i % 6 * .16f, (i - 14) * .29f)).ToArray() : null,
             ParentWorlds: stage == ProbeStage.Moving ? Enumerable.Range(0, 30).Select(i =>
             {
                 var (s, c) = MathF.SinCos(i * .037f);

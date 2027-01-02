@@ -55,6 +55,9 @@ def check_inheritance(u, ptr, step, counts, key):
 
 
 def bind_force(put, ptr, origin, kind, settings):
+    if kind == "Wind":
+        put(ptr+48, "i", *settings)
+        return
     if kind == "Recycle":
         put(ptr+48, "6iQ", *settings, origin)
         return
@@ -67,6 +70,12 @@ def bind_force(put, ptr, origin, kind, settings):
     assert kind == "Gravity"
     values = settings["values"]
     put(ptr+48, "Q5iI2iB", origin, *values[:5], settings["type"], *values[5:], settings["worldAligned"])
+
+
+def publish_wind(native, wind, counts):
+    native.call(0xfd8dd0, xmm0=wind["speed"], xmm1=wind["angle"])
+    assert native.u.mem_read(native.base+0x332de10, 12) == struct.pack("<3i", *wind["vector"]), wind
+    counts["windPublications"] += 1
 
 
 def bind_math(native, stub, slot, name, registers):
@@ -303,7 +312,8 @@ MODIFIERS = {
     "Drag": ("NiPSysDragModifier", 0x1a62ca8, 0xfacbf0),
     "Bomb": ("NiPSysBombModifier", 0x1a61d98, 0xfa71b0),
     "InheritVelocity": ("BSPSysInheritVelocityModifier", 0x1a679c8, 0xfbffa0),
-    "Recycle": ("BSPSysRecycleBoundModifier", 0x1a677f8, 0xfbf350)
+    "Recycle": ("BSPSysRecycleBoundModifier", 0x1a677f8, 0xfbf350),
+    "Wind": ("BSWindModifier", 0x1a6b2d8, 0xfd8e40)
 }
 
 
@@ -356,11 +366,13 @@ def map_life(native, pe):
     map_scene_random(native, pe)
     for page in (0xf14000, 0xf15000, 0xfab000, 0xfa6000, 0xfb7000, 0xfa8000,
                  0x157e000, 0x14e7000, 0x1b2e000, 0x1b4e000, 0x1b4000, 0xfb8000, 0x2b6000, 0xfac000,
-                 0xfa7000, 0xfbf000, 0x1a67000):
+                 0xfa7000, 0xfbf000, 0x1a67000, 0x1a6b000, 0xfd8000):
         if not any(a <= base+page <= b for a, b, _ in u.mem_regions()):
             u.mem_map(base+page, 4096, UC_PROT_READ | UC_PROT_EXEC)
             off = pe.va2off(base+page)
             u.mem_write(base+page, pe.d[off:off+4096])
+    if not any(a <= base+0x332d000 <= b for a, b, _ in u.mem_regions()):
+        u.mem_map(base+0x332d000, 4096, UC_PROT_READ | UC_PROT_WRITE)
     assert pe.qword(base+0x1a628d8+42*8) == base+0xfab490
     assert pe.qword(base+0x1a628d8+39*8) == base+0xfab3c0
     assert pe.qword(base+0x1a66a20+38*8) == base+0xfb8d60
@@ -386,6 +398,7 @@ class SceneLife:
         self.drag = set()
         self.bomb = set()
         self.recycle = set()
+        self.wind = set()
         fields = iter(source.get("forces", source.get("gravity", [])))
         link = obj+0x168
         for kind in source["order"]:
@@ -418,7 +431,7 @@ class SceneLife:
                 origin = 0 if source["inheritObject"] is None else owner(
                     {"object": source["inheritObject"], "objectFlags": source["inheritFlags"]})
                 bind_inheritance(put, ptr, origin, source["inheritance"])
-            elif kind in ("Gravity", "Drag", "Bomb", "Recycle"):
+            elif kind in ("Gravity", "Drag", "Bomb", "Recycle", "Wind"):
                 field = next(fields)
                 origin = 0 if field["origin"] < 0 else owner({"object": field["origin"], "objectFlags": field["flags"]})
                 put(ptr+40, "B", field.get("active", True))
@@ -429,8 +442,10 @@ class SceneLife:
                     self.drag.add(ptr)
                 elif kind == "Bomb":
                     self.bomb.add(ptr)
-                else:
+                elif kind == "Recycle":
                     self.recycle.add(ptr)
+                else:
+                    self.wind.add(ptr)
             elif kind == "Scale":
                 samples = source["scales"]
                 scale, values = alloc(32), alloc(4*len(samples))
@@ -465,6 +480,7 @@ class SceneLife:
         counts["dragVisits"] += sum(ptr in self.drag for ptr in calls)
         counts["bombVisits"] += sum(ptr in self.bomb for ptr in calls)
         counts["recycleVisits"] += sum(ptr in self.recycle for ptr in calls)
+        counts["windVisits"] += sum(ptr in self.wind for ptr in calls)
         counts["disabledFields"] += len(skipped)
         for ptr in calls:
             if ptr in self.gravity:
@@ -569,7 +585,7 @@ class Life:
                 self.inheritance = ptr
                 self.source = self.arena+0x1a00 if row["linked"] else 0
                 bind_inheritance(put, ptr, self.source, row["inheritance"])
-            elif kind in ("Gravity", "Drag", "Bomb", "Recycle"):
+            elif kind in ("Gravity", "Drag", "Bomb", "Recycle", "Wind"):
                 field = next(fields)
                 origin = 0
                 if field["world"] is not None:
@@ -585,6 +601,8 @@ class Life:
         n, obj, data, counts = self.native, self.obj, self.data, self.counts
         u, put = n.u, n.movement.put
         view = step["view"]
+        if step.get("wind"):
+            publish_wind(n, step["wind"], counts)
         if self.inheritance and self.source:
             put(self.source+0xa0, "3i", *step["source"])
         put(obj+0x128, "Q", self.prop if view else 0)

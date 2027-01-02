@@ -1257,6 +1257,23 @@ The control matched 68,074 active rows including repeated recycling,
 rotated non-unit worlds and null links. The moving probe gained 26
 systems in 24 installed scenes, matching 540 calls and 4,939 active rows.
 
+### Scene wind
+
+```sh
+dotnet "$sim" --sample-particle-wind | python3 tools/hksim/native_particles.py "$exe"
+```
+
+For `particleLife`, supply `wind` as one `{"speed":0.4,"angle":1.2}`
+per frame (angle in radians). `1A158A` publishes both inputs to `FD8DD0`.
+It multiplies speed by 100 and uses `15A8050` for the horizontal
+(-sin, cos) vector. `FD8E40` applies it to velocity with the saved
+strength and nonnegative time since the record's last movement.
+Weather inputs are supplied, not derived from a cell or weather record.
+
+The control matched 1,368 native vector publications and 68,074 active
+rows. The moving probe gained nine systems in six installed scenes,
+with 180 publications, 94 modifier calls and 457 active rows.
+
 ### Sequence linking and object examples
 
 The manager links sequences in storage order (`F4F46B`). `F501F0`

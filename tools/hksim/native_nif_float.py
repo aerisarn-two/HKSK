@@ -15,7 +15,7 @@ from native_nif_targets import map_targets, target_visits
 from native_nif_shader import map_shaders, shader_visits
 from native_nif_visits import prepare
 from native_nif_transform import map_transforms, transform_visits
-from native_particles import map_life, map_particles, seed_scene
+from native_particles import map_life, map_particles, publish_wind, seed_scene
 
 
 def controller_ids(native):
@@ -321,6 +321,8 @@ def replay(native, load, traversal, report, cleanup):
         assert len(report["targetTrace"]) == len(report["trace"])
     def targets_at(frame):
         checks = []
+        if report.get("windTrace"):
+            publish_wind(native, report["windTrace"][frame], counts)
         order = report["sceneTrace"][frame]["calls"] if hierarchy else shader_nodes
         if visit:
             assert report["targetTrace"][frame]["frame"] == frame
