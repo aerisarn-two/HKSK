@@ -6,10 +6,11 @@ using Kind = HKSK.Simulation.SequenceParticleModifier;
 /// <summary>Bind only complete modifier lists. Each unbound system keeps
 /// its previous probe boundary and reports the missing operation.</summary>
 internal sealed class NifParticleLife(NifHierarchy hierarchy, NifBounds bounds, NifWorld world,
-    NifParticleDraws draws, SceneRandom? random)
+    NifParticleDraws draws, NifBoolWrites? targets, SceneRandom? random)
 {
-    private sealed record Gravity(int Block, int Origin, uint Flags, SequenceParticleGravity Settings);
-    private sealed record Slot(SequenceParticleSystem System, Kind[] Modifiers, int? RotationBlock, Gravity[] Fields);
+    private sealed record Force(int Index, int Block, bool Active, object Source,
+        Func<NifScalarWrites, ISequenceParticleForce> Resolve);
+    private sealed record Slot(SequenceParticleSystem System, Kind[] Modifiers, int? RotationBlock, Force[] Fields);
     private readonly Dictionary<int, Slot> slots = [];
     internal SequenceParticleBudget Budget { get; } = new();
     internal List<object> Excluded { get; } = [];
@@ -36,7 +37,7 @@ internal sealed class NifParticleLife(NifHierarchy hierarchy, NifBounds bounds, 
         if (data.Name != "NiPSysData" || batch.Active != 0) return Exclude(data.Name + " or initial occupancy");
         Dictionary<Kind, NifItem> byKind = [];
         List<Kind> order = [];
-        List<Gravity> fields = [];
+        List<Force> fields = [];
         foreach (var m in target.Items)
         {
             Kind? kind = m.Type switch
@@ -50,28 +51,45 @@ internal sealed class NifParticleLife(NifHierarchy hierarchy, NifBounds bounds, 
                 "NiPSysRotationModifier" => Kind.Rotation,
                 "BSPSysSubTexModifier" => Kind.SubTexture,
                 "NiPSysGravityModifier" => Kind.Gravity,
+                "NiPSysDragModifier" => Kind.Drag,
                 "NiPSysPositionModifier" => Kind.Position,
                 "NiPSysBoundUpdateModifier" => Kind.BoundUpdate,
                 _ => null
             };
             if (kind == null) return Exclude(m.Type);
             var item = model.Blocks[m.Block];
-            if (model.GetUInt(item, "Active") == 0 || (kind != Kind.Gravity && !byKind.TryAdd(kind.Value, item)))
-                return Exclude($"Inactive or repeated {m.Type}");
-            if (kind == Kind.Gravity)
+            bool active = model.GetUInt(item, "Active") != 0;
+            if (kind is Kind.Gravity or Kind.Drag)
             {
-                var origin = model.GetRef(item, "Gravity Object");
-                if (origin == null || !hierarchy.AvObjects.Contains(model.IndexOf(origin)))
-                    return Exclude("Missing gravity object");
-                var type = (SequenceGravityType)model.GetUInt(item, "Force Type");
-                if (!Enum.IsDefined(type)) return Exclude($"Gravity force {type}");
-                NifItem Field(string key) => model.FindItem(item, key) ?? throw new InvalidDataException($"Missing gravity {key}.");
+                if (kind == Kind.Drag && targets == null) return Exclude("Drag requires writeBools");
+                var node = model.GetRef(item, $"{kind} Object");
+                if (node == null || !hierarchy.AvObjects.Contains(model.IndexOf(node))) return Exclude($"Missing {kind} object");
+                int origin = model.IndexOf(node);
+                uint flags = model.GetUInt(node, "Flags");
+                NifItem Field(string key) => model.FindItem(item, key) ?? throw new InvalidDataException($"Missing {kind} {key}.");
                 float Value(string key) => Field(key).Value.ToFloat();
-                var axis = Field("Gravity Axis").Value.Get<NifVector3>().ToNumerics();
-                fields.Add(new(m.Block, model.IndexOf(origin), model.GetUInt(origin, "Flags"),
-                    new(axis, Value("Decay"), Value("Strength"), type, Value("Turbulence"),
-                        Value("Turbulence Scale"), model.GetUInt(item, "World Aligned") != 0)));
+                var axis = Field($"{kind} Axis").Value.Get<NifVector3>().ToNumerics();
+                object Source(object settings) => new { m.Block, origin, flags, settings, active };
+                if (kind == Kind.Gravity)
+                {
+                    var type = (SequenceGravityType)model.GetUInt(item, "Force Type");
+                    if (!Enum.IsDefined(type)) return Exclude($"Gravity force {type}");
+                    SequenceParticleGravity saved = new(axis, Value("Decay"), Value("Strength"), type,
+                        Value("Turbulence"), Value("Turbulence Scale"), model.GetUInt(item, "World Aligned") != 0);
+                    fields.Add(new(order.Count, m.Block, active, Source(GravitySettings(saved)), scalars =>
+                    {
+                        var g = saved with { Strength = scalars.Current(m.Block, SequenceScalarField.GravityStrength, saved.Strength) };
+                        return g.Resolve(world.Current(target.Object), world.Current(origin), world.Local(origin));
+                    }));
+                }
+                else
+                {
+                    SequenceParticleDrag drag = new(axis, Value("Percentage"), Value("Range"), Value("Range Falloff"));
+                    fields.Add(new(order.Count, m.Block, active, Source(DragSettings(drag)), _ =>
+                        drag.Resolve(world.Current(target.Object), world.Current(origin))));
+                }
             }
+            else if (!active || !byKind.TryAdd(kind.Value, item)) return Exclude($"Inactive or repeated {m.Type}");
             if (kind == Kind.AgeDeath && model.GetUInt(item, "Spawn on Death") != 0)
                 return Exclude("Spawn on Death");
             order.Add(kind.Value);
@@ -120,7 +138,7 @@ internal sealed class NifParticleLife(NifHierarchy hierarchy, NifBounds bounds, 
         };
         slots.Add(target.Object, new(system, [.. order], rotationBlock, [.. fields]));
         return new { skip, order, lod = Words(settings.Begin, settings.End, settings.Emission, settings.Radius),
-            gravity = fields.Select(f => new { f.Block, f.Origin, f.Flags, settings = GravitySettings(f.Settings) }),
+            forces = fields.Select(f => f.Source),
             rotation = RotationSettings(rotation, channels), atlas = AtlasSettings(atlas),
             colors = curve is { } c ? NifParticleAppearance.Raw(c) : null, scales = scales == null ? null : Words(scales) };
     }
@@ -130,22 +148,22 @@ internal sealed class NifParticleLife(NifHierarchy hierarchy, NifBounds bounds, 
         if (!slots.TryGetValue(id, out var slot)) return null;
         var system = slot.System;
         int visited = 0, first = draws.Cursor;
+        List<int> skipped = [];
         if (published)
         {
-            var gravity = Array.ConvertAll(slot.Fields, f =>
+            List<ISequenceParticleForce> forces = [];
+            foreach (var f in slot.Fields)
             {
-                var g = f.Settings with
-                {
-                    Strength = scalars.Current(f.Block, SequenceScalarField.GravityStrength, f.Settings.Strength)
-                };
-                return g.Resolve(world.Current(id), world.Current(f.Origin), world.Local(f.Origin));
-            });
-            visited = system.Update(time, slot.Modifiers, Budget, new(0, true), gravity: gravity, draw: draws.Draw);
+                if (targets?.Active(f.Block, f.Active) ?? f.Active) forces.Add(f.Resolve(scalars));
+                else skipped.Add(f.Index);
+            }
+            var order = skipped.Count == 0 ? slot.Modifiers : slot.Modifiers.Where((_, i) => !skipped.Contains(i)).ToArray();
+            visited = system.Update(time, order, Budget, new(0, true), forces: [.. forces], draw: draws.Draw);
             bounds.SetParticleModel(id, system.Bound);
             if (system.BoundPresenceChanged) hierarchy.MarkParticleBoundTransition(id);
         }
         return new { visited, system.First, pending = system.Pending.Length, bound = NifBounds.Raw(system.Bound),
-            draws = draws.Since(first),
+            draws = draws.Since(first), skipped,
             sceneDraws = system.Atlas == null ? null : random?.Draws,
             dataBound = NifBounds.Raw(system.DataBound), system.UpdateSkip, system.Cursor,
             history = system.History.ToArray().Select(NifBounds.Raw).ToArray(),

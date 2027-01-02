@@ -56,6 +56,8 @@ internal sealed class NifBoolWrites
         }
     }
 
+    internal bool Active(int block, bool saved) => modifiers.TryGetValue(block, out var modifier) ? modifier.Active : saved;
+
     internal void Apply(SequenceObject? owner, int controller, IReadOnlyDictionary<int, bool?> values,
         ref SequenceUpdateFlags update)
     {

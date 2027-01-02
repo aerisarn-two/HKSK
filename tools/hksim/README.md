@@ -1175,6 +1175,28 @@ births and 8,196 active rows; the 1,458 gravity visits used saved
 strengths. A live strength override is supported by the binding but
 was not exercised by these visits.
 
+### Particle drag and active force slots
+
+```sh
+dotnet "$sim" --sample-particle-drag |
+  python3 tools/hksim/native_particles.py "$exe"
+```
+
+`NiPSysDragModifier` (`FACBF0`) reduces the velocity projected onto
+its transformed axis. `Range Falloff` is the outer radius. The engine
+divides by the squared length of the rounded normalized axis, scales
+by elapsed time, percentage and the constant at `+1A62DF8`, and caps
+the removed fraction at one. Drag and gravity read the previous
+modifier's writes in list order.
+
+Enable `writeBools` for live drag. `F996C3` checks the current active
+byte at each modifier. `simulation.skipped` lists disabled force slots
+in the saved list on a published visit; `visited` counts actual calls
+through any early stop. The control matched 68,033 active rows with
+interleaved forces. The installed probe gained 128 systems in 63 scenes.
+Native replay matched 3,288 drag calls and 531 disabled slots; 69 gravity
+calls also used strengths different from the saved words.
+
 The manager links sequences in storage order (`F4F46B`). `F501F0`
 rejects an already owned pointer. `F52F63` replaces the name lookup
 when another object has the same fixed name. `native_sequence.lookups`

@@ -194,7 +194,7 @@ internal static class SequenceReplay
         var scalars = plan.WriteScalars ? new NifScalarWrites(sceneSource!.ScalarTargets) : null;
         List<object> scalarTrace = [];
         var draws = plan.VolumeDraws == null ? null : new NifParticleDraws(plan.VolumeDraws);
-        var life = plan.ParticleLife ? new NifParticleLife(sceneSource!.Hierarchy!, bounds!, world!, draws!,
+        var life = plan.ParticleLife ? new NifParticleLife(sceneSource!.Hierarchy!, bounds!, world!, draws!, targets,
             plan.SceneSeed is uint seed ? new SceneRandom(seed) : null) : null;
         var volumes = draws == null ? null : new NifVolumes(sceneSource!, world!, draws, life);
         var updates = plan.ParticleUpdates ? new NifParticleUpdates(sceneSource!, life) : null;

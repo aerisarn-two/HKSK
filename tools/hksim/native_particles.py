@@ -40,7 +40,11 @@ def bind_rotation(put, ptr, data, settings, storage):
     put(data+0x98, "Q", speed if settings["spin"] else 0)
 
 
-def bind_gravity(put, ptr, origin, settings):
+def bind_force(put, ptr, origin, kind, settings):
+    if kind == "Drag":
+        put(ptr+48, "Q6i", origin, *settings)
+        return
+    assert kind == "Gravity"
     values = settings["values"]
     put(ptr+48, "Q5iI2iB", origin, *values[:5], settings["type"], *values[5:], settings["worldAligned"])
 
@@ -265,7 +269,8 @@ MODIFIERS = {
     "Scale": ("BSPSysScaleModifier", 0x1a73438, 0x1003bd0),
     "Rotation": ("NiPSysRotationModifier", 0x1a66a20, 0xfb8c80),
     "SubTexture": ("BSPSysSubTexModifier", 0x1a731c8, 0x1003440),
-    "Gravity": ("NiPSysGravityModifier", 0x1a5f2e8, 0xf9c7e0)
+    "Gravity": ("NiPSysGravityModifier", 0x1a5f2e8, 0xf9c7e0),
+    "Drag": ("NiPSysDragModifier", 0x1a62ca8, 0xfacbf0)
 }
 
 
@@ -317,7 +322,7 @@ def map_life(native, pe):
     map_appearance(native, pe)
     map_scene_random(native, pe)
     for page in (0xf14000, 0xf15000, 0xfab000, 0xfa6000, 0xfb7000, 0xfa8000,
-                 0x157e000, 0x14e7000, 0x1b2e000, 0x1b4e000, 0x1b4000, 0xfb8000, 0x2b6000):
+                 0x157e000, 0x14e7000, 0x1b2e000, 0x1b4e000, 0x1b4000, 0xfb8000, 0x2b6000, 0xfac000):
         if not any(a <= base+page <= b for a, b, _ in u.mem_regions()):
             u.mem_map(base+page, 4096, UC_PROT_READ | UC_PROT_EXEC)
             off = pe.va2off(base+page)
@@ -340,7 +345,8 @@ class SceneLife:
         self.nodes = []
         self.rotation = (0, 0, 0)
         self.gravity = {}
-        fields = iter(source.get("gravity", []))
+        self.drag = set()
+        fields = iter(source.get("forces", source.get("gravity", [])))
         link = obj+0x168
         for kind in source["order"]:
             link, = struct.unpack("<Q", u.mem_read(link, 8))
@@ -367,11 +373,15 @@ class SceneLife:
                 bind_rotation(put, ptr, data, source["rotation"], self.rotation)
             elif kind == "SubTexture":
                 put(ptr+48, "7i", *source["atlas"])
-            elif kind == "Gravity":
+            elif kind in ("Gravity", "Drag"):
                 field = next(fields)
                 origin = owner({"object": field["origin"], "objectFlags": field["flags"]})
-                bind_gravity(put, ptr, origin, field["settings"])
-                self.gravity[ptr] = field["settings"]["values"][4]
+                put(ptr+40, "B", field.get("active", True))
+                bind_force(put, ptr, origin, kind, field["settings"])
+                if kind == "Gravity":
+                    self.gravity[ptr] = field["settings"]["values"][4]
+                else:
+                    self.drag.add(ptr)
             elif kind == "Scale":
                 samples = source["scales"]
                 scale, values = alloc(32), alloc(4*len(samples))
@@ -397,7 +407,13 @@ class SceneLife:
     def verify(self, step, calls, counts, key):
         u, data = self.native.u, self.data
         check_scene_cursor(self.native, step, key)
-        assert calls == self.nodes[:step["visited"]], (key, calls)
+        skipped = step.get("skipped", [])
+        if calls:
+            assert skipped == [i for i, p in enumerate(self.nodes) if not u.mem_read(p+40, 1)[0]], key
+        enabled = [p for i, p in enumerate(self.nodes) if i not in skipped]
+        assert calls == enabled[:step["visited"]], (key, calls, enabled)
+        counts["dragVisits"] += sum(ptr in self.drag for ptr in calls)
+        counts["disabledFields"] += len(skipped)
         for ptr in calls:
             if ptr in self.gravity:
                 counts["gravityVisits"] += 1
@@ -479,7 +495,7 @@ class Life:
             put(obj+24, "Q", 0)
         n.u.mem_write(self.arena, bytes(0x1000))
         link = obj+0x168
-        fields = iter(row.get("gravity", []))
+        fields = iter(row.get("forces", row.get("gravity", [])))
         for i, kind in enumerate(row["modifiers"]):
             node = self.arena+i*256
             ptr = self.emitter if kind == "Emitter" else node+32
@@ -495,11 +511,11 @@ class Life:
                 bind_rotation(put, ptr, self.data, row["rotation"], self.rotation)
             elif kind == "SubTexture":
                 put(ptr+48, "7i", *row["atlas"])
-            elif kind == "Gravity":
+            elif kind in ("Gravity", "Drag"):
                 field = next(fields)
                 origin = self.arena+0x2000+i*256
                 put(origin+0x48, "26i", *field["local"], *field["world"])
-                bind_gravity(put, ptr, origin, field["settings"])
+                bind_force(put, ptr, origin, kind, field["settings"])
             put(link, "Q", node)
             put(node+16, "Q", ptr)
             link = node

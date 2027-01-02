@@ -18,6 +18,15 @@ public sealed class SequenceWorld
     public SequenceWorld(SceneLocal current, SceneLocal previous, uint stamp)
         => (Current, Previous, Stamp) = (current, previous, stamp);
 
+    // 2B6540 / 6C2D40 normalize by a single rounded reciprocal.
+    internal static Vector3 Normalize(Vector3 v, out float distance)
+    {
+        distance = MathF.Sqrt(v.X*v.X + v.Y*v.Y + v.Z*v.Z);
+        if (distance > 1e-6f) return v * (1 / distance);
+        distance = 0;
+        return Vector3.Zero;
+    }
+
     // 3059A0 uses three rounded products per component, then applies
     // uniform parent scale to the rotated translation only.
     internal static Vector3 Rotate(Matrix4x4 r, Vector3 v) =>

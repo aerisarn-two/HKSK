@@ -13,20 +13,14 @@ public readonly record struct SequenceParticleGravity(Vector3 Axis, float Decay,
     {
         var relative = SequenceEmissionVolume.RelativeTo(system, world);
         var direction = SequenceWorld.Rotate(WorldAligned ? local.Rigid : relative.Rigid, Axis);
-        return new(this, relative.Rigid.Translation, SequenceGravityField.Normalize(direction, out _));
+        return new(this, relative.Rigid.Translation, SequenceWorld.Normalize(direction, out _));
     }
 }
 
 public readonly record struct SequenceGravityField(SequenceParticleGravity Settings, Vector3 Origin, Vector3 Direction)
+    : ISequenceParticleForce
 {
-    // 2B6540 / 6C2D40 normalize by a single rounded reciprocal.
-    internal static Vector3 Normalize(Vector3 v, out float distance)
-    {
-        distance = MathF.Sqrt(v.X*v.X + v.Y*v.Y + v.Z*v.Z);
-        if (distance > 1e-6f) return v * (1 / distance);
-        distance = 0;
-        return Vector3.Zero;
-    }
+    public SequenceParticleModifier Kind => SequenceParticleModifier.Gravity;
 
     // F9C7E0. Turbulent branches draw even at zero elapsed time and
     // multiply by elapsed *after* adding turbulence to acceleration.
@@ -56,7 +50,7 @@ public readonly record struct SequenceGravityField(SequenceParticleGravity Setti
                     }
                     break;
                 case SequenceGravityType.Spherical:
-                    var radial = Normalize(delta, out float distance);
+                    var radial = SequenceWorld.Normalize(delta, out float distance);
                     if (g.Decay != 0) acceleration *= MathF.Exp(-(distance * g.Decay));
                     // F9CFC2 uses the normalized modifier axis in the
                     // combined branch, despite computing radial distance.
