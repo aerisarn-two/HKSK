@@ -254,7 +254,7 @@ internal sealed record NifScene(string Project, int? Manager, NifScene.Entry[] C
 
     // Stream one independent scene at a time; large managers can have hundreds
     // of controllers and a single failing asset must not erase the other rows.
-    internal static IEnumerable<object> ControllerProbes(string meshes, string directory, bool manager, bool transforms)
+    internal static IEnumerable<object> ControllerProbes(string meshes, string directory, bool manager, bool transforms, bool worlds)
     {
         // Independent context timestamps, including a hold, a seek and
         // a jump well past the end of most controllers.
@@ -262,8 +262,12 @@ internal sealed record NifScene(string Project, int? Manager, NifScene.Entry[] C
         {
             7 => .25f, 8 => .25f, 9 => -.125f, 18 => 35.5f, _ => (i + 1) / 24f
         }).ToArray() : null;
+        uint[]? counters = worlds ? Enumerable.Range(0, 30).Select(i => i switch
+        {
+            7 or 8 => 6u, 9 => 3u, 18 => uint.MaxValue, 19 => 1u, 20 => 0u, _ => (uint)i
+        }).ToArray() : null;
         var plan = new SequenceReplay.Plan(30, WriteBools: true, WriteShaders: true, SceneVisits: true, SceneTimes: times,
-            WriteTransforms: transforms);
+            WriteTransforms: transforms, WorldCounters: counters);
         foreach (var (relative, bytes) in Scenes(directory))
         {
             object? report = null;

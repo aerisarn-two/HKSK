@@ -15,13 +15,22 @@ internal sealed class NifTransformWrites
 
     // EE05FE -> EDFAE0 reads nine consecutive words. SceneLocal uses the
     // transposed row-vector convention shared with SceneBones.
-    private static int[] Raw(SceneLocal local)
+    internal static int[] Raw(SceneLocal local)
     {
         var m = local.Rigid;
         float[] values = [m.M11, m.M21, m.M31, m.M12, m.M22, m.M32, m.M13, m.M23, m.M33,
             m.M41, m.M42, m.M43, local.Scale];
         return Array.ConvertAll(values, BitConverter.SingleToInt32Bits);
     }
+
+    internal static SceneLocal ReadLocal(NifModel model, NifItem node)
+    {
+        var saved = model.GetTransform(node);
+        var rigid = new NIFSharp.NifTransform(saved.Translation, saved.Rotation, 1).ToMatrix();
+        return new(rigid, saved.Scale);
+    }
+
+    internal SceneLocal Resolve(int index, SceneLocal saved) => locals.GetValueOrDefault(index, saved);
 
     internal NifTransformWrites(NifModel model, NifScene scene, NifItem multi)
     {
@@ -52,9 +61,7 @@ internal sealed class NifTransformWrites
         {
             if (locals.ContainsKey(index)) return;
             var node = model.Blocks[index];
-            var saved = model.GetTransform(node);
-            var rigid = new NIFSharp.NifTransform(saved.Translation, saved.Rotation, 1).ToMatrix();
-            locals.Add(index, new(rigid, saved.Scale));
+            locals.Add(index, ReadLocal(model, node));
             flags[index] = SequenceVisibility.FromSaved((SequenceObjectFlags)model.GetUInt(node, "Flags")).Flags;
         }
         foreach (var target in targets)

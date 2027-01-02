@@ -11,19 +11,20 @@ public sealed record SequenceObject(int Id, SequenceObjectKind Kind, SequenceVis
 /// before its owner passes culling to descendants.</summary>
 public delegate void SequenceVisit(SequenceObject owner, int controller, ref SequenceUpdateFlags flags);
 
-/// <summary>EE0930, slot 44. Only the controller and culling portion of the
-/// downward pass; transform and bounding-volume evaluation are separate.</summary>
+public delegate void SequenceWorldVisit(SequenceObject node, SequenceObject? parent, SequenceUpdateFlags flags);
+
+/// <summary>EE0930, slot 44. Downward controller, transform and culling order.</summary>
 public sealed class SequenceHierarchy(SequenceObject root)
 {
     public SequenceUpdateFlags Update(SequenceUpdateFlags flags, SequenceVisit visit,
-        Action<SequenceObject, bool>? enter = null)
+        Action<SequenceObject, bool>? enter = null, SequenceWorldVisit? world = null)
     {
         void Dispatch(SequenceObject owner)
         {
             foreach (int controller in owner.Controllers) visit(owner, controller, ref flags);
         }
 
-        void Walk(SequenceObject node, bool culled)
+        void Walk(SequenceObject node, SequenceObject? parent, bool culled)
         {
             enter?.Invoke(node, culled);
             if (node.Kind == SequenceObjectKind.DamageStage && !node.Visibility.Visible) return;
@@ -32,7 +33,10 @@ public sealed class SequenceHierarchy(SequenceObject root)
                 flags |= SequenceUpdateFlags.ParticlesDeferred;
                 return;
             }
+            // F99A6E prepares particles before EFC6E0; their slot 48 is empty.
+            if (node.Kind == SequenceObjectKind.Particle) world?.Invoke(node, parent, flags);
             if ((flags & SequenceUpdateFlags.Controllers) != 0) Dispatch(node);
+            if (node.Kind != SequenceObjectKind.Particle) world?.Invoke(node, parent, flags);
             switch (node.Kind)
             {
                 case SequenceObjectKind.Node:
@@ -40,7 +44,7 @@ public sealed class SequenceHierarchy(SequenceObject root)
                     // EE252C reads the cull bit *after* the controller chain.
                     culled |= !node.Visibility.Visible;
                     foreach (var child in node.Children)
-                        if (child != null) Walk(child, culled);
+                        if (child != null) Walk(child, node, culled);
                     break;
                 case SequenceObjectKind.Geometry:
                 case SequenceObjectKind.Particle:
@@ -59,7 +63,7 @@ public sealed class SequenceHierarchy(SequenceObject root)
                     throw new NotSupportedException($"Invalid downward pass for {node.Kind}.");
             }
         }
-        Walk(root, false);
+        Walk(root, null, false);
         return flags;
     }
 }

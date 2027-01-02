@@ -791,6 +791,37 @@ one palette miss, 123,750 visits and 122,340 writes over 27,210 frames
 in all 907 runnable scenes. The Scorpion Trap project is missing and
 ShoutImod has no character.
 
+Supply `worldCounters` (one unsigned integer per frame) with `sceneVisits`
+and `writeTransforms` to propagate globals. `worldSource` contains initial
+locals and particle/value-node settings. `worldTrace` records the actual
+update order, current and previous NiTransforms and the stored counter.
+The supplied counter models `+33363F4` independently of `sceneTimes`.
+
+```sh
+dotnet "$sim" --sample-nif-worlds "$meshes" "$models" > worlds.jsonl
+python3 tools/hksim/native_nif_float.py "$exe" --controllers < worlds.jsonl
+dotnet "$sim" --sample-world-history |
+  python3 tools/hksim/native_nif_visits.py "$exe" --history
+```
+
+`EE2526` and `EE0B86` call slot 48 after controllers. `EEBF40` composes
+the current parent and local via `3059A0` or copies the parent on bit 9.
+It snapshots history on an increasing counter, zero or context bit 1.
+`EF5C60` replaces identity history with the newly computed world; the
+one-shot reset at `EEC122` does so regardless of old contents.
+`FD36E0` can then replace orientation on a value node. `F02F60`
+preserves billboard orientation. Particle `F99F40` runs **before**
+controllers; world-space particles retain only the composed scale.
+
+The comparison matched 674,850 world updates over 907 scenes, including
+115,789 with different current and previous words. Five hidden damage
+stages per pass explain the difference from 675,000 downward entries.
+The 352 separate history checks include nonidentity starting rotations,
+near-unit scale, counter wrap, parent copies and forced history resets.
+The fixture starts installed objects at identity (`EE118C`), supplies
+the resolved parent links and omits external transform providers,
+camera-facing changes during rendering and bounding-volume evaluation.
+
 The manager links sequences in storage order (`F4F46B`). `F501F0`
 rejects an already owned pointer. `F52F63` replaces the name lookup
 when another object has the same fixed name. `native_sequence.lookups`

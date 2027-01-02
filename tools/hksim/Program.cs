@@ -9,6 +9,11 @@ var json = new JsonSerializerOptions(JsonSerializerDefaults.Web)
     Converters = { new JsonStringEnumConverter() }
 };
 if (args is ["--verify-native"]) return NativeComparison.Run();
+if (args is ["--sample-world-history"])
+{
+    foreach (var row in NifWorld.Controls()) Console.WriteLine(JsonSerializer.Serialize(row, json));
+    return 0;
+}
 if (args is ["--verify-tagfiles", var tagMeshes])
 {
     NativeTagfileComparison.Run(tagMeshes);
@@ -32,6 +37,8 @@ if (args.Length != 3 && args is not ["--measure-skin" or "--check-bank" or "--pr
     Console.Error.WriteLine("hksim --sample-nif-controllers <extracted meshes> <model directory> > controllers.jsonl");
     Console.Error.WriteLine("hksim --sample-nif-managers <extracted meshes> <model directory> > managers.jsonl");
     Console.Error.WriteLine("hksim --sample-nif-locals <extracted meshes> <model directory> > locals.jsonl");
+    Console.Error.WriteLine("hksim --sample-nif-worlds <extracted meshes> <model directory> > worlds.jsonl");
+    Console.Error.WriteLine("hksim --sample-world-history > history.jsonl");
     Console.Error.WriteLine("hksim --sample-nif-floats <model directory> > floats.jsonl");
     Console.Error.WriteLine("hksim --sample-nif-bools <model directory> > bools.jsonl");
     Console.Error.WriteLine("hksim --sample-nif-points <model directory> > points.jsonl");
@@ -62,10 +69,12 @@ try
             Console.WriteLine(JsonSerializer.Serialize(row, json));
         return 0;
     }
-    if (args is ["--sample-nif-controllers" or "--sample-nif-managers" or "--sample-nif-locals", var controllerMeshes, var controllerDirectory])
+    if (args is ["--sample-nif-controllers" or "--sample-nif-managers" or "--sample-nif-locals" or "--sample-nif-worlds",
+        var controllerMeshes, var controllerDirectory])
     {
         foreach (var row in NifScene.ControllerProbes(controllerMeshes, controllerDirectory,
-            args[0] != "--sample-nif-controllers", args[0] == "--sample-nif-locals"))
+            args[0] != "--sample-nif-controllers", args[0] is "--sample-nif-locals" or "--sample-nif-worlds",
+            args[0] == "--sample-nif-worlds"))
             Console.WriteLine(JsonSerializer.Serialize(row, json));
         return 0;
     }

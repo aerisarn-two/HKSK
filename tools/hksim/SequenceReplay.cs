@@ -22,7 +22,7 @@ internal static class SequenceReplay
         RangeInputs? RangeCloneScratch = null, bool SampleFloats = false, bool BlendFloats = false, bool BlendBools = false,
         bool WriteBools = false, bool BlendPoints = false, bool WriteShaders = false,
         Dictionary<int, SequenceUvBank>? UvBanks = null, bool SceneVisits = false, float[]? SceneTimes = null,
-        bool WriteTransforms = false);
+        bool WriteTransforms = false, uint[]? WorldCounters = null);
     private enum Operation { Open, Missing, Sample, Stop }
     private sealed record FloatSample(int Block, int Controller, string Target, int Index, float? Value);
     private sealed record Call(Operation Operation, string Sequence, float? Time = null, float? Weight = null,
@@ -59,6 +59,8 @@ internal static class SequenceReplay
             throw new InvalidDataException("Controller interpolation requires a NIF.");
         if (plan.WriteTransforms && (!plan.SceneVisits || sceneSource?.TransformModel == null))
             throw new InvalidDataException("Transform writes require a NIF and sceneVisits.");
+        if (plan.WorldCounters is { } counters && (!plan.WriteTransforms || counters.Length != plan.Frames))
+            throw new InvalidDataException("Supply writeTransforms and one world counter per frame.");
         if (plan.SceneVisits && (sceneSource?.Hierarchy == null || !(plan.WriteBools || plan.WriteShaders || plan.WriteTransforms)))
             throw new InvalidDataException("Scene visits require a NIF with a manager and enabled target writes.");
         if (plan.SceneTimes is { } times && (!plan.SceneVisits || times.Length != plan.Frames || times.Any(t => !float.IsFinite(t))))
@@ -98,6 +100,9 @@ internal static class SequenceReplay
             return new(blend, curve, block.Priority);
         }
         var transforms = plan.WriteTransforms ? sceneSource!.CreateTransforms() : null;
+        var world = plan.WorldCounters == null ? null :
+            new NifWorld(sceneSource!.TransformModel!, sceneSource.Hierarchy!, transforms);
+        List<object> worldTrace = [];
         SequenceController Create(NifScene.Entry entry)
         {
             var c = entry.Data.Create(entry.Name, blendFloats ? entry.Floats.Select(Link).ToArray() : null,
@@ -237,8 +242,11 @@ internal static class SequenceReplay
                         targets?.Apply(owner, id, results, ref flags);
                         shaders?.Apply(id, bank, numbers, points);
                     }
+                    uint counter = plan.WorldCounters?[i] ?? 0;
                     var output = hierarchy.Update(SequenceUpdateFlags.Controllers, Dispatch,
-                        (node, hidden) => { if (hidden) culled.Add(node.Id); });
+                        (node, hidden) => { if (hidden) culled.Add(node.Id); },
+                        world == null ? null : (node, parent, flags) => world.Update(node, parent, flags, counter));
+                    if (world != null) worldTrace.Add(world.Finish(i, counter));
                     if (plan.SceneTimes != null && (callsInOrder.Count == 0 || callsInOrder[0] != sceneSource!.Manager))
                         throw new NotSupportedException("Timed manager must be the first root controller.");
                     sceneTrace.Add(new { frame = i, output = (uint)output, calls = callsInOrder, culled });
@@ -285,6 +293,7 @@ internal static class SequenceReplay
                 shaderTargets = sceneSource.ShaderTargets, shaderTrace,
                 hierarchy = sceneSource.Hierarchy?.SourceData, sceneTrace, managerTrace,
                 transformSource = transforms?.Source, transformTrace,
+                worldSource = world?.Source, worldTrace,
                 pointStreams = sceneSource.Controllers.SelectMany(c => c.Points.Select(p => p.Stream(c.Block))),
                 floatStreams = sceneSource.Controllers.SelectMany(c => c.Floats.Where(_ => blendFloats).Select(f => f.Stream(c.Block))),
                 boolStreams = sceneSource.Controllers.SelectMany(c => c.Bools.Select(b => new

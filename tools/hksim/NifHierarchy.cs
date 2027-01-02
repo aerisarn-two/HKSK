@@ -8,6 +8,7 @@ internal sealed class NifHierarchy
     private sealed record Source(int Id, string Type, uint Flags, int[] Controllers,
         int?[] Children, int? Shader, int? Alpha);
     private readonly Dictionary<int, Source> sources = [];
+    private readonly List<int> avObjects = [];
     private readonly SequenceObject root;
 
     internal NifHierarchy(NifModel model)
@@ -45,6 +46,7 @@ internal sealed class NifHierarchy
             var source = new Source(id, block.Name, model.GetUInt(block, "Flags"), [.. chain], children,
                 Link(model.GetRef(block, "Shader Property")), Link(model.GetRef(block, "Alpha Property")));
             sources.Add(id, source);
+            if (kind != Kind.Property) avObjects.Add(id);
             SequenceObject? Resolve(int? key) => key is int k ? Read(model.Blocks[k], depth + 1) : null;
             var node = new SequenceObject(id, kind, SequenceVisibility.FromSaved((SequenceObjectFlags)source.Flags),
                 source.Controllers, children.Select(Resolve).ToArray(), Resolve(source.Shader), Resolve(source.Alpha));
@@ -55,6 +57,7 @@ internal sealed class NifHierarchy
     }
 
     internal object SourceData => new { root = root.Id, objects = sources.Values };
+    internal IReadOnlyList<int> AvObjects => avObjects;
     internal SequenceHierarchy Create() => new(root);
 
     internal HashSet<int> Attached() => sources.Values.SelectMany(o => o.Controllers).ToHashSet();

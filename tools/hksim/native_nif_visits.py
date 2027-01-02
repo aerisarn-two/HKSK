@@ -12,7 +12,8 @@ from native_check import Native, PE
 
 def prepare(native, pe):
     base, u, put = native.base, native.u, native.movement.put
-    for page in (0xee0000, 0xee2000, 0xefc000, 0xf0b000, 0xf99000, 0xfe0000, 0x1570000):
+    for page in (0xee0000, 0xee2000, 0xefc000, 0xf0b000, 0xf99000, 0xfe0000, 0x1570000,
+                 0xeec000, 0xf02000, 0xf03000, 0xfd3000, 0xef1000, 0x1b5c000):
         if any(a <= base+page <= b for a, b, _ in u.mem_regions()):
             continue
         u.mem_map(base+page, 4096, UC_PROT_READ | UC_PROT_EXEC)
@@ -50,6 +51,30 @@ def prepare(native, pe):
                 entries.append([ids[uc.reg_read(x.UC_X86_REG_RCX)], uc.reg_read(x.UC_X86_REG_R8D)])
             u.hook_add(UC_HOOK_CODE, entered, begin=thunk, end=thunk)
 
+    # Keep slot 44's entry thunk and the isolated slot 47. Select the
+    # actual slot 48 independently: several NiNode subclasses override it.
+    world_tables, world_order = {}, []
+    particles = ("NiParticleSystem", "BSStripParticleSystem")
+    for name, table in tables.items():
+        if name.endswith("Property"):
+            continue
+        method = {"NiBillboardNode": 0xf02f60, "BSValueNode": 0xfd36e0, "NiCamera": 0xef1770}.get(
+            name, 0xf99e20 if name in particles else 0xeebf40)
+        assert any(pe.qword(v+48*8) == base+method for v in pe.rtti_vftables(name)), name
+        dest = start+0x3000+len(world_tables)*512
+        u.mem_write(dest, bytes(u.mem_read(table, 400)))
+        put(dest+48*8, "Q", base+method)
+        world_tables[name] = dest
+
+    def composed(uc, address, size, unused):
+        ptr = uc.reg_read(x.UC_X86_REG_RCX)
+        # Object-space particles tail-call EEBF40; count them there.
+        if ptr in ids and (address != base+0xf99f40 or uc.mem_read(ptr+0x192, 1)[0]):
+            world_order.append(ids[ptr])
+
+    for method in (0xeebf40, 0xf02f60, 0xf99f40):
+        u.hook_add(UC_HOOK_CODE, composed, begin=base+method, end=base+method)
+
     pending = {}
 
     def dispatched(uc, address, size, unused):
@@ -75,9 +100,9 @@ def prepare(native, pe):
     for call in (0xee2509, 0xee0b69, 0xef26d9):
         u.hook_add(UC_HOOK_CODE, dispatched, begin=base+call, end=base+call)
         u.hook_add(UC_HOOK_CODE, returned, begin=base+call+6, end=base+call+6)
-    arena = start+0x4000
+    arena = start+0x6000
 
-    def bind(row, live, targets):
+    def bind(row, live, targets, worlds=None):
         objects = row["objects"]
         pointers = {obj["id"]: targets.get(obj["id"], arena+i*512) for i, obj in enumerate(objects)}
         ids.clear()
@@ -115,14 +140,44 @@ def prepare(native, pe):
                 offset = 0x110 if obj["type"] == "NiTriShape" else 0x120
                 put(p+offset, "QQ", pointers.get(obj["alpha"], 0), pointers.get(obj["shader"], 0))
         assert ptr < start+0x800000
-        def update(step, checks=(), time=None):
+        if worlds:
+            by_id = {obj["id"]: obj for obj in objects}
+            parents = {child: obj["id"] for obj in objects for child in obj["children"] if child is not None}
+            assert {s["id"] for s in worlds} == set(parents) | {row["root"]}
+            for item in worlds:
+                index = item["id"]
+                p = pointers[index]
+                kind = by_id[index]["type"]
+                put(p, "Q", world_tables[kind])
+                put(p+48, "Q", pointers.get(parents.get(index), 0))
+                if index in targets and any(u.mem_read(p+72, 52)):
+                    assert u.mem_read(p+72, 52) == struct.pack("<13i", *item["local"])
+                put(p+72, "13i", *item["local"])
+                native.call(0xef5b60, p+0x7c)
+                native.call(0xef5b60, p+0xb0)
+                if kind in particles:
+                    put(p+0x192, "B", item["worldSpace"])
+                if kind == "BSValueNode":
+                    put(p+0x128, "B", item["valueFlags"])
+
+        def update(step, checks=(), time=None, world=None):
             calls.clear()
             entries.clear()
+            world_order.clear()
+            if world:
+                put(base+0x33363f4, "I", world["counter"])
             put(context, "fI", time if time is not None else step.get("frame", .25), step.get("input", 1))
             for check in checks:
                 advance(check)
             native.call(0xee0930, pointers[row["root"]], context, limit=2000000)
             assert not pending, (step.get("frame"), list(pending))
+            if world:
+                assert world_order == [v["id"] for v in world["visits"]], (step["frame"], world_order)
+                for v in world["visits"]:
+                    p = pointers[v["id"]]
+                    got = struct.unpack("<26iI", u.mem_read(p+0x7c, 104)+u.mem_read(p+0x104, 4))
+                    assert got == (*v["current"], *v["previous"], v["stamp"]), (
+                        step["frame"], by_id[v["id"]]["type"], v, got)
             if "entries" in step:
                 assert entries == step["entries"], (row["path"], step["input"], entries, step["entries"])
             else:
@@ -152,9 +207,46 @@ def run(exe, rows):
     print(json.dumps(counts))
 
 
+def history(exe, rows):
+    native = Native(exe)
+    context, _ = prepare(native, PE(exe))
+    u, put = native.u, native.movement.put
+    node, parent = context+0x6000, context+0x6200
+    counts = Counter()
+    for line in rows:
+        row = json.loads(line)
+        mode = row["mode"]
+        method = {"Ordinary": 0xeebf40, "Billboard": 0xf02f60, "BillboardWorldZ": 0xfd36e0,
+                  "WorldSpaceParticle": 0xf99f40}[mode]
+        put(node, "512x")
+        put(node+0x7c, "26i", *row["current"], *row["previous"])
+        put(node+0x104, "I", row["stamp"])
+        put(node+0x128, "B", mode == "BillboardWorldZ")
+        put(node+0x192, "B", mode == "WorldSpaceParticle")
+        for step in row["steps"]:
+            put(native.base+0x33363f4, "I", step["counter"])
+            put(context+4, "I", step["context"])
+            put(node+0xf4, "I", step["flags"])
+            if step["reset"]:
+                put(node+0x109, "B", 0x40)
+            if step["parent"]:
+                put(node+48, "Q", parent)
+                put(parent+0x7c, "13i", *step["parent"])
+            put(node+72, "13i", *step["local"])
+            native.call(method, node, context)
+            assert u.mem_read(node+0x7c, 104) == struct.pack("<26i", *step["current"], *step["previous"]), (mode, step)
+            assert u.mem_read(node+0x104, 4) == struct.pack("<I", step["stamp"])
+            assert bool(u.mem_read(node+0x109, 1)[0] & 0x40) == step["resetPrevious"]
+            counts[mode] += 1
+    assert counts
+    print(json.dumps(counts))
+
+
 if __name__ == "__main__":
     parser = argparse.ArgumentParser(description=__doc__)
     parser.add_argument("exe", type=Path)
+    parser.add_argument("--history", action="store_true", help="read --sample-world-history")
     if not __debug__:
         raise RuntimeError("Run without -O: comparison assertions are required.")
-    run(parser.parse_args().exe, sys.stdin)
+    args = parser.parse_args()
+    (history if args.history else run)(args.exe, sys.stdin)

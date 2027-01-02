@@ -284,9 +284,12 @@ def replay(native, load, traversal, report, cleanup):
                 if uc.reg_read(x.UC_X86_REG_EDI)+1 < struct.unpack("<I", uc.mem_read(manager+108, 4))[0]:
                     counts["tailSwaps"] += 1
         cleanup.callback(u.hook_del, u.hook_add(UC_HOOK_CODE, returned, begin=base+0xf4fe68, end=base+0xf4fe68))
+    worlds = report.get("worldSource")
+    if worlds:
+        assert hierarchy and len(report["worldTrace"]) == len(report["trace"])
     if hierarchy:
         assert len(report["sceneTrace"]) == len(report["trace"])
-        update = bind(hierarchy, live, objects)
+        update = bind(hierarchy, live, objects, worlds)
     if shade:
         assert len(report["shaderTrace"]) == len(report["trace"])
     if visit:
@@ -306,7 +309,12 @@ def replay(native, load, traversal, report, cleanup):
             scene = report["sceneTrace"][frame]
             assert scene["frame"] == frame
             visits.clear()
-            entries, dispatched = update(scene, checks, timed[frame]["time"] if timed else None)
+            world = report["worldTrace"][frame] if worlds else None
+            entries, dispatched = update(scene, checks, timed[frame]["time"] if timed else None, world)
+            if world:
+                assert world["frame"] == frame
+                counts["worlds"] += len(world["visits"])
+                counts["distinctHistory"] += sum(v["current"] != v["previous"] for v in world["visits"])
             counts["entries"] += len(entries)
             counts["controllerCalls"] += len(dispatched)
             counts["inheritedCull"] += len(scene["culled"])
