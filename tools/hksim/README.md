@@ -920,6 +920,33 @@ calls, 570 at the 15-particle limit and 27,553 requested ages. The
 The installed looping emitters have saved nonzero phases; the random
 phase draw for a zero phase (`F9A80C`) is not supplied here.
 
+To check the next stage independently, feed requests to volume emitters:
+
+```sh
+dotnet "$sim" --sample-particle-births |
+  python3 tools/hksim/native_particles.py "$exe"
+```
+
+`SequenceParticleBudget` accumulates the world count (`F05630`) and
+consumes it at `F055E0`. Over budget, the factor is the square of the
+rounded limit/count ratio. `SequenceParticleEmitter` carries the unused
+fraction per emitter (`FA03B0`). Age rejection precedes reservation in
+the system's shared pending range (`FA3E20`); a full range stops the
+request. `EF2CA0` builds 512 direction entries by repeated addition.
+`FC0620` uses the transposed system orientation and reciprocal scale
+to place the emitter object. Position uses the relative scale, velocity
+only the rotation. Box dimensions are XYZ, cylinder dimensions are
+radius/height and sphere uses X as radius.
+
+384 synthetic schedules matched 1,920 calls and 39,753 supplied CRT draws,
+including 1,419 reduced-budget calls. All 4,672 births matched through
+`F999C0` (1,560 box, 1,558 cylinder, 1,554 sphere), including all 16
+combinations of optional color, radius, size and image storage. The test
+supplies already allocated arrays, initial occupancy, global counts,
+worlds and parameters. The callback observes the initial record before
+modifier execution; mesh emission and simulation of surviving particles
+are separate operations.
+
 The manager links sequences in storage order (`F4F46B`). `F501F0`
 rejects an already owned pointer. `F52F63` replaces the name lookup
 when another object has the same fixed name. `native_sequence.lookups`

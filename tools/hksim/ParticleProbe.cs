@@ -1,0 +1,67 @@
+using System.Numerics;
+using HKSK.Simulation;
+using static NifTransformWrites;
+
+internal static class ParticleProbe
+{
+    private static int[] Words(params float[] values) => Array.ConvertAll(values, BitConverter.SingleToInt32Bits);
+
+    internal static IEnumerable<object> Controls()
+    {
+        var rng = new Random(0x4127);
+        foreach (var shape in Enum.GetValues<SequenceVolume>())
+        for (int i = 0; i < 128; i++)
+        {
+            var channels = (SequenceParticleChannels)(i % 16);
+            ushort capacity = (ushort)(i % 4 == 0 ? 2 : 23);
+            ushort active = (ushort)(i % 3);
+            const uint imageCount = 13;
+            var batch = new SequenceParticleBatch(capacity, active, channels, imageCount);
+            var emitter = new SequenceParticleEmitter();
+            var budget = new SequenceParticleBudget();
+            var basis = Matrix4x4.CreateFromYawPitchRoll(.137f * i, .63f, -.34f);
+            basis.Translation = new(-5.3f, .32f, 4.9f);
+            var system = new SceneLocal(basis, .73f);
+            var origin = Matrix4x4.CreateRotationZ(i * .05f);
+            origin.Translation = new(3.2f, -.45f, .7f);
+            SceneLocal? node = i % 5 == 0 ? null : new(origin, i % 3 == 0 ? -1.15f : .45f);
+            var volume = new SequenceEmissionVolume(shape, new(3.25f, 1.31f, .13f),
+                SequenceEmissionVolume.RelativeTo(system, node));
+            var settings = new SequenceBirthSettings(-.8f * i, .93f, -i * .043f, 1.35f,
+                i * .009f, .31f, new(.1f, 1.3f, .9f, .85f), 1.43f, 2.77f, i % 7 == 0 ? -.3f : .66f, .5f, .93f);
+            var s = settings;
+            const float radiusScale = 1.15f;
+            List<object> visits = [];
+            for (int step = 0; step < 5; step++)
+            {
+                ushort[] totals = [(ushort)(i % 17), (ushort)(step * 3)];
+                foreach (ushort total in totals) budget.Add(total);
+                uint limit = step == 2 ? 0u : (uint)(7 + i % 7);
+                var factor = budget.Reset(limit);
+                int[] draws = Enumerable.Range(0, 144).Select(j =>
+                    (i + j) % 17 == 0 ? 32767 : (i + j) % 23 == 0 ? 0 : rng.Next(32768)).ToArray();
+                float[] ages = Enumerable.Range(0, step == 4 ? 0 : 7 + i % 9)
+                    .Select(j => j == 1 ? 1e-6f : j * .074f).ToArray();
+                float time = .75f * step + .215f;
+                int consumed = 0;
+                List<object> particles = [];
+                emitter.Emit(new(time, ages), settings, volume, batch, factor, radiusScale, () => draws[consumed++], p =>
+                {
+                    var v = p.Velocity;
+                    particles.Add(new { p.Index, position = Words(p.Position.X, p.Position.Y, p.Position.Z),
+                        info = Words(v.X, v.Y, v.Z, p.Age, p.LifeSpan, p.Born),
+                        color = p.Color is { } c ? Words(c.X, c.Y, c.Z, c.W) : null,
+                        radius = p.Radius is float r ? BitConverter.SingleToInt32Bits(r) : (int?)null, p.Size, p.Image });
+                });
+                visits.Add(new { totals, limit, factor, draws, consumed, time, ages, emitter.Remainder,
+                    batch.First, batch.Count, particles });
+            }
+            yield return new { shape, i, channels = (int)channels, capacity, active, imageCount, radiusScale,
+                system = Raw(system), node = node is { } n ? Raw(n) : null, relative = Raw(volume.Relative),
+                dimensions = Words(volume.Dimensions.X, volume.Dimensions.Y, volume.Dimensions.Z),
+                settings = Words(s.Speed, s.SpeedVariation, s.Declination, s.DeclinationVariation, s.PlanarAngle,
+                    s.PlanarVariation, s.Color.X, s.Color.Y, s.Color.Z, s.Color.W,
+                    s.Radius, s.RadiusVariation, s.LifeSpan, s.LifeVariation, s.RadiusScale), visits };
+        }
+    }
+}
