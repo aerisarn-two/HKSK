@@ -288,10 +288,11 @@ def resolved_effects(native):
 def graph_steps(native, cues, frames, starts=None, loop=True, rate=1, markers=(), duration=1,
                 seconds=0, mode=0, fraction=0, sync=None, flags=None, capacity=3, reentry=0, tree=None,
                 modifiers=None, nested=None, direct=None, trims=None, enforced=None, ping_pong=None, overlays=None,
-                trace_modes=False, cycle=4, payloads=None, foot_writers=None, horizons=False, powered=None):
+                trace_modes=False, cycle=4, payloads=None, foot_writers=None, horizons=False, powered=None,
+                reference=None):
     """65200 -> 58510. Direct clips or trees with up to six leaves."""
     edges = [(i, (i+1) % cycle, 1, 0, 0, -1, -1, -1, -1, -1) for i in range(4)]
-    if not seconds and not (tree and tree.get("stayOnEntry")):
+    if not seconds and not reference and not (tree and tree.get("stayOnEntry")):
         edges += [(1, 3, 21, 0, 0, -1, -1, -1, -1, -1)]
     tracks = Tracks(native, [IDENTITY]*(4 if overlays else 1))
     probe = None
@@ -445,6 +446,32 @@ def graph_steps(native, cues, frames, starts=None, loop=True, rate=1, markers=()
     if powered:
         from native_drive import wrap_powered
         states = wrap_powered(native, states, *powered)
+    if reference:
+        from native_tracks import REFERENCE
+        from native_tree import blender_node, selector_binding, selector_node
+        pose, group = 0x13b710, 0x13b800
+        put(REFERENCE, "f", 7)
+        put(pose, "Q", native.base+0x19dea60)
+        put(pose+40, "B", 1)
+        states = clips.copy()
+        if reference in ("selector", "changing"):
+            selector_node(native, group, [pose, clips[1], pose])
+            if reference == "changing":
+                from native_blender import bind_reals
+                put(SM + 0x7c, "i", -1)
+                words, _ = bind_reals(put, graph, [group], [[0x58]], 0x13f300)
+                selector_binding(put, 0x13f300, 0, 4)
+        elif reference in ("blend", "syncFirst", "syncLast"):
+            children = [pose, clips[1]] if reference != "syncLast" else [clips[1], pose]
+            blender_node(native, group, children, int(reference != "blend"), [int(c != pose) for c in children])
+            for j, child in enumerate(children):
+                put(group+384+j*128+64, "f", .375 if child == pose else 1)
+        else:
+            assert reference == "direct"
+            group = pose
+        states[1] = group
+        probe = TreePoseJob(native, graph, tracks)
+        probe.clockless = True
     for i, node in enumerate(states):
         put(0x138558 + 128*i, "Q", node)
     graph_nodes(native, graph, [states[0], SM], clips, starts, loop, sync or
@@ -517,6 +544,8 @@ def graph_steps(native, cues, frames, starts=None, loop=True, rate=1, markers=()
         u.hook_del(hook)
     if payloads:
         result["payloads"] = payloads
+    if reference:
+        result["reference"] = reference
     return result | dict(
         cues=cues, frames=frames, starts=starts, loop=loop, rate=rate, markers=markers, duration=duration,
         seconds=seconds, mode=mode, fraction=fraction, sync=sync, flags=flags, capacity=capacity, reentry=reentry,
@@ -747,7 +776,7 @@ def machine_frames(native, graph, clips, frames, starts, seconds, words, tracks,
             put(CONTEXT + 8, "Q", graph)
             n = tracks.visit(SM, .025, 0x133000)
             put(CONTEXT + 8, "Q", 0)
-            assert 0 < n <= len(clips)
+            assert 0 <= n <= len(clips) and (n or getattr(probe, "clockless", False))
             row.append([struct.unpack("<ffff", u.mem_read(OUTPUT + 0x108 + i*32, 16)) for i in range(n)])
             u.mem_write(OUTPUT, saved)
         if starts is None and seconds:
@@ -1156,6 +1185,21 @@ def bound_vectors(native):
             yield graph_steps(native, [(0, 5), (.08, 12), (.37, 18)], frames, [0, .125, .2, 0],
                               loop=loop, seconds=seconds, mode=1, sync=shapes, flags=[2*sync]*4,
                               direct=dict(start=start, initial=values(-1)))
+
+
+def reference_states(native):
+    """Run B05310 in a real generation job between two ordinary clip states."""
+    for path, dt, seconds, mode, interrupt in itertools.product(
+            ("direct", "selector", "changing", "blend", "syncFirst", "syncLast"),
+            (1/30, .0625), (0, .25), (1, 2, 3), (False, True)):
+        if not seconds and (mode != 1 or interrupt):
+            continue
+        events = (2, 5 if interrupt else 12, 23)
+        frames = [([1] if i in events else [], dt) for i in range(34)]
+        if path == "changing":
+            frames = [(events, dt, [[0, 2, 1, 0, 1, 2][i//2 % 6]]) for i, (events, dt) in enumerate(frames)]
+        yield graph_steps(native, [(.16, 40), (.31, 50)], frames, [0, .1, .2, .3],
+                          seconds=seconds, mode=mode, cycle=3, reference=path, trace_modes=True)
 
 
 def graph_vectors(native):

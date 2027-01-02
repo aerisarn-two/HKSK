@@ -407,8 +407,27 @@ This explicitly selects the enabled state's generator and places it under
 a synthetic one-state host. Its own wrappers, nested machines and event
 queues run normally. The parent machine's transitions, listeners, state
 notifications and bindings are absent. The trace labels this scope
-`isolated state generator replay`. Tagged states and references are
+`isolated state generator replay`. Tagged states and linked behaviors are
 rejected in this mode.
+
+Run [vampire-reference.json](cases/vampire-reference.json) on
+`meshes/actors/vampirelord/vampirelord.hkx` to isolate the wrapped
+`hkbReferencePoseGenerator` in `Dual_Cast_State`. Activation writes
+`NotCasting=false`; all 30 steps have a 93-bone pose, no controls and
+no AnimationData entries. The trace reports `start:null` when there is
+no source clip. For a clockless initial state, supply `characterRig` to
+`MachinePlayer` or `BlenderPlayer.FromGenerator`. `B05310` copies the
+character world, emits identity extracted motion and marks the reference
+locals dense. `ADC030` supplies no frequency. There is no synthetic clip
+to advance, seek or send events.
+
+The archive contains four reference pose nodes, including one in
+`actors/dlc02/boarriekling/behaviors/behavior00.hkx`, outside the
+character-selected `BoarProject` graph. Of 428 behavior files, 425
+have a state-machine root. The remaining three are 816-byte LOD files:
+`frostbitespiderbehavior_lod.hkx`, `goatbehavior_lod.hkx` and
+`noncombatidle_lod.hkx`. Each has just a container and a behavior graph
+with null root and data pointers.
 
 Run [jump-crossbow.json](cases/jump-crossbow.json) on
 `meshes/actors/character/defaultmale.hkx`. The selector in `JumpStanding_MG`
@@ -5753,6 +5772,7 @@ in memory for comparisons that use several groups together.
 | 59952 `B1B9C0` → 60076 `B29C00` → 58448 `AD7280` | Pose fade: smooth `3t²−2t³`, linear `t`, linear-to-smooth `t+t²−t³`, smooth-to-linear `2t²−t³`. |
 | `B29D68`, `C444EE` | [Transition flags](native_tracks.py): all eight bit combinations, four curves and four prediction offsets. 128 generated outputs with exact track 0 and 256 playing entries, using supplied sampled clocks. |
 | `BB48A0`, `BB4B70`, `BB4C80`, `BB4940` | [Resident offsets](native_tracks.py): 36 schedules, 432 exact cache states, 864 root tracks and 1,728 valid locals. Includes implicit and nonidentity track maps, sparse output, clamping, same-key holds and one-epsilon ranges. `BB4A30` checks the child list for eight traversal settings. |
+| `B05310`, `ADC030`, `C41730` | [Reference tracks](native_tracks.py): 509 exact locals on nine rigs of 1–127 bones, including word boundaries, dense masks, absolute character frames and identity deltas. [Reference states](native_machine.py): 84 direct, selector and blender schedules, including changing slots, synchronized descriptors in both orders, cuts and interrupted fades. 2,856 exact generated root translations, 130 frames with no control, 3,518 clocks and movement entries, 3,698 clip updates, 2,288 deliveries. Visitor weight error ≤1.2e−7. |
 | `BB4900`, `BB4C12`, `BB4EDC`, `BB5146`, `BBD9D0`, `BB49A7` | [Stock offsets](native_offset.py): 72 schedules on three `weaponadjustment.hkx` bindings, 1,080 cache states, 86,400 exact locals including 1,031 changes. Checks 552 acquisition attempts, 468 lookups, 176 diagnostic branches and 96 releases. Supplied provider decisions, availability and 80-bone poses; skips diagnostic formatting. |
 | `AF2940`, `B01210`, `B00F90`, `B00F6F` | [String and rejected guards](native_machine.py): 88 schedules, 440 snapshots of state, time, effects, notifications and sync word. Six strings with a null game callback and five rejected expressions, including the Troll stagger condition. Local and wildcard priority fallback, condition bypass, cuts and fades. |
 | 59954 `B1BA30` → 59960 `B1BAB0`; 59530 `B01E50` | Effect and blender call 60046 `B26820`. The effect supplies linear progress for synchronization. |

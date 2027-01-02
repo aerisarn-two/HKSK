@@ -244,6 +244,7 @@ public sealed partial class BlenderPlayer
     {
         public readonly BlenderBindings? Bindings = bindings;
         public hkbGenerator? Saved;
+        public bool ReferencePose => Saved is hkbReferencePoseGenerator;
         public hkbGenerator? SharedKey;
         public hkbManualSelectorGenerator? Selector;
         public MachineArm? CachedArm;
@@ -279,6 +280,7 @@ public sealed partial class BlenderPlayer
 
         public void Validate(bool needsSync)
         {
+            if (ReferencePose) return;
             if ((needsSync || master >= 0 || Synchronized) && Matching != null)
                 throw new NotSupportedException($"Expected an independent pose matcher: {Name}.");
             if (needsSync || Synchronized || master >= 0)
@@ -309,6 +311,7 @@ public sealed partial class BlenderPlayer
 
         public void Resolve()
         {
+            if (ReferencePose) return;
             if (CreateOffset != null)
             {
                 Offset ??= CreateOffset();
@@ -345,6 +348,7 @@ public sealed partial class BlenderPlayer
 
         public void ResolveHint()
         {
+            if (ReferencePose) return;
             // B0242C: only the last *descriptor* can be the subtrahend.
             // Zero-weight keep-active arms still count as active records.
             int normals = Slots.Count(i => !Children[i].Additive);
@@ -560,7 +564,7 @@ public sealed partial class BlenderPlayer
 
     internal static bool IsTree(hkbGenerator? node) =>
         node is hkbManualSelectorGenerator or hkbBlenderGenerator or BSCyclicBlendTransitionGenerator or
-            BSBoneSwitchGenerator or BSOffsetAnimationGenerator;
+            BSBoneSwitchGenerator or BSOffsetAnimationGenerator or hkbReferencePoseGenerator;
 
     internal static bool TransfersMachine(BlenderPlayer old, hkbGenerator next) =>
         !ReferenceEquals(old.SavedRoot, next) && next is hkbBlenderGenerator to && ActiveGenerators.FixedSlots(to) &&
@@ -599,14 +603,16 @@ public sealed partial class BlenderPlayer
 
     public static BlenderPlayer FromGenerator(hkbGenerator root, Variables variables,
         Func<hkbClipGenerator, MotionClip> resolve, RagdollInput? ragdoll = null, Properties? properties = null,
-        Func<hkbClipGenerator, OffsetBinding>? offsetBinding = null) =>
-        FromState(root, variables, resolve, ragdoll, null, null, properties: properties, offsetBinding: offsetBinding);
+        Func<hkbClipGenerator, OffsetBinding>? offsetBinding = null, Skeleton? characterRig = null) =>
+        FromState(root, variables, resolve, ragdoll, null, null, properties: properties, offsetBinding: offsetBinding,
+            characterRig: characterRig);
 
     internal static BlenderPlayer FromState(hkbGenerator root, Variables variables,
         Func<hkbClipGenerator, MotionClip> resolve, RagdollInput? ragdoll,
         NestedMachine.Factory? create, int? entry,
         Func<hkbModifierGenerator, Skeleton, StateModifiers>? modifiers = null, MotionPlayer? owner = null,
-        Properties? properties = null, BehaviorLinks? links = null, Func<hkbClipGenerator, OffsetBinding>? offsetBinding = null)
+        Properties? properties = null, BehaviorLinks? links = null, Func<hkbClipGenerator, OffsetBinding>? offsetBinding = null,
+        Skeleton? characterRig = null)
     {
         if (!IsTree(root))
             throw new NotSupportedException($"Unsupported live tree root: {root.m_name}.");
@@ -647,6 +653,13 @@ public sealed partial class BlenderPlayer
             // file. The child machine takes its own scope on activation.
             if (node is hkbBehaviorReferenceGenerator reference && create != null)
                 return Visit(BehaviorLinks.Generator(reference, links), parent, slot);
+            if (node is hkbReferencePoseGenerator)
+            {
+                var pose = new Branch(--group, node.m_name, BlenderFlags.None, -1, 0, 0, new(0, 0, [], []), null)
+                    { Saved = node };
+                controls?.Add(node, pose);
+                return pose;
+            }
             if (node is hkbModifierGenerator wrapper && modifiers != null)
             {
                 var target = ActiveGenerators.Unwrap(wrapper);
@@ -861,7 +874,7 @@ public sealed partial class BlenderPlayer
             manual.m_generators.Contains(targetMachine!) && !manual.m_generators.Any(g => ActiveGenerators.OverlayBasis(g) != null) &&
             targetMachine!.m_states.Any(s =>
                 s.m_generator is hkbClipGenerator or hkbManualSelectorGenerator && seen.Contains(s.m_generator));
-        return new(top, modifiers, machines.ToArray(), owner, transfer, directional)
+        return new(top, modifiers, machines.ToArray(), owner, transfer, directional, characterRig ?? owner?.Rig)
         {
             SavedRoot = root,
             NestedArm = machines.Find(a => ReferenceEquals(a.Saved, targetMachine))
@@ -869,7 +882,8 @@ public sealed partial class BlenderPlayer
     }
 
     private BlenderPlayer(Branch root, Func<hkbModifierGenerator, Skeleton, StateModifiers>? modifiers = null,
-        MachineArm[]? machineArms = null, MotionPlayer? owner = null, bool transfersControls = false, bool directional = false)
+        MachineArm[]? machineArms = null, MotionPlayer? owner = null, bool transfersControls = false, bool directional = false,
+        Skeleton? characterRig = null)
     {
         this.root = root;
         bool hasCyclic = false;
@@ -927,7 +941,8 @@ public sealed partial class BlenderPlayer
             // the first actual activation, which need not be the first slot.
             List<BlenderOperation> order = [];
             Reconcile(order, null, null);
-            rig = Machines[0].Player.Rig;
+            rig = Machines.FirstOrDefault()?.Player.Rig ?? characterRig ??
+                throw new NotSupportedException("A clockless selector requires the character rig.");
             reference = rig.Bones.Select(b => b.ReferencePose).ToArray();
             Current = Publish(0, order, []);
             return;
@@ -940,7 +955,8 @@ public sealed partial class BlenderPlayer
             if (root.Switch) arms[1].BorrowSwitchTarget(arms[0].Live!);
             rig = arms[0].Live!.Player.Rig;
         }
-        else rig = leaves[0].Clip.Rig;
+        else rig = leaves.FirstOrDefault()?.Clip.Rig ?? characterRig ??
+            throw new NotSupportedException("A reference pose requires the character rig.");
         if (leaves.Any(c => c.Clip.Rig != rig) || leaves.Select(c => c.Clip).Distinct().Count() != leaves.Length)
             throw new ArgumentException("Expected distinct clips on a common rig.");
         reference = rig.Bones.Select(b => b.ReferencePose).ToArray();
@@ -1407,10 +1423,17 @@ public sealed partial class BlenderPlayer
     // Rebuild only track 0, with the single-slot bypass in GeneratorBlend.Generate.
     internal (BoneTransform World, BoneTransform Extracted) WrapperRoot(BoneTransform character)
     {
+        if (root.ReferencePose) return (character, BoneTransform.Identity);
         GeneratorBlend.Sum sum = default;
         var extracted = Current.Pose.Extracted!.Value;
         foreach (int i in root.Slots)
         {
+            if (root.Children[i] is Branch { ReferencePose: true })
+            {
+                if (root.Slots.Length == 1) return (character, extracted);
+                if (root.Weights[i] > 1.1920929e-7f) sum.Add(character, root.Weights[i] * root.Inputs.WorldWeights[i]);
+                continue;
+            }
             if (root.Children[i] is not Leaf leaf || leaf.Clip.Additive)
                 throw new NotSupportedException("Expected normal clip arms for a wrapper blender.");
             float w = root.Inputs.WorldWeights[i];
@@ -1453,6 +1476,10 @@ public sealed partial class BlenderPlayer
             return (new(frame.WorldFromIdentity!.Value, frame.Extracted!.Value, frame.Local, Valid: frame.Valid), player.LastDelta);
         }
         var b = (Branch)node;
+        // B05310 copies every local and sets all validity bits, including
+        // the dense bit. Modifiers must never edit the rig's reference array.
+        if (b.ReferencePose)
+            return (new(BoneTransform.Identity, BoneTransform.Identity, reference.ToArray()), BoneTransform.Identity);
         if (b.Switch)
         {
             var basis = Generate(b.Children[0], weight, weights, clocks, generateModifiers);
@@ -1641,7 +1668,8 @@ public sealed partial class BlenderPlayer
             node.Copy(order);
             if (node is Branch b)
             {
-                order.Add(new(b.Selector != null ? BlenderAction.Select : BlenderAction.Blend, b.Index, b.Step));
+                if (!b.ReferencePose)
+                    order.Add(new(b.Selector != null ? BlenderAction.Select : BlenderAction.Blend, b.Index, b.Step));
                 b.UpdateMatch(entering: false);
                 b.Resolve();
                 b.Modifiers?.Run(ModifierPass.Update, node.Suppressed);

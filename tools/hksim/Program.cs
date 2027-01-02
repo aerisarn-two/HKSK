@@ -262,7 +262,10 @@ try
         return fade;
     }
     var changes = plan.Changes.Select(c => new { c.Frame, c.To, c.Slot, c.TargetState, Fade = Resolve(c) }).ToArray();
-    var first = savedBlender != null || machine != null ? clips.Values.First() : clips[plan.Mix?.Leaves().First().Clip ?? plan.Initial];
+    // A reference pose can start the graph without any playing control.
+    var source = savedBlender != null || machine != null ? clips.Values.FirstOrDefault() :
+        clips[plan.Mix?.Leaves().First().Clip ?? plan.Initial];
+    MotionClip Source() => source ?? throw new InvalidDataException("A directed phase requires a source clip.");
     bool nativeClocks = plan.NativeClocks ?? (plan.Blend == null && (changes.Length == 0 || plan.Agent != null || slotChanges));
     if (nativeClocks && plan.Blend != null)
         throw new NotSupportedException("Continuous blend playback requires analytical clocks.");
@@ -338,11 +341,11 @@ try
     if (plan.Blend != null && (changes.Length != 0 || plan.Phases != 1))
         throw new InvalidDataException("Use one phase and no changes with a continuous blender.");
     if (plan.DestinationPhases > 1 && (changes.Length != 1 || changes[0].Fade == null ||
-        !clips[changes[0].To].Loop || changes[0].To == first.Name ||
+        !clips[changes[0].To].Loop || changes[0].To == Source().Name ||
         (plan.Compare.Length == 0 ? changes[0].Fade!.Timing != Timing.Independent :
             plan.Compare.Any(t => t != Timing.Independent))))
         throw new InvalidDataException("Destination phase sweep requires one independent fade to another loop.");
-    if (plan.Phases > 1 && !first.Loop) throw new InvalidDataException("Expected a cyclic source for phase sweep.");
+    if (plan.Phases > 1 && !Source().Loop) throw new InvalidDataException("Expected a cyclic source for phase sweep.");
     var runs = new List<object>();
     var trace = new List<object>();
     bool matched = false;
@@ -350,7 +353,7 @@ try
     IEnumerable<string[]?> Selections(Timing? t)
     {
         if (plan.ScanMarkers && t == Timing.Markers)
-            return PhaseMap.CompatibleSubsets(first, clips[changes[0].To]);
+            return PhaseMap.CompatibleSubsets(Source(), clips[changes[0].To]);
         return [null];
     }
     foreach (var timing in plan.Compare.Length == 0 ? new Timing?[] { null } : plan.Compare.Cast<Timing?>())
@@ -359,19 +362,19 @@ try
     for (int target = 0; target < plan.DestinationPhases; target++)
     {
         static double Phase(MotionClip c, int i, int count) => c.CropStart + i * (double)c.PlayDuration / count;
-        double? initialTime = plan.Phases == 1 ? plan.InitialTime : Phase(first, phase, plan.Phases);
-        double start = initialTime ?? (nativeClocks && (first.Cropped || first.EnforcedDuration != 0 || first.Rate < 0 || first.PingPong != PingPongMode.Off)
-            ? new ClipClock(first).Local : first.Start);
+        double? initialTime = plan.Phases == 1 ? plan.InitialTime : Phase(Source(), phase, plan.Phases);
+        double? start = source == null ? null : initialTime ?? (nativeClocks && (source.Cropped || source.EnforcedDuration != 0 ||
+            source.Rate < 0 || source.PingPong != PingPongMode.Off) ? new ClipClock(source).Local : source.Start);
         double? entry = plan.DestinationPhases == 1 ? null : Phase(clips[changes[0].To], target, plan.DestinationPhases);
         MotionPlayer Slot(MotionClip c) => MotionPlayer.ForMixer(c, nativeClocks: nativeClocks,
             capacity: capacity, defaultEvents: coverage.defaultEvents, machineClock: changes.Any(change => change.Slot == c.Name));
         var player = machine != null || livePlayback ? null : plan.Blend is { } mix
-            ? MotionPlayer.Blend(first, clips[mix.Other], mix.Weight, timing ?? mix.Timing, mix.Master)
-            : plan.Mix != null ? Slot(first)
-            : new MotionPlayer(first, initialTime, capacity, nativeClocks)
+            ? MotionPlayer.Blend(Source(), clips[mix.Other], mix.Weight, timing ?? mix.Timing, mix.Master)
+            : plan.Mix != null ? Slot(Source())
+            : new MotionPlayer(Source(), initialTime, capacity, nativeClocks)
                 { DefaultEvents = coverage.defaultEvents };
         var players = new Dictionary<string, MotionPlayer>();
-        if (player != null) players.Add(first.Name, player);
+        if (player != null) players.Add(Source().Name, player);
         MotionMixer? mixer = null;
         MotionMixer Build(MixPlan mixPlan)
         {

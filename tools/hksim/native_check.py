@@ -287,6 +287,7 @@ class Native:
             (0x1a03548, "BSCyclicBlendTransitionGenerator", 0xbb42e0, 0xbb4400),
             (0x1a03348, "BSBoneSwitchGenerator", 0xbb35e0, 0xadc030),
             (0x1a038e8, "BSOffsetAnimationGenerator", 0xbb4c80, 0xbb4d60),
+            (0x19dea60, "hkbReferencePoseGenerator", 0xb05310, 0xadc030),
         ):
             if base + table not in pe.rtti_vftables(tag):
                 raise ValueError(tag)
@@ -1458,7 +1459,7 @@ def collect(native, args, output):
             stream.seek(0)
             subprocess.run(["dotnet", str(args.dll), "--verify-splines"], check=True, stdin=stream)
         result["stock"] = stock(native, args.stock)
-    from native_machine import (vectors as machines, graph_vectors, tree_machine_vectors, synchronized_returns,
+    from native_machine import (vectors as machines, graph_vectors, reference_states, tree_machine_vectors, synchronized_returns,
                                 wrapped_clip_returns, bound_vectors, trimmed_vectors, enforced_vectors)
     result["machines"] = list(machines(native))
     from native_machine import condition_vectors
@@ -1806,6 +1807,7 @@ def collect(native, args, output):
     from native_machine import notification_vectors
     result["machineNotifications"] = list(notification_vectors(native))
     result["graphs"] = list(graph_vectors(native))
+    result["referenceStates"] = list(reference_states(native))
     result["graphs"].extend(bound_vectors(native))
     from native_machine import duration_vectors, deadline_vectors, fraction_vectors, tree_fractions, clip_returns
     result["clipReturns"] = list(clip_returns(native))

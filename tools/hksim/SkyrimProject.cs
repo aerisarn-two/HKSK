@@ -188,7 +188,8 @@ internal sealed class SkyrimProject
             speeds: speeds, ragdoll: ragdoll, ragdollBoneCount: bones, ragdollBodyMap: bodyMap,
             castFootRay: castFootRay, footAxes: FootAxes.FromCharacter(project.Character.Data), links: links,
             modelUp: new(upAxis.X, upAxis.Y, upAxis.Z), activation: activation,
-            footCloneScratch: footCloneScratch == null ? null : _ => new(footCloneScratch), limbScene: limbScene), variables);
+            footCloneScratch: footCloneScratch == null ? null : _ => new(footCloneScratch), limbScene: limbScene,
+            characterRig: Rig), variables);
     }
 
     public Fade Effect(string name)
@@ -203,11 +204,12 @@ internal sealed class SkyrimProject
         Dictionary<string, MotionClip> clips, RagdollInput? ragdoll = null)
     {
         var root = nodes.OfType<hkbGenerator>().Single(b =>
-            b is hkbBlenderGenerator or hkbManualSelectorGenerator or BSCyclicBlendTransitionGenerator or BSBoneSwitchGenerator &&
+            b is hkbBlenderGenerator or hkbManualSelectorGenerator or BSCyclicBlendTransitionGenerator or BSBoneSwitchGenerator
+                or hkbReferencePoseGenerator &&
             b.m_name == name);
         var variables = InitialWords(initial);
         var player = BlenderPlayer.FromGenerator(root, variables, g => DirectClip(g, clips, liveInputs: true),
-            ragdoll, Properties.Of(project.Character!.Data));
+            ragdoll, Properties.Of(project.Character!.Data), characterRig: Rig);
         return (player, variables);
     }
 

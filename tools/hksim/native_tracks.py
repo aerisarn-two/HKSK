@@ -549,6 +549,27 @@ def root_flags(native):
         yield dict(source=source, layers=[dict(dest=dest, result=result, **options)], stack=stack)
 
 
+def reference_tracks(native):
+    """B05310 copies the character's reference locals and current world frame."""
+    for n in (1, 31, 32, 33, 63, 64, 65, 93, 127):
+        ref = [transform(.1*i, -.03*i, i % 3, 1 if i % 2 else -1) for i in range(n)]
+        t = Tracks(native, ref)
+        world = [n, -5, .25, 0, 0, 0, 1, 0, 1.25, 1.25, 1.25, 0]
+        t.put(REFERENCE-48, "12f", *world)
+        t.put(NODE, "Q", native.base+0x19dea60)
+        output = 0x13b000
+        t.output(output)
+        for i in range(3):
+            t.put(output+40+16*i, "f", 0)
+        native.call(0xb05310, NODE, CONTEXT, 0, output)
+        for i in range(3):
+            assert struct.unpack("<f", t.u.mem_read(output+40+16*i, 4)) == (1,)
+        # A dense pose must set the extra bit even at a word boundary.
+        mask = t.u.mem_read(output+176+n*48, 4*(1+n//32))
+        assert all(b == 255 for b in mask)
+        yield dict(reference=ref, character=world, tracks=t.result(output)["tracks"])
+
+
 def long_masks(native):
     """Compare B01DF0 with and without saved weights beyond the pose."""
     for n, types, threshold in itertools.product((1, 4, 31, 32, 52), ("N", "NNN", "NA", "NS"), (0, .85)):
@@ -666,7 +687,7 @@ def track_vectors(native):
                   for flags in (0, 1, 2, 4) for offset in (-.05, 0, .1, .6))
     masks = [Tracks(native, [IDENTITY]).event_mask(mode, project, same)
              for mode in range(4) for project in range(4) for same in (False, True)]
-    return dict(weights=weights, blends=blends, longMasks=list(long_masks(native)),
+    return dict(weights=weights, blends=blends, longMasks=list(long_masks(native)), referenceTracks=list(reference_tracks(native)),
                 transitions=transitions, clips=clips, caches=caches,
                 stacks=stacks, eventMasks=masks, rootFlags=list(root_flags(native)), offsets=list(offset_vectors(native)),
                 reentries=reentries,

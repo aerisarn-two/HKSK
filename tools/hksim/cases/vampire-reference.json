@@ -1,0 +1,12 @@
+{
+  "cache": "meshes/animationdatasinglefile.txt",
+  "machine": "MLh_ReadyCast_Behavior",
+  "isolateStateGenerator": 1,
+  "initial": "Dual_Cast_MG",
+  "frames": 30,
+  "hz": 30,
+  "events": {},
+  "agent": {},
+  "changes": [],
+  "trace": true
+}

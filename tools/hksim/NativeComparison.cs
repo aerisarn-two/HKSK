@@ -438,6 +438,27 @@ internal static class NativeComparison
             }
             var variables = Variables.Empty;
             hkbGenerator[] states = nodes;
+            bool referenceState = test.TryGetProperty("reference", out var referencePath);
+            if (referenceState)
+            {
+                var pose = new hkbReferencePoseGenerator { m_name = "reference" };
+                var variant = referencePath.GetString();
+                if (variant == "changing") variables = Variables.Of(("slot", 0f));
+                hkbBlenderGeneratorChild rest = new() { m_generator = pose, m_weight = .375f };
+                hkbBlenderGeneratorChild playing = new() { m_generator = nodes[1], m_weight = 1, m_worldFromModelWeight = 1 };
+                states = [.. nodes];
+                states[1] = variant switch
+                {
+                    "direct" => pose,
+                    "selector" or "changing" => new hkbManualSelectorGenerator { m_generators = [pose, nodes[1], pose],
+                        m_variableBindingSet = variant != "changing" ? null : new() { m_indexOfBindingToEnable = -1,
+                            m_bindings = [new() { m_memberPath = "selectedGeneratorIndex", m_bitIndex = -1 }] } },
+                    "blend" or "syncFirst" or "syncLast" => new hkbBlenderGenerator { m_indexOfSyncMasterChild = -1,
+                        m_flags = (short)(variant == "blend" ? BlenderFlags.None : BlenderFlags.Synchronize),
+                        m_children = variant == "syncLast" ? [playing, rest] : [rest, playing] },
+                    _ => throw new InvalidDataException("Unknown reference pose path.")
+                };
+            }
             bool controlled = bound && direct.TryGetProperty("controlled", out _);
             if (bound)
                 variables = Variables.Of(direct.GetProperty("initial").EnumerateArray()
@@ -892,7 +913,7 @@ internal static class NativeComparison
             {
                 int index = Array.FindIndex(nodes, n => ReferenceEquals(n, node));
                 float duration = synchronized ? sync[index][0].GetSingle() : test.GetProperty("duration").GetSingle();
-                var pose = parallel || machineWrapper || reparent || sharedOverlay || syncReturn || clipReturn ?
+                var pose = parallel || machineWrapper || reparent || sharedOverlay || syncReturn || clipReturn || referenceState ?
                     new BoneTransform(index * Vector3.UnitX, Quaternion.Identity, Vector3.One) :
                     damping && trees && index % 2 == 1
                     ? new BoneTransform(Vector3.UnitX, Quaternion.Identity, Vector3.One) : BoneTransform.Identity;
@@ -1795,7 +1816,7 @@ internal static class NativeComparison
                     if (back.m_fromNestedStateId >= 0) back.m_flags |= 4096;
                 }
             }
-            else if (seconds == 0 && !(trees && tree.TryGetProperty("stayOnEntry", out var stay) && stay.GetBoolean()))
+            else if (seconds == 0 && !referenceState && !(trees && tree.TryGetProperty("stayOnEntry", out var stay) && stay.GetBoolean()))
                 graph.m_states[1].m_transitions!.m_transitions.Add(new() { m_eventId = 21, m_toStateId = 3 });
             bool notifications = test.TryGetProperty("payloads", out var payloads);
             if (notifications) InstallPayloads(graph, payloads);
@@ -1858,7 +1879,7 @@ internal static class NativeComparison
                 {
                     for (int j = 6; j < variables.Count; j++) variables.Set(j, frame[2][j-6].GetSingle());
                 }
-                else if (bound || trees && !scalar && !parallel)
+                else if (referenceState || bound || trees && !scalar && !parallel)
                     for (int j = 0; j < variables.Count && j != armOutput; j++) variables.Set(j, frame[2][j].GetSingle());
                 else if (speed || interp || timeStep)
                 {
@@ -2708,7 +2729,9 @@ internal static class NativeComparison
                         check("65198 synchronized return", result.Pose.Local[0].Translation.X, row[14].GetSingle(), 0);
                     if (clipReturn)
                         check("65198 wrapped clip return", result.Pose.Local[0].Translation.X, row[14][6].GetSingle(), 0);
-                    string label = clipReturn ? "wrapped clip return" : syncReturn ? "synchronized return" :
+                    if (referenceState)
+                        check("B05310 reference output", result.Pose.Local[0].Translation.X, row[14].GetSingle(), 0);
+                    string label = referenceState ? "reference state" : clipReturn ? "wrapped clip return" : syncReturn ? "synchronized return" :
                         cycle < 4 ? "returning clip" : returning ? "returning tree" : trees && tree.TryGetProperty("sharedGroup", out _) ? "shared group" :
                         trees && tree.TryGetProperty("sharedLeaf", out _) ? "shared arm" :
                         trees && tree.TryGetProperty("dormant", out _) ? "dormant arm" :
@@ -15289,6 +15312,9 @@ internal static class NativeComparison
         Graphs(data.GetProperty("switchMachines"), rig, Check);
         Graphs(data.GetProperty("wrappedSwitches"), rig, Check);
         Graphs(data.GetProperty("switchClips"), rig, Check);
+        Graphs(data.GetProperty("referenceStates"), new Skeleton { Name = "reference",
+            Bones = [new Bone("root", -1, new(7 * Vector3.UnitX, Quaternion.Identity, Vector3.One))] }, Check);
+        ReferenceTracks(data.GetProperty("referenceTracks"), Check);
         Graphs(data.GetProperty("commonChildren"), rig, Check);
         Graphs(data.GetProperty("commonExits"), rig, Check);
         Graphs(data.GetProperty("commonPairs"), rig, Check);
@@ -16563,8 +16589,40 @@ internal static class NativeComparison
         Console.WriteLine($"PE {data.GetProperty("sha256")}");
         foreach (var (key, stat) in stats)
             Console.WriteLine($"{key}: {stat.Count} comparisons, peak error {stat.Peak:G6}");
-        return stats.Count == (stock ? 1322 : 1299) && stats.All(s => s.Value.Count > 0 &&
+        return stats.Count == (stock ? 1327 : 1304) && stats.All(s => s.Value.Count > 0 &&
             s.Value.Peak < (s.Key == "composed clocks" ? 1e-5 : 2e-6)) ? 0 : 1;
+    }
+
+    private static void ReferenceTracks(JsonElement cases, Action<string, double, double, double> check)
+    {
+        foreach (var test in cases.EnumerateArray())
+        {
+            var rig = new Skeleton { Name = "reference", Bones = test.GetProperty("reference").EnumerateArray()
+                .Select((t, i) => new Bone(i.ToString(), i - 1, Read(t))).ToArray() };
+            var rest = new hkbReferencePoseGenerator { m_name = "rest" };
+            var machine = new hkbStateMachine
+            {
+                m_maxSimultaneousTransitions = 1, m_syncVariableIndex = -1,
+                m_returnToPreviousStateEventId = -1, m_randomTransitionEventId = -1,
+                m_transitionToNextHigherStateEventId = -1, m_transitionToNextLowerStateEventId = -1,
+                m_eventToSendWhenStateOrTransitionChanges = new() { m_id = -1 },
+                m_states = [new() { m_generator = rest, m_enable = true }]
+            };
+            MotionClip Unexpected(hkbClipGenerator _) => throw new InvalidDataException("Reference pose loaded a clip.");
+            var raw = BlenderPlayer.FromGenerator(rest, Variables.Empty, Unexpected, characterRig: rig).Current.Pose;
+            var player = new MachinePlayer(machine, Variables.Empty, Unexpected, int.Parse, characterRig: rig);
+            var manager = new GraphManager(new GraphBinding(player, []));
+            var result = manager.Step(0, new GraphInput(new(1f / 30, Vector3.Zero, 80, Force: true),
+                Read(test.GetProperty("character"))));
+            var publication = result.Publications[0];
+            var tracks = test.GetProperty("tracks").EnumerateArray().Select(Read).ToArray();
+            if (!raw.Dense || !raw.Local.SequenceEqual(tracks.Skip(2)) ||
+                publication.BufferedRoot != (tracks[0], tracks[1]) || player.ActiveClocks.Any() ||
+                player.Collect(0).Length != 0 || !publication.BufferedLocals.Span.SequenceEqual(player.Snapshot().Local))
+                throw new InvalidDataException($"Reference pose mismatch on {rig.Count} bones.");
+            for (int i = 0; i < rig.Count; i++)
+                check("B05310 dense reference", raw.Local[i].Translation.X, tracks[2+i].Translation.X, 0);
+        }
     }
 
     private static void StockOffsets(JsonElement cases, Action<string, double, double, double> check)
