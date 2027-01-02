@@ -1197,6 +1197,22 @@ interleaved forces. The installed probe gained 128 systems in 63 scenes.
 Native replay matched 3,288 drag calls and 531 disabled slots; 69 gravity
 calls also used strengths different from the saved words.
 
+### Particle bomb forces
+
+```sh
+dotnet "$sim" --sample-particle-bomb |
+  python3 tools/hksim/native_particles.py "$exe"
+```
+
+`FA71B0` skips particles unless the timestamp increased. With either
+decay mode it tests full distance against the cutoff, then computes
+attenuation using spherical, cylindrical or planar distance. The
+unlinked case uses zero origin and the saved axis without normalization.
+The control matched 68,074 active rows across all nine symmetry/decay
+combinations. The installed probe added 20 systems in 15 scenes, with
+169 bomb calls and 2,524 active rows. Installed cases use spherical and
+planar symmetry; cylindrical and unlinked cases are synthetic.
+
 The manager links sequences in storage order (`F4F46B`). `F501F0`
 rejects an already owned pointer. `F52F63` replaces the name lookup
 when another object has the same fixed name. `native_sequence.lookups`

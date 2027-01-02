@@ -26,6 +26,9 @@ internal static class ParticleProbe
     internal static int[] DragSettings(SequenceParticleDrag d) =>
         Words(d.Axis.X, d.Axis.Y, d.Axis.Z, d.Percentage, d.Range, d.Falloff);
 
+    internal static object BombSettings(SequenceParticleBomb b) => new { decay = (int)b.DecayType,
+        symmetry = (int)b.Symmetry, values = Words(b.Axis.X, b.Axis.Y, b.Axis.Z, b.Decay, b.DeltaV) };
+
     internal static int[] Settings(SequenceBirthSettings s) =>
         Words(s.Speed, s.SpeedVariation, s.Declination, s.DeclinationVariation, s.PlanarAngle,
             s.PlanarVariation, s.Color.X, s.Color.Y, s.Color.Z, s.Color.W,
@@ -48,7 +51,7 @@ internal static class ParticleProbe
             radius = p.Radius is float r ? BitConverter.SingleToInt32Bits(r) : (int?)null, p.Size, p.Image };
     }
 
-    internal enum Schedule { Life, Feedback, Rotation, Atlas, Gravity, Drag }
+    internal enum Schedule { Life, Feedback, Rotation, Atlas, Gravity, Drag, Bomb }
 
     internal static IEnumerable<object> Life(Schedule schedule)
     {
@@ -112,7 +115,7 @@ internal static class ParticleProbe
             var system = identity;
             List<ISequenceParticleForce> forces = [];
             List<object> sources = [];
-            if (schedule is Schedule.Gravity or Schedule.Drag)
+            if (schedule is Schedule.Gravity or Schedule.Drag or Schedule.Bomb)
             {
                 static SceneLocal Transform(float a, float scale)
                 {
@@ -131,19 +134,27 @@ internal static class ParticleProbe
                         (mode & 2) != 0 ? .013f : 0, j == 1 ? -37.65f : 13.15f,
                         (mode & 1) != 0 ? SequenceGravityType.Spherical : SequenceGravityType.Planar,
                         (mode & 4) != 0 ? .13f : 0, .9f, (mode & 8) != 0);
-                    var kind = schedule == Schedule.Drag && j != 1 ? Drag : Gravity;
+                    var kind = schedule == Schedule.Bomb ? Bomb : schedule == Schedule.Drag && j != 1 ? Drag : Gravity;
                     if (kind == Gravity)
                     {
                         forces.Add(g.Resolve(system, world, local));
                         sources.Add(new { world = Raw(world), local = Raw(local), settings = GravitySettings(g) });
                     }
-                    else
+                    else if (kind == Drag)
                     {
                         SequenceParticleDrag drag = new(new(.3f, -.71f, 1.2f),
                             new float[] { 0, -.2f, .045f, .91f, 2.45f }[mode % 5],
                             new float[] { 0, 2, 14, float.MaxValue }[mode % 4], mode % 6 == 0 ? 0 : 20);
                         forces.Add(drag.Resolve(system, world));
                         sources.Add(new { world = Raw(world), local = Raw(local), settings = DragSettings(drag) });
+                    }
+                    else
+                    {
+                        SequenceParticleBomb bomb = new(new(.3f, -.71f, 1.2f), mode % 2 == 0 ? 9 : 50, j == 0 ? 41 : -13,
+                            (SequenceBombDecay)(mode % 3), (SequenceBombSymmetry)(mode / 3 % 3));
+                        SceneLocal? origin = i < 9 && j == 0 ? null : world;
+                        forces.Add(bomb.Resolve(system, origin));
+                        sources.Add(new { world = origin == null ? null : Raw(world), local = Raw(local), settings = BombSettings(bomb) });
                     }
                     modifiers = [.. modifiers[..at], kind, .. modifiers[at..]];
                     at++;

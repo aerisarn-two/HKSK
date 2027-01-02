@@ -52,6 +52,7 @@ internal sealed class NifParticleLife(NifHierarchy hierarchy, NifBounds bounds, 
                 "BSPSysSubTexModifier" => Kind.SubTexture,
                 "NiPSysGravityModifier" => Kind.Gravity,
                 "NiPSysDragModifier" => Kind.Drag,
+                "NiPSysBombModifier" => Kind.Bomb,
                 "NiPSysPositionModifier" => Kind.Position,
                 "NiPSysBoundUpdateModifier" => Kind.BoundUpdate,
                 _ => null
@@ -59,13 +60,13 @@ internal sealed class NifParticleLife(NifHierarchy hierarchy, NifBounds bounds, 
             if (kind == null) return Exclude(m.Type);
             var item = model.Blocks[m.Block];
             bool active = model.GetUInt(item, "Active") != 0;
-            if (kind is Kind.Gravity or Kind.Drag)
+            if (kind is Kind.Gravity or Kind.Drag or Kind.Bomb)
             {
-                if (kind == Kind.Drag && targets == null) return Exclude("Drag requires writeBools");
+                if (kind != Kind.Gravity && targets == null) return Exclude($"{kind} requires writeBools");
                 var node = model.GetRef(item, $"{kind} Object");
-                if (node == null || !hierarchy.AvObjects.Contains(model.IndexOf(node))) return Exclude($"Missing {kind} object");
-                int origin = model.IndexOf(node);
-                uint flags = model.GetUInt(node, "Flags");
+                int origin = node == null ? -1 : model.IndexOf(node);
+                if (node == null ? kind != Kind.Bomb : !hierarchy.AvObjects.Contains(origin)) return Exclude($"Missing {kind} object");
+                uint flags = node == null ? 0 : model.GetUInt(node, "Flags");
                 NifItem Field(string key) => model.FindItem(item, key) ?? throw new InvalidDataException($"Missing {kind} {key}.");
                 float Value(string key) => Field(key).Value.ToFloat();
                 var axis = Field($"{kind} Axis").Value.Get<NifVector3>().ToNumerics();
@@ -82,11 +83,20 @@ internal sealed class NifParticleLife(NifHierarchy hierarchy, NifBounds bounds, 
                         return g.Resolve(world.Current(target.Object), world.Current(origin), world.Local(origin));
                     }));
                 }
-                else
+                else if (kind == Kind.Drag)
                 {
                     SequenceParticleDrag drag = new(axis, Value("Percentage"), Value("Range"), Value("Range Falloff"));
                     fields.Add(new(order.Count, m.Block, active, Source(DragSettings(drag)), _ =>
                         drag.Resolve(world.Current(target.Object), world.Current(origin))));
+                }
+                else
+                {
+                    var decay = (SequenceBombDecay)model.GetUInt(item, "Decay Type");
+                    var symmetry = (SequenceBombSymmetry)model.GetUInt(item, "Symmetry Type");
+                    if (!Enum.IsDefined(decay) || !Enum.IsDefined(symmetry)) return Exclude($"Bomb {decay}/{symmetry}");
+                    SequenceParticleBomb bomb = new(axis, Value("Decay"), Value("Delta V"), decay, symmetry);
+                    fields.Add(new(order.Count, m.Block, active, Source(BombSettings(bomb)), _ =>
+                        bomb.Resolve(world.Current(target.Object), origin < 0 ? null : world.Current(origin))));
                 }
             }
             else if (!active || !byKind.TryAdd(kind.Value, item)) return Exclude($"Inactive or repeated {m.Type}");

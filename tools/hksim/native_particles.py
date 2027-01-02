@@ -41,6 +41,9 @@ def bind_rotation(put, ptr, data, settings, storage):
 
 
 def bind_force(put, ptr, origin, kind, settings):
+    if kind == "Bomb":
+        put(ptr+48, "Q5i2I", origin, *settings["values"], settings["decay"], settings["symmetry"])
+        return
     if kind == "Drag":
         put(ptr+48, "Q6i", origin, *settings)
         return
@@ -270,7 +273,8 @@ MODIFIERS = {
     "Rotation": ("NiPSysRotationModifier", 0x1a66a20, 0xfb8c80),
     "SubTexture": ("BSPSysSubTexModifier", 0x1a731c8, 0x1003440),
     "Gravity": ("NiPSysGravityModifier", 0x1a5f2e8, 0xf9c7e0),
-    "Drag": ("NiPSysDragModifier", 0x1a62ca8, 0xfacbf0)
+    "Drag": ("NiPSysDragModifier", 0x1a62ca8, 0xfacbf0),
+    "Bomb": ("NiPSysBombModifier", 0x1a61d98, 0xfa71b0)
 }
 
 
@@ -322,7 +326,7 @@ def map_life(native, pe):
     map_appearance(native, pe)
     map_scene_random(native, pe)
     for page in (0xf14000, 0xf15000, 0xfab000, 0xfa6000, 0xfb7000, 0xfa8000,
-                 0x157e000, 0x14e7000, 0x1b2e000, 0x1b4e000, 0x1b4000, 0xfb8000, 0x2b6000, 0xfac000):
+                 0x157e000, 0x14e7000, 0x1b2e000, 0x1b4e000, 0x1b4000, 0xfb8000, 0x2b6000, 0xfac000, 0xfa7000):
         if not any(a <= base+page <= b for a, b, _ in u.mem_regions()):
             u.mem_map(base+page, 4096, UC_PROT_READ | UC_PROT_EXEC)
             off = pe.va2off(base+page)
@@ -346,6 +350,7 @@ class SceneLife:
         self.rotation = (0, 0, 0)
         self.gravity = {}
         self.drag = set()
+        self.bomb = set()
         fields = iter(source.get("forces", source.get("gravity", [])))
         link = obj+0x168
         for kind in source["order"]:
@@ -373,15 +378,17 @@ class SceneLife:
                 bind_rotation(put, ptr, data, source["rotation"], self.rotation)
             elif kind == "SubTexture":
                 put(ptr+48, "7i", *source["atlas"])
-            elif kind in ("Gravity", "Drag"):
+            elif kind in ("Gravity", "Drag", "Bomb"):
                 field = next(fields)
-                origin = owner({"object": field["origin"], "objectFlags": field["flags"]})
+                origin = 0 if field["origin"] < 0 else owner({"object": field["origin"], "objectFlags": field["flags"]})
                 put(ptr+40, "B", field.get("active", True))
                 bind_force(put, ptr, origin, kind, field["settings"])
                 if kind == "Gravity":
                     self.gravity[ptr] = field["settings"]["values"][4]
-                else:
+                elif kind == "Drag":
                     self.drag.add(ptr)
+                else:
+                    self.bomb.add(ptr)
             elif kind == "Scale":
                 samples = source["scales"]
                 scale, values = alloc(32), alloc(4*len(samples))
@@ -413,6 +420,7 @@ class SceneLife:
         enabled = [p for i, p in enumerate(self.nodes) if i not in skipped]
         assert calls == enabled[:step["visited"]], (key, calls, enabled)
         counts["dragVisits"] += sum(ptr in self.drag for ptr in calls)
+        counts["bombVisits"] += sum(ptr in self.bomb for ptr in calls)
         counts["disabledFields"] += len(skipped)
         for ptr in calls:
             if ptr in self.gravity:
@@ -511,10 +519,12 @@ class Life:
                 bind_rotation(put, ptr, self.data, row["rotation"], self.rotation)
             elif kind == "SubTexture":
                 put(ptr+48, "7i", *row["atlas"])
-            elif kind in ("Gravity", "Drag"):
+            elif kind in ("Gravity", "Drag", "Bomb"):
                 field = next(fields)
-                origin = self.arena+0x2000+i*256
-                put(origin+0x48, "26i", *field["local"], *field["world"])
+                origin = 0
+                if field["world"] is not None:
+                    origin = self.arena+0x2000+i*256
+                    put(origin+0x48, "26i", *field["local"], *field["world"])
                 bind_force(put, ptr, origin, kind, field["settings"])
             put(link, "Q", node)
             put(node+16, "Q", ptr)

@@ -4,7 +4,7 @@ namespace HKSK.Simulation;
 
 public enum SequenceParticleModifier
 {
-    AgeDeath, Lod, Emitter, Spawn, Position, BoundUpdate, SimpleColor, Scale, Rotation, SubTexture, Gravity, Drag
+    AgeDeath, Lod, Emitter, Spawn, Position, BoundUpdate, SimpleColor, Scale, Rotation, SubTexture, Gravity, Drag, Bomb
 }
 
 /// <summary>A resolved slot-37 force. Repeated occurrences may use different
@@ -97,6 +97,7 @@ public sealed class SequenceParticleSystem
                 case SequenceParticleModifier.Spawn: break; // FB9810, no death callback attached
                 case SequenceParticleModifier.Gravity:
                 case SequenceParticleModifier.Drag:
+                case SequenceParticleModifier.Bomb:
                     if (field == forces.Length || forces[field].Kind != modifier)
                         throw new InvalidOperationException($"Missing {modifier} field at force slot {field}.");
                     forces[field++].Apply(records.AsSpan(0, batch.Active), time, draw);
