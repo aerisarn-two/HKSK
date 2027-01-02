@@ -12,11 +12,11 @@ internal sealed class NifParticleDraws(int[] values)
     internal int[] Since(int first) => values[first..Cursor];
 }
 
-/// <summary>Volume births with an optional persistent particle system.</summary>
+/// <summary>Volume births and integrated volume or mesh particle systems.</summary>
 internal sealed class NifVolumes
 {
-    private sealed record Slot(SequenceVolume Shape, Vector3 Dimensions, int? Origin, SequenceBirthSettings Settings,
-        SequenceParticleEmitter Emitter, SequenceParticleBatch Batch);
+    private sealed record Slot(SequenceVolume? Shape, Vector3 Dimensions, int? Origin, SequenceBirthSettings Settings,
+        SequenceParticleEmitter Emitter, SequenceParticleBatch Batch, NifEmissionMesh? Mesh);
     private readonly Dictionary<int, Slot> slots = [];
     private readonly NifWorld worlds;
     private readonly NifParticleLife? life;
@@ -33,11 +33,7 @@ internal sealed class NifVolumes
         foreach (var target in scene.Emitters)
         {
             var emitter = model.Blocks[target.Selected];
-            if (emitter.Name == "NiPSysMeshEmitter")
-            {
-                life?.Excluded.Add(new { target.Object, reason = emitter.Name });
-                continue;
-            }
+            if (emitter.Name == "NiPSysMeshEmitter" && life == null) continue;
             if (!systems.Add(target.Object))
                 throw new NotSupportedException("Volume probe needs one emitter controller per system.");
             var system = model.Blocks[target.Object];
@@ -46,8 +42,9 @@ internal sealed class NifVolumes
             int? origin = node == null ? null : model.IndexOf(node);
             float F(string key) => model.FindItem(emitter, key)?.Value.ToFloat()
                 ?? throw new InvalidDataException($"Missing {emitter.Name}.{key}.");
-            var shape = emitter.Name switch
+            SequenceVolume? shape = emitter.Name switch
             {
+                "NiPSysMeshEmitter" => null,
                 "NiPSysBoxEmitter" => SequenceVolume.Box,
                 "NiPSysSphereEmitter" => SequenceVolume.Sphere,
                 "NiPSysCylinderEmitter" => SequenceVolume.Cylinder,
@@ -55,6 +52,7 @@ internal sealed class NifVolumes
             };
             Vector3 dimensions = shape switch
             {
+                null => default,
                 SequenceVolume.Box => new(F("Width"), F("Height"), F("Depth")),
                 SequenceVolume.Cylinder => new(F("Radius"), F("Height"), 0),
                 _ => new(F("Radius"), 0, 0)
@@ -75,9 +73,12 @@ internal sealed class NifVolumes
             ushort active = checked((ushort)model.GetUInt(data, "Num Active"));
             uint imageCount = model.GetUInt(data, "Num Subtexture Offsets");
             var batch = new SequenceParticleBatch(capacity, active, channels, imageCount);
-            slots.Add(target.Controller, new(shape, dimensions, origin, settings, new(), batch));
-            Source.Add(new { target.Controller, shape, capacity, active, imageCount, channels = (int)channels,
-                simulation = life?.Bind(model, target, data, batch),
+            var simulation = life?.Bind(model, target, data, batch);
+            if (shape == null && simulation == null) continue;
+            var mesh = shape == null ? new NifEmissionMesh(model, emitter) : null;
+            slots.Add(target.Controller, new(shape, dimensions, origin, settings, new(), batch, mesh));
+            Source.Add(new { target.Controller, shape = shape?.ToString() ?? "Mesh", capacity, active, imageCount,
+                channels = (int)channels, simulation, mesh = mesh?.Source,
                 origin, originFlags = node == null ? 0u : model.GetUInt(node, "Flags"),
                 settings = Settings(settings), dimensions = Words(dimensions.X, dimensions.Y, dimensions.Z) });
         }
@@ -88,7 +89,8 @@ internal sealed class NifVolumes
         if (!slots.TryGetValue(target.Controller, out var slot)) return null;
         var relative = SequenceEmissionVolume.RelativeTo(worlds.Current(target.Object),
             slot.Origin is int origin ? worlds.Current(origin) : null);
-        SequenceEmissionVolume volume = new(slot.Shape, slot.Dimensions, relative);
+        ISequenceEmissionSource volume = slot.Mesh is { } mesh ? mesh.Resolve(worlds, worlds.Current(target.Object))
+            : new SequenceEmissionVolume(slot.Shape!.Value, slot.Dimensions, relative);
         var s = slot.Settings;
         float Read(Field field, float saved) => scalars.Current(target.Selected, field, saved);
         var settings = s with
@@ -117,6 +119,6 @@ internal sealed class NifVolumes
             start = slot.Batch.First;
         }
         return new { count, first = start, slot.Emitter.Remainder, draws = draws.Since(first),
-            relative = NifTransformWrites.Raw(relative), settings = Settings(settings), particles };
+            relative = slot.Mesh == null ? NifTransformWrites.Raw(relative) : null, settings = Settings(settings), particles };
     }
 }

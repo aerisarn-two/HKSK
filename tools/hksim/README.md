@@ -1086,8 +1086,8 @@ python3 tools/hksim/native_nif_float.py "$exe" --controllers < particles.jsonl
 `volumeDraws`. `volumeSource[].simulation` describes each bound chain.
 `updateTrace` records the resulting active rows, pending count, modifier
 visits, bound cache and system/data spheres. Check `particleExclusions`
-for **each** scene: unsupported volume systems stop at pending births
-and mesh emitters at emission requests. Other systems in the same scene
+for **each** scene: unsupported volume chains stop at pending births
+and unsupported mesh chains at emission requests. Other systems in the same scene
 can still run. The probe supplies CRT draws, an unrestricted budget and
 a view ignoring distance. It does not execute the post-update renderer.
 
@@ -1334,6 +1334,40 @@ observations, 222,416 oriented sections, 27,401 clipped heads and
 4,340 retained expired rows. Each of the stationary and moving-parent
 replays of seven installed volume systems in four scenes matched
 121 births, 536 strip records, 1,749 points and 202 clipped heads.
+
+### Mesh particle emission
+
+```sh
+dotnet "$sim" --sample-particle-mesh | python3 tools/hksim/native_particles.py "$exe" --mesh
+dotnet "$sim" --sample-nif-moving "$meshes" "$models" |
+  python3 tools/hksim/native_nif_float.py "$exe" --controllers
+```
+
+With `particleLife` enabled, `volumeDraws` supplies the shared CRT
+stream for volume and mesh births, initializers and update modifiers.
+`volumeSource[].mesh` contains the separate BSTriShape particle streams,
+with half-precision vertices and normals followed by triangle indices.
+`FB3860` draws even for a single mesh. `FB3920` selects a triangle by
+integer remainder, uses the `EDC130` square-root table for the mean
+normal and a different approximation for the surface offset. The latter
+adds the full first edge after the weighted difference of edges.
+`FB3E70` transforms the result using both current worlds at dispatch.
+The native fixture supplies allocator storage and executes the table
+initializer, emitter constructor, half decoder and sampling routines.
+
+The 72 controls matched 2,304 placements and 10,752 draws across face
+center/surface and normal/random/direction modes. Vertex and edge
+emission modes are unsupported. All 449 installed mesh emitters use
+face surface and normals; seven reference two meshes. Three systems
+omit the bound modifier. A disabled spawn slot in `fxtwinklelights01`
+is skipped like other disabled slots at `F996C3`.
+
+The moving run bound all 922 attached systems in 477 scenes without
+particle exclusions. The 30-frame schedule produced births in 604
+systems, including 296 mesh systems. It matched 24,929 births (15,466
+mesh), 103,776 active records, 163,957 modifier calls and 53,748 strip
+point observations. The two unresolved project/character dependencies
+are still excluded from the 907-scene comparison.
 
 ### Sequence linking and object examples
 

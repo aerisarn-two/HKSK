@@ -86,7 +86,7 @@ def target_visits(native, alloc, blends, targets, cleanup, context, objects, sca
         for m in items:
             key = m["block"]
             if key not in modifiers:
-                ptr = modifiers[key] = alloc(144)
+                ptr = modifiers[key] = alloc(192 if m["type"] == "NiPSysMeshEmitter" else 144)
                 table = {"NiPSysDragModifier": 0x1a62ca8, "NiPSysBombModifier": 0x1a61d98}.get(m["type"])
                 if table is not None:
                     put(ptr, "Q", base+table)

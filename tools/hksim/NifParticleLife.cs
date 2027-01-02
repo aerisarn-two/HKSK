@@ -8,9 +8,10 @@ using Kind = HKSK.Simulation.SequenceParticleModifier;
 internal sealed class NifParticleLife(NifHierarchy hierarchy, NifBounds bounds, NifWorld world,
     NifParticleDraws draws, NifBoolWrites? targets, SceneRandom? random, SequenceWind[]? wind)
 {
-    private sealed record FieldSlot(int Index, int Block, bool Active, object Source,
+    private sealed record FieldSlot(int Index, object Source,
         Func<NifScalarWrites, ISequenceParticleField> Resolve);
-    private sealed record Slot(SequenceParticleSystem System, Kind[] Modifiers, int? RotationBlock, FieldSlot[] Fields,
+    private sealed record Slot(SequenceParticleSystem System, Kind[] Modifiers, (int Block, bool Active)[] Gates,
+        int? RotationBlock, FieldSlot[] Fields,
         int? InheritObject, NifParticleCollider[]? Colliders);
     private readonly Dictionary<int, Slot> slots = [];
     internal SequenceParticleBudget Budget { get; } = new();
@@ -51,6 +52,7 @@ internal sealed class NifParticleLife(NifHierarchy hierarchy, NifBounds bounds, 
             return Exclude(data.Name + " or initial occupancy");
         Dictionary<Kind, NifItem> byKind = [];
         List<Kind> order = [];
+        List<(int Block, bool Active)> gates = [];
         List<FieldSlot> fields = [];
         foreach (var m in target.Items)
         {
@@ -58,7 +60,7 @@ internal sealed class NifParticleLife(NifHierarchy hierarchy, NifBounds bounds, 
             {
                 "NiPSysAgeDeathModifier" => Kind.AgeDeath,
                 "BSPSysLODModifier" => Kind.Lod,
-                "NiPSysBoxEmitter" or "NiPSysSphereEmitter" or "NiPSysCylinderEmitter" => Kind.Emitter,
+                "NiPSysBoxEmitter" or "NiPSysSphereEmitter" or "NiPSysCylinderEmitter" or "NiPSysMeshEmitter" => Kind.Emitter,
                 "NiPSysSpawnModifier" => Kind.Spawn,
                 "BSPSysSimpleColorModifier" => Kind.SimpleColor,
                 "BSPSysScaleModifier" => Kind.Scale,
@@ -79,13 +81,14 @@ internal sealed class NifParticleLife(NifHierarchy hierarchy, NifBounds bounds, 
             if (kind == null) return Exclude(m.Type);
             var item = model.Blocks[m.Block];
             bool active = model.GetUInt(item, "Active") != 0;
+            gates.Add((m.Block, active));
             if (kind == Kind.Wind)
             {
                 if (wind == null) return Exclude("Missing wind");
                 if (targets == null) return Exclude("Wind requires writeBools");
                 float strength = model.FindItem(item, "Strength")?.Value.ToFloat()
                     ?? throw new InvalidDataException("Missing wind strength.");
-                fields.Add(new(order.Count, m.Block, active,
+                fields.Add(new(order.Count,
                     new { m.Block, origin = -1, active, settings = Words(strength) },
                     _ => new SequenceParticleWind(strength, currentWind)));
             }
@@ -104,7 +107,7 @@ internal sealed class NifParticleLife(NifHierarchy hierarchy, NifBounds bounds, 
                 if (kind == Kind.Recycle)
                 {
                     SequenceParticleRecycle recycle = new(Vector("Bound Offset"), Vector("Bound Extent"), null);
-                    fields.Add(new(order.Count, m.Block, active, Source(RecycleSettings(recycle)), _ =>
+                    fields.Add(new(order.Count, Source(RecycleSettings(recycle)), _ =>
                         recycle with { World = origin < 0 ? null : world.Current(origin) }));
                 }
                 else if (kind == Kind.Gravity)
@@ -113,7 +116,7 @@ internal sealed class NifParticleLife(NifHierarchy hierarchy, NifBounds bounds, 
                     if (!Enum.IsDefined(type)) return Exclude($"Gravity force {type}");
                     SequenceParticleGravity saved = new(Vector("Gravity Axis"), Value("Decay"), Value("Strength"), type,
                         Value("Turbulence"), Value("Turbulence Scale"), model.GetUInt(item, "World Aligned") != 0);
-                    fields.Add(new(order.Count, m.Block, active, Source(GravitySettings(saved)), scalars =>
+                    fields.Add(new(order.Count, Source(GravitySettings(saved)), scalars =>
                     {
                         var g = saved with { Strength = scalars.Current(m.Block, SequenceScalarField.GravityStrength, saved.Strength) };
                         return g.Resolve(world.Current(target.Object), world.Current(origin), world.Local(origin));
@@ -122,7 +125,7 @@ internal sealed class NifParticleLife(NifHierarchy hierarchy, NifBounds bounds, 
                 else if (kind == Kind.Drag)
                 {
                     SequenceParticleDrag drag = new(Vector("Drag Axis"), Value("Percentage"), Value("Range"), Value("Range Falloff"));
-                    fields.Add(new(order.Count, m.Block, active, Source(DragSettings(drag)), _ =>
+                    fields.Add(new(order.Count, Source(DragSettings(drag)), _ =>
                         drag.Resolve(world.Current(target.Object), world.Current(origin))));
                 }
                 else
@@ -131,21 +134,21 @@ internal sealed class NifParticleLife(NifHierarchy hierarchy, NifBounds bounds, 
                     var symmetry = (SequenceBombSymmetry)model.GetUInt(item, "Symmetry Type");
                     if (!Enum.IsDefined(decay) || !Enum.IsDefined(symmetry)) return Exclude($"Bomb {decay}/{symmetry}");
                     SequenceParticleBomb bomb = new(Vector("Bomb Axis"), Value("Decay"), Value("Delta V"), decay, symmetry);
-                    fields.Add(new(order.Count, m.Block, active, Source(BombSettings(bomb)), _ =>
+                    fields.Add(new(order.Count, Source(BombSettings(bomb)), _ =>
                         bomb.Resolve(world.Current(target.Object), origin < 0 ? null : world.Current(origin))));
                 }
             }
-            else if (!active || !byKind.TryAdd(kind.Value, item)) return Exclude($"Inactive or repeated {m.Type}");
+            else if (!byKind.TryAdd(kind.Value, item)) return Exclude($"Repeated {m.Type}");
             if (kind == Kind.AgeDeath && model.GetUInt(item, "Spawn on Death") != 0)
                 return Exclude("Spawn on Death");
             order.Add(kind.Value);
         }
-        if (!byKind.TryGetValue(Kind.BoundUpdate, out var bound) || !byKind.TryGetValue(Kind.Lod, out var lod))
-            return Exclude("Missing bound or LOD modifier");
+        if (!byKind.TryGetValue(Kind.Lod, out var lod)) return Exclude("Missing LOD modifier");
         float F(string key) => model.FindItem(lod, key)?.Value.ToFloat()
             ?? throw new InvalidDataException($"Missing LOD parameter {key}.");
         SequenceParticleLod settings = new(F("LOD Begin Distance"), F("LOD End Distance"), F("End Emit Scale"), F("End Size"));
-        short skip = unchecked((short)model.GetUInt(bound, "Update Skip"));
+        short skip = byKind.TryGetValue(Kind.BoundUpdate, out var bound)
+            ? unchecked((short)model.GetUInt(bound, "Update Skip")) : (short)0;
         var scales = byKind.TryGetValue(Kind.Scale, out var scale) ? NifParticleAppearance.Scales(model, scale) : null;
         SequenceParticleColor? curve = byKind.TryGetValue(Kind.SimpleColor, out var colors)
             ? NifParticleAppearance.Color(model, colors) : null;
@@ -223,10 +226,10 @@ internal sealed class NifParticleLife(NifHierarchy hierarchy, NifBounds bounds, 
             Lod = settings, ColorCurve = curve, SizeCurve = scales == null ? null : new(scales), Rotation = rotation,
             Atlas = atlas, Random = random, Inheritance = inheritance
         };
-        slots.Add(target.Object, new(system, [.. order], rotationBlock, [.. fields], inheritObject, colliders));
+        slots.Add(target.Object, new(system, [.. order], [.. gates], rotationBlock, [.. fields], inheritObject, colliders));
         HasWind |= order.Contains(Kind.Wind);
         return new { skip, order, lod = Words(settings.Begin, settings.End, settings.Emission, settings.Radius),
-            forces = fields.Select(f => f.Source),
+            active = gates.Select(g => g.Active), forces = fields.Select(f => f.Source),
             inheritance = InheritSettings(inheritance), inheritObject, inheritFlags,
             colliders = colliders?.Select(c => c.Source()), strip,
             rotation = RotationSettings(rotation, channels), atlas = AtlasSettings(atlas),
@@ -243,11 +246,14 @@ internal sealed class NifParticleLife(NifHierarchy hierarchy, NifBounds bounds, 
         if (published)
         {
             List<ISequenceParticleField> forces = [];
-            foreach (var f in slot.Fields)
+            // F996C3 gates slot 37, independently of slot 38 at birth.
+            for (int i = 0; i < slot.Gates.Length; i++)
             {
-                if (targets?.Active(f.Block, f.Active) ?? f.Active) forces.Add(f.Resolve(scalars));
-                else skipped.Add(f.Index);
+                var (block, active) = slot.Gates[i];
+                if (!(targets?.Active(block, active) ?? active)) skipped.Add(i);
             }
+            foreach (var f in slot.Fields)
+                if (!skipped.Contains(f.Index)) forces.Add(f.Resolve(scalars));
             var order = skipped.Count == 0 ? slot.Modifiers : slot.Modifiers.Where((_, i) => !skipped.Contains(i)).ToArray();
             visited = system.Update(time, order, Budget, new(0, true), forces: [.. forces], draw: draws.Draw,
                 inheritPosition: slot.InheritObject is int origin ? world.Current(origin).Rigid.Translation : null,

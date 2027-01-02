@@ -236,6 +236,23 @@ def check_particle(u, arrays, p, key, collision_counts=None):
     assert u.mem_read(info+32*i+28, len(cursor)) == cursor, (key, i, atlas)
 
 
+def bind_mesh(native, alloc, emitter, mesh, owner):
+    put = native.movement.put
+    entries = mesh["entries"]
+    links = alloc(len(entries)*8)
+    put(emitter+0x78, "QHHH", links, len(entries), len(entries), len(entries))
+    put(emitter+0xa0, "II3i", mesh["velocity"], mesh["mode"], *mesh["axis"])
+    for i, item in enumerate(entries):
+        geom = owner({"object": item["origin"], "objectFlags": item["flags"]})
+        put(links+i*8, "Q", geom)
+        words = item["data"]
+        assert len(words) == 6*item["vertices"] + 3*item["triangles"]
+        stream = alloc(4+2*len(words))
+        put(stream, f"I{len(words)}H", len(words), *words)
+        put(geom+0x140, "Q", stream)
+        put(geom+0x158, "HH", item["triangles"], item["vertices"])
+
+
 def volume_visits(native, alloc, cleanup, volumes, targets, owner):
     """Keep live modifier fields and NiAVObjects, including supported particle chains."""
     base, u, put = native.base, native.u, native.movement.put
@@ -249,10 +266,15 @@ def volume_visits(native, alloc, cleanup, volumes, targets, owner):
         # The controller resolved the modifier by name before this call.
         # Preserve its linked header while installing the constructor defaults.
         header = bytes(u.mem_read(emitter+8, 40))
-        native.call(CONSTRUCTORS[row["shape"]], emitter)
+        mesh = row.get("mesh")
+        native.call(0xfb3780 if mesh else CONSTRUCTORS[row["shape"]], emitter)
         u.mem_write(emitter+8, header)
         put(emitter+32, "Q", obj)
-        put(emitter+52, "15iQ3i", *row["settings"], origin, *row["dimensions"])
+        if mesh:
+            put(emitter+52, "15i", *row["settings"])
+            bind_mesh(native, alloc, emitter, mesh, owner)
+        else:
+            put(emitter+52, "15iQ3i", *row["settings"], origin, *row["dimensions"])
         data, capacity, flags = alloc(256), row["capacity"], row["channels"]
         arrays = []
         for width in (12, 32, 16, 4, 4, 1):
@@ -304,12 +326,15 @@ def volume_visits(native, alloc, cleanup, volumes, targets, owner):
                 check_rotation(uc, chains[key[1]].rotation, particle, key)
                 if chains[key[1]].inheritance:
                     changed += velocity != struct.pack("<3i", *particle["info"][:3])
+        elif address == base+0xfb3920:
+            assert shape == "Mesh"
+            placed += 1
         else:
             assert address == base+METHODS[shape]
             assert uc.mem_read(uc.reg_read(x.UC_X86_REG_RDX), 52) == struct.pack("<13i", *current["relative"]), key
             placed += 1
 
-    for pc in (rand, base+0xf999e8, base+0xf99a13, *(base+m for m in METHODS.values())):
+    for pc in (rand, base+0xf999e8, base+0xf99a13, base+0xfb3920, *(base+m for m in METHODS.values())):
         cleanup.callback(u.hook_del, u.hook_add(UC_HOOK_CODE, observe, begin=pc, end=pc))
     consumed = placed = published = 0
     system = storage = key = shape = None
@@ -330,11 +355,12 @@ def volume_visits(native, alloc, cleanup, volumes, targets, owner):
         assert u.mem_read(emitter+48, 4) == struct.pack("<f", current["remainder"]), key
         assert u.mem_read(data+0xa0, 4) == struct.pack("<HH", current["count"], current["first"]), key
         assert consumed == len(current["draws"]) and placed == published == len(current["particles"]), key
-        counts["volumeVisits"] += 1
-        counts["volumeDraws"] += consumed
-        counts["volumeCalls"] += len(expected["requests"])
-        counts["volumeRequests"] += sum(len(r["ages"]) for r in expected["requests"])
-        counts["volumeChanged"] += row["settings"] != current["settings"]
+        prefix = "mesh" if shape == "Mesh" else "volume"
+        counts[prefix+"Visits"] += 1
+        counts[prefix+"Draws"] += consumed
+        counts[prefix+"Calls"] += len(expected["requests"])
+        counts[prefix+"Requests"] += sum(len(r["ages"]) for r in expected["requests"])
+        counts[prefix+"Changed"] += row["settings"] != current["settings"]
         counts["spinBirths"] += sum(p.get("spin") is not None for p in current["particles"])
         counts["inheritedBirths"] += changed
         counts[shape] += published
@@ -486,7 +512,8 @@ def map_life(native, pe):
     for page in (0xf14000, 0xf15000, 0xfab000, 0xfa6000, 0xfb7000, 0xfa8000,
                  0x157e000, 0x14e7000, 0x1b2e000, 0x1b4e000, 0x1b4000, 0xfb8000, 0x2b6000, 0xfac000,
                  0xfa7000, 0xfbf000, 0x1a67000, 0x1a6b000, 0xfd8000, 0xfb5000, 0xfb6000, 0xfc1000,
-                 0x20ce000, 0xef7000, 0xfbd000, 0xfbe000, 0x1002000, 0x1a72000, 0x1815000, 0x18d5000):
+                 0x20ce000, 0xef7000, 0xfbd000, 0xfbe000, 0x1002000, 0x1a72000, 0x1815000, 0x18d5000,
+                 0xfb3000, 0xfb4000, 0x909000, 0x1895000, 0xedc000):
         if not any(a <= base+page <= b for a, b, _ in u.mem_regions()):
             u.mem_map(base+page, 4096, UC_PROT_READ | UC_PROT_EXEC)
             off = pe.va2off(base+page)
@@ -494,6 +521,25 @@ def map_life(native, pe):
     if not any(a <= base+0x332d000 <= b for a, b, _ in u.mem_regions()):
         u.mem_map(base+0x332d000, 4096, UC_PROT_READ | UC_PROT_WRITE)
     assert pe.qword(base+0x1a628d8+42*8) == base+0xfab490
+    assert base+0x1a65d98 in pe.rtti_vftables("NiPSysMeshEmitter")
+    assert pe.qword(base+0x1a65d98+42*8) == base+0xfa03b0
+    assert pe.qword(base+0x1a65d98+43*8) == base+0xfb3860
+    # Supply the two allocations only. F05990 builds the full sqrt table
+    # via EDC130. The initial one-element constructor array is replaced
+    # by the linked mesh array before any emission.
+    heap = 0x2d00000
+    u.mem_map(heap, 4096)
+
+    def allocate(uc, address, size, unused):
+        table = address == base+0xedc13e
+        assert uc.reg_read(x.UC_X86_REG_ECX) == (1024 if table else 1)
+        uc.reg_write(x.UC_X86_REG_RAX, heap if table else heap+1024)
+        uc.reg_write(x.UC_X86_REG_RIP, address+size)
+
+    for pc in (base+0xedc13e, base+0xfb37d3):
+        u.hook_add(UC_HOOK_CODE, allocate, begin=pc, end=pc)
+    native.call(0xf05990)
+    assert u.mem_read(base+0x331d980, 8) == struct.pack("<Q", heap)
     assert pe.qword(base+0x1a628d8+39*8) == base+0xfab3c0
     assert base+0x1a675c0 in pe.rtti_vftables("BSStripPSysData")
     assert pe.qword(base+0x1a675c0+39*8) == base+0xfbd9e0
@@ -527,6 +573,7 @@ class SceneLife:
         self.recycle = set()
         self.wind = set()
         self.colliders = {}
+        self.bound = None
         fields = iter(source.get("forces", source.get("gravity", [])))
         link = obj+0x168
         for kind in source["order"]:
@@ -536,7 +583,7 @@ class SceneLife:
                 assert ptr == emitter
             else:
                 put(ptr, "Q", base+MODIFIERS[kind][1])
-            put(ptr+32, "QB", obj, 1)
+            put(ptr+32, "QB", obj, source["active"][len(self.nodes)] if "active" in source else 1)
             self.nodes.append(ptr)
             if kind == "BoundUpdate":
                 self.bound = ptr
@@ -622,10 +669,11 @@ class SceneLife:
                 counts["gravityChanged"] += u.mem_read(ptr+72, 4) != struct.pack("<i", self.gravity[ptr])
         assert u.mem_read(self.obj+0x110, 16) == struct.pack("<4i", *step["bound"]), key
         assert u.mem_read(data+0x14, 16) == struct.pack("<4i", *step["dataBound"]), key
-        skip, cursor, cache = struct.unpack("<hH4xQ", u.mem_read(self.bound+48, 16))
-        assert (cursor, skip) == (step["cursor"], step["updateSkip"]), key
-        for i, sphere in enumerate(step["history"]):
-            assert u.mem_read(cache+i*16, 16) == struct.pack("<4i", *sphere), (key, i)
+        if self.bound is not None:
+            skip, cursor, cache = struct.unpack("<hH4xQ", u.mem_read(self.bound+48, 16))
+            assert (cursor, skip) == (step["cursor"], step["updateSkip"]), key
+            for i, sphere in enumerate(step["history"]):
+                assert u.mem_read(cache+i*16, 16) == struct.pack("<4i", *sphere), (key, i)
         assert u.mem_read(data+0x7c, 2) == struct.pack("<H", len(step["active"])), key
         assert u.mem_read(data+0xa0, 4) == struct.pack("<HH", step["pending"], step["first"]), key
         for particle in step["active"]:
@@ -845,6 +893,59 @@ class Life:
         counts["shortCircuits"] += step["published"] and len(self.calls) < len(self.nodes)
 
 
+def mesh_samples(exe, rows):
+    from native_nif_float import fixture, prepare
+    pe = PE(exe)
+    n, _ = fixture(exe, True, True)
+    prepare(n, pe)
+    map_particles(n, pe)
+    map_life(n, pe)
+    base, u, put = n.base, n.u, n.movement.put
+    arena = 0x1900000
+    u.mem_map(arena, 0x10000)
+    obj, emitter, result = arena+256, arena+768, arena+1024
+    put(base+0x17c9280, "Q", arena)
+    put(arena, "B", 0xc3)
+    counts = Counter()
+
+    def draw(uc, address, size, unused):
+        nonlocal consumed
+        uc.reg_write(x.UC_X86_REG_EAX, sample["draws"][consumed])
+        consumed += 1
+
+    def alloc(size):
+        nonlocal cursor
+        cursor += size
+        assert cursor <= arena+0x10000
+        return cursor-size
+
+    u.hook_add(UC_HOOK_CODE, draw, begin=arena, end=arena)
+    for row in map(json.loads, rows):
+        cursor = arena+2048
+        mesh = row["mesh"]
+        pointers = {}
+        for entry in mesh["entries"]:
+            ptr = pointers[entry["origin"]] = alloc(512)
+            put(ptr+0x7c, "13i", *entry["world"])
+        n.call(0xfb3780, emitter)
+        put(obj+0x7c, "13i", *row["system"])
+        put(emitter+32, "Q", obj)
+        put(emitter+52, "ff", row["speed"], row["variation"])
+        bind_mesh(n, alloc, emitter, mesh, lambda item: pointers[item["object"]])
+        counts["schedules"] += 1
+        for j, sample in enumerate(row["samples"]):
+            consumed = 0
+            put(result, "12x3i", *sample["input"])
+            n.call(0xfb3860, emitter, result, result+12)
+            actual = list(struct.unpack("<6i", u.mem_read(result, 24)))
+            assert consumed == len(sample["draws"]) and actual == sample["output"], (
+                mesh["mode"], mesh["velocity"], row["i"], j, consumed, actual, sample)
+            counts["placements"] += 1
+            counts["draws"] += consumed
+    assert counts["placements"]
+    print(json.dumps(counts))
+
+
 def run(exe, rows):
     from native_nif_float import fixture, prepare
     pe = PE(exe)
@@ -966,6 +1067,8 @@ if __name__ == "__main__":
         raise RuntimeError("Run without -O: comparison assertions are required.")
     if sys.argv[2:] == ["--appearance"]:
         appearance(Path(sys.argv[1]), sys.stdin)
+    elif sys.argv[2:] == ["--mesh"]:
+        mesh_samples(Path(sys.argv[1]), sys.stdin)
     elif sys.argv[2:] == ["--scene-random"]:
         scene_random(Path(sys.argv[1]), sys.stdin)
     else:

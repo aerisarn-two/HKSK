@@ -62,9 +62,17 @@ public readonly record struct SequenceBirthSettings(float Speed, float SpeedVari
     float DeclinationVariation, float PlanarAngle, float PlanarVariation, Vector4 Color, float Radius,
     float RadiusVariation, float LifeSpan, float LifeVariation, float RadiusScale = 1);
 
+/// <summary>NiPSysEmitter slot 43. The supplied draw function is checked
+/// and shares the same CRT stream as slot 42 and the initializers.</summary>
+public interface ISequenceEmissionSource
+{
+    Vector3 Place(SequenceBirthSettings settings, Func<int> draw, ref Vector3 velocity);
+}
+
 /// <summary>FC0620 expresses the emitter object in particle system space.
 /// This path uses a transpose, unlike the general skin inverse.</summary>
 public readonly record struct SequenceEmissionVolume(SequenceVolume Shape, Vector3 Dimensions, SceneLocal Relative)
+    : ISequenceEmissionSource
 {
     public static SceneLocal RelativeTo(SceneLocal system, SceneLocal? emitter)
     {
@@ -76,6 +84,36 @@ public readonly record struct SequenceEmissionVolume(SequenceVolume Shape, Vecto
         float scale = 1 / system.Scale;
         m.Translation = SequenceWorld.Rotate(m, t) * scale;
         return SequenceWorld.Compose(new(m, scale), emitter.Value);
+    }
+
+    public Vector3 Place(SequenceBirthSettings settings, Func<int> draw, ref Vector3 velocity)
+    {
+        const float unit = SequenceParticleEmitter.Unit;
+        float Half() => draw() * unit - .5f;
+        (float Sin, float Cos) Angle() => SequenceParticleEmitter.RandomDirection(draw());
+        Vector3 point;
+        switch (Shape)
+        {
+            case SequenceVolume.Box: // FA96E0 draws Z first.
+                float z = Half() * Dimensions.Z, y = Half() * Dimensions.Y;
+                point = new(Half() * Dimensions.X, y, z);
+                break;
+            case SequenceVolume.Cylinder: // F9F770
+                float radial = draw() * Dimensions.X * unit;
+                var a = Angle();
+                point = new(radial * a.Cos, radial * a.Sin, Half() * Dimensions.Y);
+                break;
+            case SequenceVolume.Sphere: // FB9E30
+                float distance = draw() * Dimensions.X * unit;
+                var phi = Angle();
+                var theta = Angle();
+                float ring = distance * theta.Sin;
+                point = new(ring * phi.Cos, ring * phi.Sin, distance * theta.Cos);
+                break;
+            default: throw new NotSupportedException($"Unsupported emitter volume {Shape}.");
+        }
+        velocity = SequenceWorld.Rotate(Relative.Rigid, velocity);
+        return SequenceWorld.Rotate(Relative.Rigid, point) * Relative.Scale + Relative.Rigid.Translation;
     }
 }
 
@@ -113,7 +151,7 @@ public sealed class SequenceParticleEmitter(float remainder = .5f)
     internal static (float Sin, float Cos) RandomDirection(int draw, bool half = false) =>
         angles[(int)(draw * ((half ? TableSize / 2 : TableSize) * Unit)) & (TableSize - 1)];
 
-    public void Emit(SequenceEmission request, SequenceBirthSettings settings, SequenceEmissionVolume volume,
+    public void Emit(SequenceEmission request, SequenceBirthSettings settings, ISequenceEmissionSource volume,
         SequenceParticleBatch batch, float factor, float radiusScale, Func<int> random, Action<SequenceParticle> publish)
     {
         if (!(factor >= 0 && factor <= 1)) throw new ArgumentOutOfRangeException(nameof(factor));
@@ -124,7 +162,7 @@ public sealed class SequenceParticleEmitter(float remainder = .5f)
         int Draw() => CheckedDraw(random);
         float Half() => Draw() * Unit - .5f;
         float Signed() => Draw() * (2 * Unit) - 1;
-        (float Sin, float Cos) Angle() => RandomDirection(Draw());
+        Func<int> checkedDraw = Draw;
 
         for (int i = 0; i < count; i++)
         {
@@ -138,31 +176,7 @@ public sealed class SequenceParticleEmitter(float remainder = .5f)
             var polar = Direction(Signed() * settings.DeclinationVariation + settings.Declination);
             var azimuth = Direction(Signed() * settings.PlanarVariation + settings.PlanarAngle);
             Vector3 velocity = new(polar.Sin * azimuth.Cos * speed, polar.Sin * azimuth.Sin * speed, polar.Cos * speed);
-            var size = volume.Dimensions;
-            Vector3 point;
-            switch (volume.Shape)
-            {
-                case SequenceVolume.Box: // FA96E0 draws Z first.
-                    float z = Half() * size.Z, y = Half() * size.Y;
-                    point = new(Half() * size.X, y, z);
-                    break;
-                case SequenceVolume.Cylinder: // F9F770
-                    float radial = Draw() * size.X * Unit;
-                    var a = Angle();
-                    point = new(radial * a.Cos, radial * a.Sin, Half() * size.Y);
-                    break;
-                case SequenceVolume.Sphere: // FB9E30
-                    float distance = Draw() * size.X * Unit;
-                    var phi = Angle();
-                    var theta = Angle();
-                    float ring = distance * theta.Sin;
-                    point = new(ring * phi.Cos, ring * phi.Sin, distance * theta.Cos);
-                    break;
-                default: throw new NotSupportedException($"Unsupported emitter volume {volume.Shape}.");
-            }
-            var relative = volume.Relative;
-            var position = SequenceWorld.Rotate(relative.Rigid, point) * relative.Scale + relative.Rigid.Translation;
-            velocity = SequenceWorld.Rotate(relative.Rigid, velocity);
+            var position = volume.Place(settings, checkedDraw, ref velocity);
             var channels = batch.Channels;
             float? radius = channels.HasFlag(SequenceParticleChannels.Radius)
                 ? (Signed() * settings.RadiusVariation + settings.Radius) * settings.RadiusScale * radiusScale : null;

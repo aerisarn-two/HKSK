@@ -70,7 +70,7 @@ public sealed class SequenceParticleSystem
     public SequenceParticleFrame Frame(float? rateScratch = null) => new(Time, Scale, PreviousScale, rateScratch);
 
     public void Emit(SequenceParticleEmitter emitter, SequenceEmission request, SequenceBirthSettings settings,
-        SequenceEmissionVolume volume, SequenceParticleBudget budget, Func<int> random)
+        ISequenceEmissionSource volume, SequenceParticleBudget budget, Func<int> random)
     {
         emitter.Emit(request, settings, volume, batch, budget.Factor, RadiusScale, random, p =>
         {

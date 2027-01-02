@@ -7,6 +7,66 @@ internal static class ParticleProbe
 {
     internal static int[] Words(params float[] values) => Array.ConvertAll(values, BitConverter.SingleToInt32Bits);
 
+    internal static IEnumerable<object> MeshSamples()
+    {
+        var rng = new Random(0x3920);
+        const float speed = -1.3f, variation = 8.7f;
+        var settings = default(SequenceBirthSettings) with { Speed = speed, SpeedVariation = variation };
+        foreach (var mode in Enum.GetValues<SequenceMeshEmission>())
+        foreach (var velocity in Enum.GetValues<SequenceMeshVelocity>())
+        for (int i = 0; i < 12; i++)
+        {
+            var axis = i % 4 == 0 ? Vector3.Zero : new Vector3(.73f, -2.13f, .29f);
+            var matrix = Matrix4x4.CreateRotationZ(.092f * i);
+            matrix.Translation = new(7, -2, i);
+            SceneLocal system = new(matrix, .88f);
+            List<SequenceMeshInstance> instances = [];
+            List<object> entries = [];
+            for (int j = 0; j <= i % 3; j++)
+            {
+                var m = Matrix4x4.CreateFromYawPitchRoll(.21f * j, .072f * i, -.14f);
+                m.Translation = new(-5.4f, j * 2.5f, i - j);
+                SceneLocal world = new(m, 1 + .17f * j);
+                List<ushort> data = [];
+                Vector3[] Pack(params Vector3[] values)
+                {
+                    float HalfWord(float x)
+                    {
+                        var h = (Half)x;
+                        data.Add(BitConverter.HalfToUInt16Bits(h));
+                        return (float)h;
+                    }
+                    return Array.ConvertAll(values, v => new Vector3(HalfWord(v.X), HalfWord(v.Y), HalfWord(v.Z)));
+                }
+                var positions = Pack(new(0, -1.1f, 4), new(1, .32f, 1e-6f), new(3, -7, .125f), new(-11, 0, 3));
+                var normals = Pack(Vector3.UnitX, -Vector3.UnitX, i % 2 == 0 ? Vector3.Zero : new(.43f, .7f, -.2f),
+                    new(-.74f, .63f, .6f));
+                SequenceEmissionFace[] faces = [new(0, 1, 2), new(0, 2, 3), new(3, 1, 2)];
+                foreach (var face in faces) data.AddRange([face.A, face.B, face.C]);
+                instances.Add(new(new(positions, normals, faces), SequenceEmissionVolume.RelativeTo(system, world)));
+                entries.Add(new { origin = j, flags = 0, world = Raw(world), data, vertices = positions.Length, triangles = faces.Length });
+            }
+            var source = new SequenceMeshSource([.. instances], mode, velocity, axis);
+            List<object> samples = [];
+            for (int j = 0; j < 32; j++)
+            {
+                List<int> draws = [];
+                int Draw()
+                {
+                    int r = j switch { 0 => 0, 1 => short.MaxValue, _ => rng.Next(32768) };
+                    draws.Add(r);
+                    return r;
+                }
+                var v = new Vector3(i - .35f, 13.57f, j * .035f);
+                var input = Words(v.X, v.Y, v.Z);
+                var p = source.Place(settings, Draw, ref v);
+                samples.Add(new { draws, input, output = Words(p.X, p.Y, p.Z, v.X, v.Y, v.Z) });
+            }
+            yield return new { i, system = Raw(system), speed, variation, samples,
+                mesh = new { velocity = (int)velocity, mode = (int)mode, axis = Words(axis.X, axis.Y, axis.Z), entries } };
+        }
+    }
+
     internal static IEnumerable<object> RandomStreams()
     {
         foreach (uint seed in new uint[] { 0, 1, 0x85e2a41f, uint.MaxValue })
