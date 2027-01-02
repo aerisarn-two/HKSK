@@ -9,6 +9,8 @@ internal sealed class NifBounds
     private readonly Dictionary<int, SequenceSkinBounds> skins = [];
     private readonly Func<int, SceneLocal> world;
     internal List<object> Source { get; } = [];
+    internal SequenceBound Model(int id) => models[id];
+    internal void SetParticleModel(int id, SequenceBound bound) => models[id] = bound;
     private readonly List<object> visits = [];
 
     internal static int[] Raw(SequenceBound b) =>

@@ -47,10 +47,11 @@ def check_particle(u, arrays, p, key):
 
 
 def volume_visits(native, alloc, cleanup, volumes, targets, owner):
-    """Keep live modifier fields and NiAVObjects. Stop at the first particle initializer."""
+    """Keep live modifier fields and NiAVObjects, including supported particle chains."""
     base, u, put = native.base, native.u, native.movement.put
     assert u.mem_read(base+0x20cf0b0, 4) == struct.pack("<f", 1)
     slots = {}
+    chains = {}
     for row in volumes:
         index = row["controller"]
         obj, emitter = targets[index]
@@ -75,6 +76,8 @@ def volume_visits(native, alloc, cleanup, volumes, targets, owner):
         put(data+0x68, "I", row["imageCount"])
         put(data+0x7c, "H2xQ8xQ", row["active"], image if flags & 8 else 0, info)
         slots[index] = row, obj, emitter, data, arrays
+        if row.get("simulation"):
+            chains[index] = SceneLife(native, alloc, obj, data, emitter, arrays, row["simulation"])
 
     rand = alloc(16)
     put(base+0x17c9280, "Q", rand)
@@ -95,7 +98,8 @@ def volume_visits(native, alloc, cleanup, volumes, targets, owner):
             published += 1
             # F999C0's epilogue is after the modifier loop; bypass that
             # loop only, retaining the actual caller and allocation state.
-            uc.reg_write(x.UC_X86_REG_RBX, 0)
+            if key[1] not in chains:
+                uc.reg_write(x.UC_X86_REG_RBX, 0)
         else:
             assert address == base+METHODS[shape]
             assert uc.mem_read(uc.reg_read(x.UC_X86_REG_RDX), 52) == struct.pack("<13i", *current["relative"]), key
@@ -128,7 +132,7 @@ def volume_visits(native, alloc, cleanup, volumes, targets, owner):
         counts["volumeRequests"] += sum(len(r["ages"]) for r in expected["requests"])
         counts["volumeChanged"] += row["settings"] != current["settings"]
         counts[shape] += published
-    return check
+    return check, chains
 
 
 def map_appearance(native, pe):
@@ -197,27 +201,107 @@ def appearance(exe, rows):
     print(json.dumps(dict(scenes=len(paths), **counts)))
 
 
+MODIFIERS = {
+    "AgeDeath": ("NiPSysAgeDeathModifier", 0x1a61ba0, 0xfa67f0),
+    "Lod": ("BSPSysLODModifier", 0x1b4dfb0, 0x157e280),
+    "Position": ("NiPSysPositionModifier", 0x1a66460, 0xfb74c0),
+    "Spawn": ("NiPSysSpawnModifier", 0x1a66c20, 0xfb9810),
+    "BoundUpdate": ("NiPSysBoundUpdateModifier", 0x1a62008, 0xfa80d0),
+    "SimpleColor": ("BSPSysSimpleColorModifier", 0x1b4ddb8, 0x157d420),
+    "Scale": ("BSPSysScaleModifier", 0x1a73438, 0x1003bd0)
+}
+
+
+def map_life(native, pe):
+    base, u = native.base, native.u
+    map_appearance(native, pe)
+    for page in (0xf14000, 0xf15000, 0xfab000, 0xfa6000, 0xfb7000, 0xfa8000,
+                 0x157e000, 0x14e7000, 0x1b2e000, 0x1b4e000, 0x1b4000):
+        if not any(a <= base+page <= b for a, b, _ in u.mem_regions()):
+            u.mem_map(base+page, 4096, UC_PROT_READ | UC_PROT_EXEC)
+            off = pe.va2off(base+page)
+            u.mem_write(base+page, pe.d[off:off+4096])
+    assert pe.qword(base+0x1a628d8+42*8) == base+0xfab490
+    assert pe.qword(base+0x1a628d8+39*8) == base+0xfab3c0
+    for name, table, method in MODIFIERS.values():
+        assert base+table in pe.rtti_vftables(name) and pe.qword(base+table+37*8) == base+method
+
+
+class SceneLife:
+    def __init__(self, native, alloc, obj, data, emitter, arrays, source):
+        base, u, put = native.base, native.u, native.movement.put
+        self.native, self.obj, self.data, self.arrays = native, obj, data, arrays
+        self.table, self.view = alloc(512), alloc(384)
+        put(self.view+0xf4, "I", 1 << 15)
+        put(obj+0x180, "3f", 1, 1, 1)
+        self.nodes = []
+        link = obj+0x168
+        for kind in source["order"]:
+            link, = struct.unpack("<Q", u.mem_read(link, 8))
+            ptr, = struct.unpack("<Q", u.mem_read(link+16, 8))
+            if kind == "Emitter":
+                assert ptr == emitter
+            else:
+                put(ptr, "Q", base+MODIFIERS[kind][1])
+            put(ptr+32, "QB", obj, 1)
+            self.nodes.append(ptr)
+            if kind == "BoundUpdate":
+                self.bound = ptr
+                skip = source["skip"]
+                assert skip >= 0
+                put(ptr+48, "hH4xQ", skip, 0, alloc(16*max(1, skip)))
+            elif kind == "Lod":
+                put(ptr+48, "4i", *source["lod"])
+            elif kind == "SimpleColor":
+                put(ptr+48, "18i", *source["colors"])
+                native.call(0x157d6e0, ptr, obj)
+            elif kind == "Scale":
+                samples = source["scales"]
+                scale, values = alloc(32), alloc(4*len(samples))
+                put(ptr+48, "Q", scale)
+                put(scale+16, "QI", values, len(samples))
+                put(values, f"{len(samples)}i", *samples)
+        assert not any(u.mem_read(link, 8))
+
+    def bind(self):
+        # EE0930 uses the per-family thunk table. Override only slot 57
+        # on this object, leaving other systems at the clock boundary.
+        n = self.native
+        table, = struct.unpack("<Q", n.u.mem_read(self.obj, 8))
+        if table != self.table:
+            n.u.mem_write(self.table, bytes(n.u.mem_read(table, 512)))
+            n.movement.put(self.table+57*8, "Q", n.base+0xf99510)
+            n.movement.put(self.obj, "Q", self.table)
+            prop, = struct.unpack("<Q", n.u.mem_read(self.obj+0x128, 8))
+            if prop:
+                n.movement.put(prop+96, "Q", self.view)
+
+    def verify(self, step, calls, counts, key):
+        u, data = self.native.u, self.data
+        assert calls == self.nodes[:step["visited"]], (key, calls)
+        assert u.mem_read(self.obj+0x110, 16) == struct.pack("<4i", *step["bound"]), key
+        assert u.mem_read(data+0x14, 16) == struct.pack("<4i", *step["dataBound"]), key
+        skip, cursor, cache = struct.unpack("<hH4xQ", u.mem_read(self.bound+48, 16))
+        assert (cursor, skip) == (step["cursor"], step["updateSkip"]), key
+        for i, sphere in enumerate(step["history"]):
+            assert u.mem_read(cache+i*16, 16) == struct.pack("<4i", *sphere), (key, i)
+        assert u.mem_read(data+0x7c, 2) == struct.pack("<H", len(step["active"])), key
+        assert u.mem_read(data+0xa0, 4) == struct.pack("<HH", step["pending"], step["first"]), key
+        for particle in step["active"]:
+            check_particle(u, self.arrays, particle, key)
+        counts["liveActive"] += len(step["active"])
+        counts["liveModifiers"] += len(calls)
+        counts["liveVisits"] += 1
+        counts["liveBounds"] += step["bound"][3] != 0
+
+
 class Life:
     """F99510 with ordinary NiPSysData and a supplied linked modifier order."""
     def __init__(self, native, pe, arena, obj, data, emitter, counts):
         self.native, self.obj, self.data, self.emitter, self.counts = native, obj, data, emitter, counts
         self.arena = arena
         base, u, put = native.base, native.u, native.movement.put
-        for page in (0xf14000, 0xf15000, 0xfab000, 0xfa6000, 0xfb7000, 0xfa8000,
-                     0x157e000, 0x14e7000, 0x1b2e000, 0x1b4e000):
-            u.mem_map(base+page, 4096, UC_PROT_READ | UC_PROT_EXEC)
-            off = pe.va2off(base+page)
-            u.mem_write(base+page, pe.d[off:off+4096])
-        assert pe.qword(base+0x1a628d8+42*8) == base+0xfab490
-        assert pe.qword(base+0x1a628d8+39*8) == base+0xfab3c0
-        self.tables = {}
-        for kind, name, method in (("AgeDeath", "NiPSysAgeDeathModifier", 0xfa67f0),
-                                   ("Lod", "BSPSysLODModifier", 0x157e280),
-                                   ("Position", "NiPSysPositionModifier", 0xfb74c0),
-                                   ("Spawn", "NiPSysSpawnModifier", 0xfb9810),
-                                   ("BoundUpdate", "NiPSysBoundUpdateModifier", 0xfa80d0)):
-            table = self.tables[kind] = pe.rtti_vftables(name)[0]
-            assert pe.qword(table+37*8) == base+method
+        map_life(native, pe)
         self.parent, self.prop, self.view = arena+0x1000, arena+0x1200, arena+0x1300
         self.rate, self.controller, self.context = arena+0x1500, arena+0x1600, arena+0x1700
         put(obj, "Q", pe.rtti_vftables("NiParticleSystem")[0])
@@ -268,7 +352,7 @@ class Life:
             node = self.arena+i*256
             ptr = self.emitter if kind == "Emitter" else node+32
             if kind != "Emitter":
-                put(ptr, "Q", self.tables[kind])
+                put(ptr, "Q", n.base+MODIFIERS[kind][1])
             put(ptr+32, "QB", obj, 1)
             if kind == "BoundUpdate":
                 self.bound = ptr

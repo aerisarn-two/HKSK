@@ -54,6 +54,7 @@ if (args.Length != 3 && args is not ["--measure-skin" or "--check-bank" or "--pr
     Console.Error.WriteLine("hksim --sample-nif-emitters <extracted meshes> <model directory> > emitters.jsonl");
     Console.Error.WriteLine("hksim --sample-nif-volumes <extracted meshes> <model directory> > volumes.jsonl");
     Console.Error.WriteLine("hksim --sample-nif-updates <extracted meshes> <model directory> > updates.jsonl");
+    Console.Error.WriteLine("hksim --sample-nif-particles <extracted meshes> <model directory> > particles.jsonl");
     Console.Error.WriteLine("hksim --sample-nif-appearance <model directory> > appearance.jsonl");
     Console.Error.WriteLine("hksim --sample-world-history > history.jsonl");
     Console.Error.WriteLine("hksim --sample-particle-births > births.jsonl");
@@ -92,7 +93,7 @@ try
     }
     if (args is ["--sample-nif-controllers" or "--sample-nif-managers" or "--sample-nif-locals"
         or "--sample-nif-worlds" or "--sample-nif-bounds" or "--sample-nif-scalars" or "--sample-nif-emitters"
-        or "--sample-nif-volumes" or "--sample-nif-updates",
+        or "--sample-nif-volumes" or "--sample-nif-updates" or "--sample-nif-particles",
         var controllerMeshes, var controllerDirectory])
     {
         var stage = Enum.Parse<NifScene.ProbeStage>(args[0]["--sample-nif-".Length..], ignoreCase: true);

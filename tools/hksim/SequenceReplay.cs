@@ -23,7 +23,8 @@ internal static class SequenceReplay
         bool WriteBools = false, bool BlendPoints = false, bool WriteShaders = false,
         Dictionary<int, SequenceUvBank>? UvBanks = null, bool SceneVisits = false, float[]? SceneTimes = null,
         bool WriteTransforms = false, uint[]? WorldCounters = null, bool WriteBounds = false, bool WriteScalars = false,
-        SequenceParticleFrame[]? ParticleFrames = null, int[]? VolumeDraws = null, bool ParticleUpdates = false);
+        SequenceParticleFrame[]? ParticleFrames = null, int[]? VolumeDraws = null, bool ParticleUpdates = false,
+        bool ParticleLife = false);
     private enum Operation { Open, Missing, Sample, Stop }
     private sealed record FloatSample(int Block, int Controller, string Target, int Index, float? Value);
     private sealed record Call(Operation Operation, string Sequence, float? Time = null, float? Weight = null,
@@ -68,6 +69,8 @@ internal static class SequenceReplay
             throw new InvalidDataException("Volume births require particleFrames and worldCounters.");
         if (plan.ParticleUpdates && (plan.ParticleFrames == null || !plan.WriteTransforms))
             throw new InvalidDataException("Particle updates require particleFrames and writeTransforms.");
+        if (plan.ParticleLife && (!plan.ParticleUpdates || !plan.WriteBounds || plan.VolumeDraws == null))
+            throw new InvalidDataException("Particle simulation requires particleUpdates, writeBounds and volumeDraws.");
         if (plan.WriteScalars && !plan.SceneVisits)
             throw new InvalidDataException("Scalar target writes require sceneVisits.");
         if (plan.ParticleFrames is { } systems && (!plan.WriteScalars || plan.SceneTimes == null ||
@@ -190,8 +193,9 @@ internal static class SequenceReplay
         var shaders = plan.WriteShaders ? new NifShaderWrites(sceneSource!.ShaderTargets) : null;
         var scalars = plan.WriteScalars ? new NifScalarWrites(sceneSource!.ScalarTargets) : null;
         List<object> scalarTrace = [];
-        var volumes = plan.VolumeDraws == null ? null : new NifVolumes(sceneSource!, world!, plan.VolumeDraws);
-        var updates = plan.ParticleUpdates ? new NifParticleUpdates(sceneSource!) : null;
+        var life = plan.ParticleLife ? new NifParticleLife(sceneSource!.Hierarchy!, bounds!) : null;
+        var volumes = plan.VolumeDraws == null ? null : new NifVolumes(sceneSource!, world!, plan.VolumeDraws, life);
+        var updates = plan.ParticleUpdates ? new NifParticleUpdates(sceneSource!, life) : null;
         List<object> updateTrace = [];
         var emitters = plan.ParticleFrames == null ? null : new NifEmitterVisits(sceneSource!.Emitters, sources, boolSources, volumes, updates);
         List<object> emitterTrace = [];
@@ -328,7 +332,7 @@ internal static class SequenceReplay
                 shaderTargets = sceneSource.ShaderTargets, shaderTrace,
                 scalarTargets = sceneSource.ScalarTargets, scalarTrace,
                 emitters = sceneSource.Emitters, emitterTrace, volumeSource = volumes?.Source,
-                updateSource = updates?.Source, updateTrace,
+                updateSource = updates?.Source, updateTrace, particleExclusions = life?.Excluded,
                 hierarchy = sceneSource.Hierarchy?.SourceData, sceneTrace, managerTrace,
                 transformSource = transforms?.Source, transformTrace,
                 worldSource = world?.Source, worldTrace,

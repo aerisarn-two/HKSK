@@ -1075,6 +1075,32 @@ first RGB intervals and 97 zero-width second intervals. The fixture
 supplies decoded parameters and unit lifetimes; mesh-particle material
 propagation is separate.
 
+### Installed particle chains
+
+```sh
+dotnet "$sim" --sample-nif-particles "$meshes" "$models" > particles.jsonl
+python3 tools/hksim/native_nif_float.py "$exe" --controllers < particles.jsonl
+```
+
+`"particleLife": true` requires `particleUpdates`, `writeBounds` and
+`volumeDraws`. `volumeSource[].simulation` describes each bound chain.
+`updateTrace` records the resulting active rows, pending count, modifier
+visits, bound cache and system/data spheres. Check `particleExclusions`
+for **each** scene: unsupported volume systems stop at pending births
+and mesh emitters at emission requests. Other systems in the same scene
+can still run. The probe supplies CRT draws, an unrestricted budget and
+a view ignoring distance. It does not execute the post-update renderer.
+
+The initial integrated comparison covered 29 systems in 22 scenes
+(17 with all emitter chains bound). It ran the initializer list at
+`F999C0` and `F99510` during the actual downward pass, including the
+ancestor search through slot 5 at `F9971A`. The nearest `BSFadeNode`
+receives the bound-presence notification even across a billboard.
+Across 870 visits, 994 births, 4,769 modifier calls and 3,750 active
+records matched. Compared with the clock-only run, 769 object bounds
+changed, including 142 root bounds. Both probes covered 907 runnable
+scenes; successful scene traversal alone does not imply particle coverage.
+
 The manager links sequences in storage order (`F4F46B`). `F501F0`
 rejects an already owned pointer. `F52F63` replaces the name lookup
 when another object has the same fixed name. `native_sequence.lookups`

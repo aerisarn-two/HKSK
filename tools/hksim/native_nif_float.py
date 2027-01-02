@@ -15,7 +15,7 @@ from native_nif_targets import map_targets, target_visits
 from native_nif_shader import map_shaders, shader_visits
 from native_nif_visits import prepare
 from native_nif_transform import map_transforms, transform_visits
-from native_particles import map_particles
+from native_particles import map_life, map_particles
 
 
 def controller_ids(native):
@@ -454,6 +454,7 @@ def compare_controllers(exe, rows):
         try:
             if report.get("volumeSource") and not particles:
                 map_particles(native, pe)
+                map_life(native, pe)
                 particles = True
             with ExitStack() as cleanup:
                 scene = replay(native, load, traversal, report, cleanup)
@@ -485,6 +486,7 @@ if __name__ == "__main__":
             report = json.load(sys.stdin)
             if report.get("volumeSource"):
                 map_particles(native, pe)
+                map_life(native, pe)
             print(json.dumps(replay(native, load, traversal, report, cleanup)))
     else:
         run(args.exe, sys.stdin)

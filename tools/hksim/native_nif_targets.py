@@ -244,10 +244,16 @@ def emitter_visits(native, alloc, blends, emitters, cleanup, modifiers, owner, l
         requests.append((uc.reg_read(x.UC_X86_REG_RCX), uc.reg_read(x.UC_X86_REG_XMM1) & 0xffffffff, ages))
     cleanup.callback(u.hook_del, u.hook_add(UC_HOOK_CODE, receive, begin=sink, end=sink))
     volume = None
+    chains, calls = {}, []
     if volumes:
-        volume = volume_visits(native, alloc, cleanup, volumes, targets, owner)
+        volume, chains = volume_visits(native, alloc, cleanup, volumes, targets, owner)
         pc = base+0xfa03b0
         cleanup.callback(u.hook_del, u.hook_add(UC_HOOK_CODE, receive, begin=pc, end=pc))
+    if chains:
+        def modifier(uc, address, length, unused):
+            calls.append(uc.reg_read(x.UC_X86_REG_RCX))
+        pc = base+0xf996df
+        cleanup.callback(u.hook_del, u.hook_add(UC_HOOK_CODE, modifier, begin=pc, end=pc))
 
     clocks, published = {}, []
     if updates:
@@ -275,7 +281,11 @@ def emitter_visits(native, alloc, blends, emitters, cleanup, modifiers, owner, l
         for ordinal, expected in enumerate(step["visits"]):
             index = expected["controller"]
             c, (obj, dest) = nodes[index], targets[index]
-            put(obj+0x180, "ff", system["scale"], system["previousScale"])
+            if index in chains:
+                chains[index].bind()
+                assert u.mem_read(obj+0x180, 12) == struct.pack("<3f", 1, 1, 1)
+            else:
+                put(obj+0x180, "ff", system["scale"], system["previousScale"])
             if clocks:
                 assert u.mem_read(obj+0x18c, 4) == struct.pack("<f", expected["systemTime"])
             else:
@@ -310,7 +320,11 @@ def emitter_visits(native, alloc, blends, emitters, cleanup, modifiers, owner, l
                 assert update["controller"] == clocks[index]
                 ctl = nodes[clocks[index]]
                 published.clear()
+                calls.clear()
                 yield ctl, 0xfa27f0
+                assert (update.get("simulation") is not None) == (index in chains)
+                if index in chains:
+                    chains[index].verify(update["simulation"], calls, counts, (step["frame"], index))
                 words = struct.pack("<4f", update["startTime"], update["lastTime"], update["accumulated"], update["scaledTime"])
                 assert u.mem_read(ctl+36, 16) == words, (step["frame"], update, struct.unpack("<4f", u.mem_read(ctl+36, 16)))
                 assert u.mem_read(ctl+28, 8) == bytes(8)  # FA292E clears both temporary limits

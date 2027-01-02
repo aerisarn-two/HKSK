@@ -9,12 +9,13 @@ internal sealed class NifHierarchy
         int?[] Children, int? Shader, int? Alpha);
     private readonly Dictionary<int, Source> sources = [];
     private readonly List<int> avObjects = [];
+    private readonly Dictionary<int, SequenceVisibility> fadeParents = [];
     private readonly SequenceObject root;
 
     internal NifHierarchy(NifModel model)
     {
         Dictionary<int, SequenceObject> objects = [];
-        SequenceObject Read(NifItem block, int depth)
+        SequenceObject Read(NifItem block, int depth, SequenceVisibility? fade = null)
         {
             int id = model.IndexOf(block);
             if (depth > 512) throw new InvalidDataException("Excessive NIF scene depth.");
@@ -47,7 +48,6 @@ internal sealed class NifHierarchy
                 Link(model.GetRef(block, "Shader Property")), Link(model.GetRef(block, "Alpha Property")));
             sources.Add(id, source);
             if (kind != Kind.Property) avObjects.Add(id);
-            SequenceObject? Resolve(int? key) => key is int k ? Read(model.Blocks[k], depth + 1) : null;
             var flags = (SequenceObjectFlags)source.Flags;
             if (block.Name == "BSOrderedNode")
             {
@@ -56,7 +56,11 @@ internal sealed class NifHierarchy
                 flags = model.GetUInt(block, "Static Bound") != 0 && b.W != 0
                     ? flags | SequenceObjectFlags.StaticBound : flags & ~SequenceObjectFlags.StaticBound;
             }
-            var node = new SequenceObject(id, kind, SequenceVisibility.FromSaved(flags),
+            var visibility = SequenceVisibility.FromSaved(flags);
+            if (block.Name == "BSFadeNode") fade = visibility;
+            if (kind == Kind.Particle && fade != null) fadeParents.Add(id, fade);
+            SequenceObject? Resolve(int? key) => key is int k ? Read(model.Blocks[k], depth + 1, fade) : null;
+            var node = new SequenceObject(id, kind, visibility,
                 source.Controllers, children.Select(Resolve).ToArray(), Resolve(source.Shader), Resolve(source.Alpha));
             objects.Add(id, node);
             return node;
@@ -69,6 +73,7 @@ internal sealed class NifHierarchy
     internal SequenceHierarchy Create() => new(root);
 
     internal HashSet<int> Attached() => sources.Values.SelectMany(o => o.Controllers).ToHashSet();
+    internal void MarkParticleBoundTransition(int id) => fadeParents.GetValueOrDefault(id)?.MarkParticleBoundTransition();
 
     internal object Probe(string path)
     {

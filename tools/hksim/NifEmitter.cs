@@ -51,11 +51,13 @@ internal sealed class NifParticleUpdates
     private sealed record Slot(NifEmitter Emitter, SequenceParticleClock Clock);
     private readonly Dictionary<int, Slot> updates = [];
     private readonly Dictionary<int, SequenceParticleClock> systems = [];
+    private readonly NifParticleLife? life;
     private readonly List<object> visits = [];
     internal List<object> Source { get; } = [];
 
-    internal NifParticleUpdates(NifScene scene)
+    internal NifParticleUpdates(NifScene scene, NifParticleLife? particleLife)
     {
+        life = particleLife;
         var model = scene.TransformModel!;
         foreach (var t in scene.Emitters)
         {
@@ -77,16 +79,18 @@ internal sealed class NifParticleUpdates
         }
     }
 
-    internal float Time(int system) => systems[system].ScaledTime;
+    internal SequenceParticleFrame Frame(int id, SequenceParticleFrame supplied) =>
+        life?.Find(id)?.Frame(supplied.RateScratch) ?? supplied with { Time = systems[id].ScaledTime };
 
     internal void Apply(int controller, float time, NifScalarWrites scalars)
     {
         if (!updates.TryGetValue(controller, out var slot)) return;
         var (t, clock) = slot;
-        float? life = ((NifControllerFlags)t.Flags & NifControllerFlags.CycleMask) == NifControllerFlags.Loop
+        float? lifetime = ((NifControllerFlags)t.Flags & NifControllerFlags.CycleMask) == NifControllerFlags.Loop
             ? scalars.Current(t.Selected, SequenceScalarField.LifeSpan, t.LifeSpan) : null;
-        bool published = clock.Advance(time, life);
-        visits.Add(new { controller, clock.StartTime, clock.LastTime, clock.Accumulated, clock.ScaledTime, published });
+        bool published = clock.Advance(time, lifetime);
+        var simulation = life?.Update(t.Object, clock.ScaledTime, published);
+        visits.Add(new { controller, clock.StartTime, clock.LastTime, clock.Accumulated, clock.ScaledTime, published, simulation });
     }
 
     internal object Finish(int frame)
@@ -125,7 +129,7 @@ internal sealed class NifEmitterVisits(NifEmitter[] targets, Dictionary<int, Seq
     {
         if (!byController.TryGetValue(controller, out var slot)) return;
         var (t, state) = slot;
-        if (updates != null) system = system with { Time = updates.Time(t.Object) };
+        if (updates != null) system = updates.Frame(t.Object, system);
         float lifeSpan = scalars.Current(t.Selected, SequenceScalarField.LifeSpan, t.LifeSpan);
         List<SequenceEmission> requests = [];
         state.Update(time, ((NifControllerFlags)t.Flags & NifControllerFlags.Active) != 0, lifeSpan,

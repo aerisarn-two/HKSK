@@ -4,19 +4,21 @@ using NIFSharp;
 using static ParticleProbe;
 using Field = HKSK.Simulation.SequenceScalarField;
 
-/// <summary>Pending volume births with no intervening particle simulation pass.</summary>
+/// <summary>Volume births with an optional persistent particle system.</summary>
 internal sealed class NifVolumes
 {
     private sealed record Slot(SequenceVolume Shape, Vector3 Dimensions, int? Origin, SequenceBirthSettings Settings,
         SequenceParticleEmitter Emitter, SequenceParticleBatch Batch);
     private readonly Dictionary<int, Slot> slots = [];
     private readonly NifWorld worlds;
+    private readonly NifParticleLife? life;
     private readonly int[] draws;
     private int cursor;
     internal List<object> Source { get; } = [];
 
-    internal NifVolumes(NifScene scene, NifWorld world, int[] volumeDraws)
+    internal NifVolumes(NifScene scene, NifWorld world, int[] volumeDraws, NifParticleLife? particleLife)
     {
+        life = particleLife;
         worlds = world;
         draws = volumeDraws;
         var model = scene.TransformModel!;
@@ -24,7 +26,11 @@ internal sealed class NifVolumes
         foreach (var target in scene.Emitters)
         {
             var emitter = model.Blocks[target.Selected];
-            if (emitter.Name == "NiPSysMeshEmitter") continue;
+            if (emitter.Name == "NiPSysMeshEmitter")
+            {
+                life?.Excluded.Add(new { target.Object, reason = emitter.Name });
+                continue;
+            }
             if (!systems.Add(target.Object))
                 throw new NotSupportedException("Volume probe needs one emitter controller per system.");
             var system = model.Blocks[target.Object];
@@ -61,9 +67,10 @@ internal sealed class NifVolumes
                 throw new NotSupportedException("Volume probe needs particle positions.");
             ushort active = checked((ushort)model.GetUInt(data, "Num Active"));
             uint imageCount = model.GetUInt(data, "Num Subtexture Offsets");
-            slots.Add(target.Controller, new(shape, dimensions, origin, settings, new(),
-                new(capacity, active, channels, imageCount)));
+            var batch = new SequenceParticleBatch(capacity, active, channels, imageCount);
+            slots.Add(target.Controller, new(shape, dimensions, origin, settings, new(), batch));
             Source.Add(new { target.Controller, shape, capacity, active, imageCount, channels = (int)channels,
+                simulation = life?.Bind(model, target, data, batch),
                 origin, originFlags = node == null ? 0u : model.GetUInt(node, "Flags"),
                 settings = Settings(settings), dimensions = Words(dimensions.X, dimensions.Y, dimensions.Z) });
         }
@@ -88,9 +95,24 @@ internal sealed class NifVolumes
         };
         int first = cursor;
         List<object> particles = [];
-        foreach (var request in requests)
-            slot.Emitter.Emit(request, settings, volume, slot.Batch, 1, 1, Draw, p => particles.Add(Record(p)));
-        return new { slot.Batch.Count, slot.Batch.First, slot.Emitter.Remainder, draws = draws[first..cursor],
+        int count, start;
+        if (life?.Find(target.Object) is { } system)
+        {
+            int previous = system.Pending.Length;
+            foreach (var request in requests)
+                system.Emit(slot.Emitter, request, settings, volume, life.Budget, Draw);
+            foreach (var p in system.Pending[previous..]) particles.Add(Record(p));
+            count = system.Pending.Length;
+            start = system.First;
+        }
+        else
+        {
+            foreach (var request in requests)
+                slot.Emitter.Emit(request, settings, volume, slot.Batch, 1, 1, Draw, p => particles.Add(Record(p)));
+            count = slot.Batch.Count;
+            start = slot.Batch.First;
+        }
+        return new { count, first = start, slot.Emitter.Remainder, draws = draws[first..cursor],
             relative = NifTransformWrites.Raw(relative), settings = Settings(settings), particles };
     }
 }

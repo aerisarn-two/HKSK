@@ -26,6 +26,7 @@ public sealed class SequenceVisibility(SequenceObjectFlags flags)
         new((saved & ~SequenceObjectFlags.ClearOnLoad) | SequenceObjectFlags.LoadedMask);
 
     internal void BoundChanged() => Flags &= ~SequenceObjectFlags.BoundUnchanged;
+    public void MarkParticleBoundTransition() => Flags |= SequenceObjectFlags.BoundUnchanged;
 
     // F8A340 updates the caller's flag only on a hidden-to-visible edge.
     public void Apply(bool? value, ref SequenceUpdateFlags update)

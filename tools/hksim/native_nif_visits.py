@@ -74,6 +74,9 @@ def prepare(native, pe):
         full = start+0x6000+len(bound_tables)*512
         u.mem_write(full, bytes(u.mem_read(dest, 400)))
         put(full+47*8, "Q", base+bound)
+        # F9971A walks every ancestor (including billboard nodes) until
+        # slot 5 supplies the nearest BSFadeNode.
+        put(full+5*8, "Q", pe.qword(pe.rtti_vftables(name)[0]+5*8))
         if bound == 0xefc810:
             put(full+54*8, "Q", pe.qword(pe.rtti_vftables(name)[0]+54*8))
         if name in particles:

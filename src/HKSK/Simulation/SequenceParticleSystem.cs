@@ -32,11 +32,12 @@ public sealed class SequenceParticleSystem
     public SequenceParticleScale? SizeCurve { get; init; }
 
     public SequenceParticleSystem(ushort capacity, SequenceParticleChannels channels, uint imageCount = 0,
-        short updateSkip = -1)
+        short updateSkip = -1, SequenceBound initialBound = default)
     {
         batch = new(capacity, 0, channels, imageCount);
         records = new SequenceParticle[capacity];
         UpdateSkip = updateSkip;
+        Bound = initialBound;
         history = new SequenceBound[Math.Max(1, (int)updateSkip)];
     }
 
