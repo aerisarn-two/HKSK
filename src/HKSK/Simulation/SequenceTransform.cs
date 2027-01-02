@@ -22,6 +22,7 @@ public sealed class SequenceTransform(SequenceTransformValue pose, SequencePoint
     public int TranslationIndex => translation?.Index ?? 0;
     public int RotationIndex => rotation?.Index ?? 0;
     public int ScaleIndex => scale?.Index ?? 0;
+    public IEnumerable<int> AxisIndices => rotation?.Axes.Select(axis => axis.Index) ?? [];
 
     public SequenceTransformValue? Sample(float time)
     {
@@ -32,5 +33,55 @@ public sealed class SequenceTransform(SequenceTransformValue pose, SequencePoint
         if (!Value.Valid) return null;
         LastTime = time;
         return Value;
+    }
+}
+
+/// <summary>One NiMultiTargetTransformController. Preserve null slots and
+/// bind by object identity after looking up the node in the manager palette.</summary>
+public sealed class SequenceTransformController
+{
+    private readonly int?[] targets;
+    private readonly SequenceTransformBlend?[] blends;
+
+    public SequenceTransformController(IReadOnlyList<int?> extraTargets)
+    {
+        targets = [.. extraTargets];
+        blends = new SequenceTransformBlend?[targets.Length];
+    }
+
+    // F5AAC6 searches the entire pointer array before reusing its first hole.
+    public int Bind(int target)
+    {
+        int index = Array.IndexOf(targets, target);
+        if (index < 0) index = Array.IndexOf(targets, null);
+        if (index < 0) throw new NotSupportedException("No free transform target slot.");
+        targets[index] = target;
+        blends[index] ??= new();
+        return index;
+    }
+
+    public SequenceTransformBlend Blend(int index) =>
+        blends[index] ?? throw new InvalidOperationException("Unbound transform slot.");
+
+    public int InputCount(int index) => blends[index]?.Count ?? 0;
+
+    /// <summary>F5DB00 visits enabled objects in slot order. The caller owns
+    /// the locals, which can also be consumed by SceneBones.Import.</summary>
+    public void Update(Func<int, SequenceObjectFlags> flags, IDictionary<int, SceneLocal> locals,
+        Action<int, int, SequenceTransformValue?>? visited = null)
+    {
+        for (int i = 0; i < targets.Length; i++)
+        {
+            if (targets[i] is not int id || (flags(id) & SequenceObjectFlags.UpdateTransform) == 0) continue;
+            var value = blends[i]?.Sample();
+            if (value is { } v)
+            {
+                var previous = locals[id];
+                var rigid = v.HasRotation ? Matrix4x4.CreateFromQuaternion(v.Rotation) : previous.Rigid;
+                rigid.Translation = v.HasTranslation ? v.Translation : previous.Rigid.Translation;
+                locals[id] = new(rigid, v.HasScale ? MathF.Abs(v.Scale) : previous.Scale);
+            }
+            visited?.Invoke(i, id, value);
+        }
     }
 }

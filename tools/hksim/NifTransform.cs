@@ -7,7 +7,7 @@ internal sealed class NifTransform(NifModel model, NifItem source)
 {
     private readonly List<int> words = [];
     private static int Bits(float f) => BitConverter.SingleToInt32Bits(f);
-    private static int[] Raw(SequenceTransformValue v) =>
+    internal static int[] Raw(SequenceTransformValue v) =>
         [Bits(v.Translation.X), Bits(v.Translation.Y), Bits(v.Translation.Z), Bits(v.Rotation.W),
          Bits(v.Rotation.X), Bits(v.Rotation.Y), Bits(v.Rotation.Z), Bits(v.Scale)];
     private NifItem Field(NifItem parent, string name) => model.FindItem(parent, name)
@@ -111,7 +111,7 @@ internal sealed class NifTransform(NifModel model, NifItem source)
         return new(mode, keys);
     }
 
-    internal object Probe(string path, NifScene.Entry entry)
+    internal (SequenceTransform Sampler, int[] Pose, int[] Words) Read()
     {
         var saved = Field(source, "Transform");
         var pose = new SequenceTransformValue(Point(saved, "Translation"), Rotation(saved, "Rotation"), Scalar(saved, "Scale"));
@@ -127,8 +127,13 @@ internal sealed class NifTransform(NifModel model, NifItem source)
             var curve = FloatGroup(scales, true);
             if (model.GetUInt(scales, "Num Keys") != 0) scale = curve;
         }
-        return Samples(path, entry.Block, model.IndexOf(source), entry.Data.Start, entry.Data.End, pose, words,
-            position, rotation, scale);
+        return (new(pose, position, rotation, scale), Raw(pose), [.. words]);
+    }
+
+    internal object Probe(string path, NifScene.Entry entry)
+    {
+        var (sampler, pose, data) = Read();
+        return Samples(path, entry.Block, model.IndexOf(source), entry.Data.Start, entry.Data.End, pose, data, sampler);
     }
 
     internal static IEnumerable<object> Controls()
@@ -167,7 +172,12 @@ internal sealed class NifTransform(NifModel model, NifItem source)
     private static object Samples(string path, int sequence, int block, float start, float end,
         SequenceTransformValue pose, List<int> words, SequencePoint? position, SequenceRotation? rotation, SequenceFloat? scale)
     {
-        var sampler = new SequenceTransform(pose, position, rotation, scale);
+        return Samples(path, sequence, block, start, end, Raw(pose), [.. words], new(pose, position, rotation, scale));
+    }
+
+    private static object Samples(string path, int sequence, int block, float start, float end,
+        int[] pose, int[] words, SequenceTransform sampler)
+    {
         float length = end - start;
         float mid = start + length * .5f;
         float[] times = [start, start - .125f, start + length * .13f, mid, mid, end, end + .125f,
@@ -176,9 +186,9 @@ internal sealed class NifTransform(NifModel model, NifItem source)
         {
             bool valid = sampler.Sample(time).HasValue;
             int[] indices = [sampler.TranslationIndex, sampler.RotationIndex, sampler.ScaleIndex,
-                .. rotation?.Axes.Select(a => a.Index) ?? []];
+                .. sampler.AxisIndices];
             return new { time = Bits(time), valid, last = Bits(sampler.LastTime), value = Raw(sampler.Value), indices };
         }).ToArray();
-        return new { path, sequence, block, pose = Raw(pose), words, samples };
+        return new { path, sequence, block, pose, words, samples };
     }
 }

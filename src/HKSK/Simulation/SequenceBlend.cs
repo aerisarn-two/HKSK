@@ -7,6 +7,7 @@ namespace HKSK.Simulation;
 public readonly record struct SequenceFloatBlock(SequenceFloatBlend Target, SequenceFloat Source, byte Priority = 0);
 public readonly record struct SequenceBoolBlock(SequenceBoolBlend Target, SequenceBool Source, byte Priority = 0);
 public readonly record struct SequencePointBlock(SequencePointBlend Target, SequencePoint Source, byte Priority = 0);
+public readonly record struct SequenceTransformBlock(SequenceTransformBlend Target, SequenceTransform Source, byte Priority = 0);
 
 public sealed class SequenceFloatBlend : SequenceScalarBlend
 {
@@ -19,14 +20,14 @@ public sealed class SequenceBoolBlend : SequenceScalarBlend
     public bool? Sample() => WeightedValue() is { } value ? value >= .5f : null;
 }
 
-public abstract class SequenceScalarBlend : SequenceBlend<float>
+public abstract class SequenceScalarBlend : SequenceWeightedBlend<float>
 {
     private protected SequenceScalarBlend() { }
     private protected override float Accumulate(float sum, float weight, float value) => sum + weight * value;
     private protected override float Normalize(float sum, float remaining) => sum / remaining;
 }
 
-public sealed class SequencePointBlend : SequenceBlend<Vector3>
+public sealed class SequencePointBlend : SequenceWeightedBlend<Vector3>
 {
     public Vector3? Sample() => WeightedValue();
     private protected override Vector3 Accumulate(Vector3 sum, float weight, Vector3 value) => sum + weight * value;
@@ -45,10 +46,7 @@ internal interface ISequenceSlots
 public abstract class SequenceBlend<T> : ISequenceSlots where T : struct
 {
     private protected SequenceBlend() { }
-    private protected abstract T Accumulate(T sum, float weight, T value);
-    private protected abstract T Normalize(T sum, float remaining);
-
-    private sealed class Slot(Func<float, T?> source, sbyte priority)
+    private protected sealed class Slot(Func<float, T?> source, sbyte priority)
     {
         internal readonly Func<float, T?> Source = source;
         internal readonly sbyte Priority = priority;
@@ -56,7 +54,7 @@ public abstract class SequenceBlend<T> : ISequenceSlots where T : struct
         internal float Weight = 1;
     }
 
-    private readonly List<Slot?> slots = [];
+    private protected readonly List<Slot?> slots = [];
     private float singleTime = float.MinValue;
     private int single = -1;
     public int Count { get; private set; }
@@ -99,11 +97,16 @@ public abstract class SequenceBlend<T> : ISequenceSlots where T : struct
         }
     }
 
-    private protected T? WeightedValue()
-    {
-        if (Count == 0) return null;
-        if (single != -1) return singleTime == float.MinValue ? null : slots[single]!.Source(singleTime);
+    private protected T? SingleValue() =>
+        singleTime == float.MinValue ? null : slots[single]!.Source(singleTime);
 
+    private protected readonly record struct Weights(sbyte High, float Inverse, bool Winner)
+    {
+        internal float For(Slot slot) => slot.Priority != High ? 0 : Winner ? 1 : slot.Weight * Inverse;
+    }
+
+    private protected Weights NormalizedWeights()
+    {
         // F5C720/F5CF10. 54C992 starts without ease, so the top priority
         // gets the entire blend. The two-slot path treats two zero weights
         // separately and otherwise lets the higher priority win outright.
@@ -127,13 +130,27 @@ public abstract class SequenceBlend<T> : ISequenceSlots where T : struct
         }
         bool winner = Count == 2 && topCount == 1 && anyWeight;
         float inverse = total > 0 ? 1 / total : 0;
+        return new(high, inverse, winner);
+    }
+}
+
+public abstract class SequenceWeightedBlend<T> : SequenceBlend<T> where T : struct
+{
+    private protected SequenceWeightedBlend() { }
+    private protected abstract T Accumulate(T sum, float weight, T value);
+    private protected abstract T Normalize(T sum, float remaining);
+
+    private protected T? WeightedValue()
+    {
+        if (Count < 2) return SingleValue();
+        var weights = NormalizedWeights();
         T sum = default;
         float remaining = 1;
         bool valid = false;
         foreach (var slot in slots)
         {
-            if (slot == null || slot.Priority != high) continue;
-            float weight = winner ? 1 : slot.Weight * inverse;
+            if (slot == null) continue;
+            float weight = weights.For(slot);
             if (!(weight > 0)) continue;
             // F68B4E subtracts the weight of an unavailable contribution
             // from one, rather than summing the surviving weights again.
@@ -146,5 +163,64 @@ public abstract class SequenceBlend<T> : ISequenceSlots where T : struct
             }
         }
         return valid ? Normalize(sum, remaining) : null;
+    }
+}
+
+/// <summary>F67D10/F68010: sparse transform channels are normalized separately.</summary>
+public sealed class SequenceTransformBlend : SequenceBlend<SequenceTransformValue>
+{
+    private static Quaternion Unit(Quaternion q)
+    {
+        float norm = MathF.Sqrt(q.W*q.W + q.X*q.X + q.Y*q.Y + q.Z*q.Z);
+        if (!(norm > 0)) throw new InvalidDataException("Singular sequence rotation blend.");
+        return q * (1 / norm);
+    }
+
+    public SequenceTransformValue? Sample()
+    {
+        if (Count < 2)
+        {
+            if (SingleValue() is not { } only) return null;
+            return only.HasRotation ? only with { Rotation = Unit(only.Rotation) } : only;
+        }
+        var weights = NormalizedWeights();
+        float positionWeight = 1, scaleWeight = 1, scale = 0;
+        Vector3 position = default;
+        Quaternion rotation = default;
+        bool moved = false, rotated = false, scaled = false;
+        foreach (var slot in slots)
+        {
+            if (slot == null) continue;
+            float weight = weights.For(slot);
+            if (!(weight > 0)) continue;
+            var input = slot.Time == float.MinValue ? null : slot.Source(slot.Time);
+            if (input is { HasTranslation: true } p)
+            {
+                moved = true;
+                position += p.Translation * weight;
+            }
+            else positionWeight -= weight;
+            if (input is { HasRotation: true } r)
+            {
+                // F68273 compares against the running sum, not the first key.
+                var q = r.Rotation;
+                if (rotated && rotation.W*q.W + rotation.X*q.X + rotation.Y*q.Y + rotation.Z*q.Z < 0)
+                    q = -q;
+                rotated = true;
+                rotation += q * weight;
+            }
+            if (input is { HasScale: true } s)
+            {
+                scaled = true;
+                scale += s.Scale * weight;
+            }
+            else scaleWeight -= weight;
+        }
+        // F683FA compares scale in double precision; F68414 uses float.
+        var result = new SequenceTransformValue(
+            moved && MathF.Abs(positionWeight) > .0001f ? position * (1 / positionWeight) : new(float.MinValue),
+            rotated ? Unit(rotation) : new(new Vector3(float.MinValue), float.MinValue),
+            scaled && scaleWeight >= .0001 ? scale / scaleWeight : float.MinValue);
+        return result.Valid ? result : null;
     }
 }

@@ -4,7 +4,8 @@ namespace HKSK.Simulation;
 [Flags]
 public enum SequenceObjectFlags : uint
 {
-    None = 0, AppCulled = 1, LoadedMask = 0xe, ClearOnLoad = 0x10, PropertyControllers = 1 << 18
+    None = 0, AppCulled = 1, UpdateTransform = 2, LoadedMask = 0xe, ClearOnLoad = 0x10,
+    TransformTarget = 0x80, PropertyControllers = 1 << 18
 }
 
 [Flags]

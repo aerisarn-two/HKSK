@@ -726,6 +726,42 @@ timestamps changed 64,932 blend results in 546 scenes. These are
 supplied context times; live frame timing and manager activation
 policy still require a game trace.
 
+Set `"writeTransforms": true` with `"sceneVisits": true` to run the
+root `NiMultiTargetTransformController` on its actual visit. Use
+`--sample-nif-locals` for this option together with the timed manager,
+boolean and shader schedules:
+
+```sh
+dotnet "$sim" --sample-nif-locals "$meshes" "$models" > locals.jsonl
+python3 tools/hksim/native_nif_float.py "$exe" --controllers < locals.jsonl
+```
+
+`transformSource` supplies saved target slots (including holes), the
+relevant object palette, key streams and initial locals. `F5A540`
+resolves names through `F00A70`, searches for the object pointer before
+using an empty slot and marks the corresponding blend manager-controlled.
+An unresolved name does not bind: the Cyclone Shout projectile has no
+palette entry for `DLC2CycloneShoutProjectile02`. The fixture supplies
+interned symbols, a one-bucket dictionary and preallocated slots for an
+existing non-cumulative controller. It checks the resulting blend
+pointers before activation.
+
+`F67D10` normalizes even a single rotation. `F68010` aligns quaternion
+signs to the running sum and discounts missing translation and scale
+weights independently. `F5DB00` keeps absent local channels and writes
+the absolute value of a valid scale. `transformTrace` reports blend
+inputs, sparse values and all 13 local words in native matrix order;
+`SequenceTransformController.Update` writes `SceneLocal` values for
+use with `SceneBones`. The comparator checks the slot-37 result inside
+slot 39 and the resulting locals after the controller returns. This
+does not execute world propagation, bounds updates or Havok pose import.
+
+The initial transform-only pass (before path interpolation) matched
+13,985 links, one palette miss, 122,160 visits and 120,750 valid writes
+across 899 scenes, including 5,034 multi-source results and nine negative
+input scales. Eight scenes required path interpolators in addition to
+the two unavailable graph resources.
+
 The manager links sequences in storage order (`F4F46B`). `F501F0`
 rejects an already owned pointer. `F52F63` replaces the name lookup
 when another object has the same fixed name. `native_sequence.lookups`

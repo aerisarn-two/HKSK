@@ -14,6 +14,7 @@ from native_movement import f32
 from native_nif_targets import map_targets, target_visits
 from native_nif_shader import map_shaders, shader_visits
 from native_nif_visits import prepare
+from native_nif_transform import map_transforms, transform_visits
 
 
 def controller_ids(native):
@@ -107,13 +108,21 @@ def fixture(exe, writes=False, shaders=False, allocator=None):
     def allocate(uc, address, size, unused):
         length = uc.reg_read(x.UC_X86_REG_RDX)
         assert 0 < length <= 0x10000
-        uc.reg_write(x.UC_X86_REG_RAX, heap if allocator is None else allocator(length))
+        target = allocator if allocator is not None else heap
+        uc.reg_write(x.UC_X86_REG_RAX, target(length) if callable(target) else target)
 
     u.hook_add(UC_HOOK_CODE, allocate, begin=base+0xcde250, end=base+0xcde250)
 
+    transform_loader = None
+
     def load(row, node, data, storage):
-        nonlocal heap
+        nonlocal heap, transform_loader
         heap = storage
+        if "words" in row:
+            if transform_loader is None:
+                transform_loader = map_transforms(native, pe)
+            return transform_loader(row, node, data)
+        put(reader+24, "Q", source)
         mode, keys = row["mode"], row["keys"]
         boolean = mode in ("Step", "Timeline")
         point = isinstance(row["pose"], list)
@@ -211,6 +220,9 @@ def replay(native, load, traversal, report, cleanup):
     bools = report.get("boolStreams", [])
     boolean_targets = {row["blend"] for row in bools}
     points = report.get("pointStreams", [])
+    transforms = report.get("transformSource")
+    transform_slots = Counter(s["sequence"] for s in transforms["streams"]) if transforms else {}
+    sequences = {}
     point_targets = {row["blend"] for row in points}
     streams = report["floatStreams"] + bools + points
     put(manager+96, "QII", alloc(8*len(controllers)), len(controllers), 0)
@@ -223,7 +235,9 @@ def replay(native, load, traversal, report, cleanup):
         put(c+96, "Q", manager)
         put(c+120, "I", 0xff7fffff)
         attached = [s for s in streams if s["sequence"] == entry["block"]]
-        blocks = alloc(32*len(attached))
+        extra = transform_slots.get(entry["block"], 0)
+        blocks = alloc(32*(len(attached)+extra))
+        sequences[entry["block"]] = c, blocks+32*len(attached), len(attached)
         put(c+24, "I4xQ", len(attached), blocks)
         for i, row in enumerate(attached):
             block, target = row["block"], row["blend"]
@@ -249,6 +263,11 @@ def replay(native, load, traversal, report, cleanup):
     hierarchy = report.get("hierarchy")
     timed = report.get("managerTrace")
     live = boolean_nodes | shader_nodes
+    local = None
+    if transforms:
+        assert hierarchy and len(report["transformTrace"]) == len(report["trace"])
+        nodes, local = transform_visits(native, alloc, load, sequences, transforms, hierarchy, objects, cleanup, counts)
+        live.update(nodes)
     visits = []
     if timed:
         assert hierarchy and len(timed) == len(report["trace"])
@@ -281,6 +300,8 @@ def replay(native, load, traversal, report, cleanup):
         if shade:
             assert report["shaderTrace"][frame]["frame"] == frame
             checks.append(shade(report["shaderTrace"][frame], counts, order))
+        if local:
+            checks.append(local(report["transformTrace"][frame], order))
         if hierarchy:
             scene = report["sceneTrace"][frame]
             assert scene["frame"] == frame

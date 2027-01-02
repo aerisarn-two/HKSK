@@ -13,6 +13,7 @@ internal sealed record NifScene(string Project, int? Manager, NifScene.Entry[] C
     internal NifBoolTarget[] BoolTargets { get; init; } = [];
     internal NifShaderTarget[] ShaderTargets { get; init; } = [];
     internal NifHierarchy? Hierarchy { get; init; }
+    internal NifModel? TransformModel { get; init; }
     internal NifControllerFlags ManagerFlags { get; init; }
     internal sealed record Entry(int Block, string Name, SequenceReplay.Controller Data)
     {
@@ -26,10 +27,28 @@ internal sealed record NifScene(string Project, int? Manager, NifScene.Entry[] C
     internal static NifScene Load(string path, SequenceReplay.Plan plan) =>
         Read(NifModel.Load(path, Schema.Value), floats: plan.SampleFloats || plan.BlendFloats,
             bools: plan.BlendBools, writes: plan.WriteBools, points: plan.BlendPoints, shaders: plan.WriteShaders,
-            visits: plan.SceneVisits);
+            visits: plan.SceneVisits, transforms: plan.WriteTransforms);
+
+    internal NifTransformWrites? CreateTransforms()
+    {
+        if (TransformModel is not { } model || Manager == null) return null;
+        var root = model.GetRefArray(model.Footer, "Roots").Single();
+        NifItem? multi = null;
+        for (var c = model.GetRef(root, "Controller"); c != null; c = model.GetRef(c, "Next Controller"))
+            if (c.Name == "NiMultiTargetTransformController")
+            {
+                if (multi != null) throw new NotSupportedException("Multiple root transform controllers.");
+                multi = c;
+            }
+        if (multi != null) return new(model, this, multi);
+        if (Controllers.Any(e => model.FindItem(model.Blocks[e.Block], "Controlled Blocks")?.Children
+            .Any(s => model.GetString(s, "Controller Type") == "NiTransformController") == true))
+            throw new NotSupportedException("Missing root transform controller.");
+        return null;
+    }
 
     private static NifScene Read(NifModel model, bool floats = false, bool bools = false, bool writes = false,
-        bool points = false, bool shaders = false, bool visits = false)
+        bool points = false, bool shaders = false, bool visits = false, bool transforms = false)
     {
         if (model.Version != 0x14020007 || model.BSVersion is not (83 or 100))
             throw new NotSupportedException($"Expected a Skyrim NIF, got {model.Version:X8}/{model.BSVersion}.");
@@ -77,6 +96,7 @@ internal sealed record NifScene(string Project, int? Manager, NifScene.Entry[] C
         return new(project, model.IndexOf(manager), [.. controllers])
         {
             Hierarchy = hierarchy,
+            TransformModel = transforms ? model : null,
             ManagerFlags = (NifControllerFlags)checked((ushort)model.GetUInt(manager, "Flags")),
             BoolTargets = writes ? NifBoolTarget.Read(model, controllers.SelectMany(c => c.Bools)
                 .Where(b => scheduled == null || scheduled.Contains(b.Controller))).ToArray() : [],
@@ -229,7 +249,7 @@ internal sealed record NifScene(string Project, int? Manager, NifScene.Entry[] C
 
     // Stream one independent scene at a time; large managers can have hundreds
     // of controllers and a single failing asset must not erase the other rows.
-    internal static IEnumerable<object> ControllerProbes(string meshes, string directory, bool manager)
+    internal static IEnumerable<object> ControllerProbes(string meshes, string directory, bool manager, bool transforms)
     {
         // Independent context timestamps, including a hold, a seek and
         // a jump well past the end of most controllers.
@@ -237,7 +257,8 @@ internal sealed record NifScene(string Project, int? Manager, NifScene.Entry[] C
         {
             7 => .25f, 8 => .25f, 9 => -.125f, 18 => 35.5f, _ => (i + 1) / 24f
         }).ToArray() : null;
-        var plan = new SequenceReplay.Plan(30, WriteBools: true, WriteShaders: true, SceneVisits: true, SceneTimes: times);
+        var plan = new SequenceReplay.Plan(30, WriteBools: true, WriteShaders: true, SceneVisits: true, SceneTimes: times,
+            WriteTransforms: transforms);
         foreach (var (relative, bytes) in Scenes(directory))
         {
             object? report = null;
@@ -245,7 +266,7 @@ internal sealed record NifScene(string Project, int? Manager, NifScene.Entry[] C
             try
             {
                 using var stream = new MemoryStream(bytes, writable: false);
-                var scene = Read(NifModel.Load(stream, Schema.Value), writes: true, shaders: true, visits: true);
+                var scene = Read(NifModel.Load(stream, Schema.Value), writes: true, shaders: true, visits: true, transforms: transforms);
                 report = scene.Play(meshes, plan);
             }
             catch (Exception ex) when (ex is IOException or InvalidOperationException or NotSupportedException
