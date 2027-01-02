@@ -709,6 +709,7 @@ internal static class NativeComparison
             bool armEntries = changingArms && hierarchy.GetProperty("parallel").TryGetProperty("seed", out _);
             bool sharedControl = changingArms && hierarchy.GetProperty("parallel").TryGetProperty("sharedControl", out _);
             bool controlCuts = sharedControl && hierarchy.GetProperty("parallel").TryGetProperty("controlCuts", out _);
+            bool controlTriples = triple && hierarchy.GetProperty("parallel").TryGetProperty("controlSlots", out _);
             bool unwrap = splitMachine && hierarchy.GetProperty("parallel").TryGetProperty("unwrap", out _);
             bool directional = parallel && hierarchy.GetProperty("parallel").TryGetProperty("directions", out _);
             string? transfer = blendLatch && hierarchy.GetProperty("parallel").TryGetProperty("transfer", out var path)
@@ -1564,7 +1565,13 @@ internal static class NativeComparison
                                 blend.m_children[2].m_generator = Inner("common", 96, 68, 17, false, nodes[5], nodes[5]);
                                 blend.m_children[0].m_worldFromModelWeight = 1;
                                 for (int j = 0; j < 3; j++)
+                                {
                                     blend.m_children[j].m_weight = config.GetProperty("triple")[j].GetSingle();
+                                    if (!controlTriples) continue;
+                                    var arm = j == 0 ? child : (hkbStateMachine)blend.m_children[j].m_generator!;
+                                    for (int k = 0; k < 2; k++)
+                                        arm.m_states[k].m_generator = nodes[config.GetProperty("controlSlots")[j][k].GetInt32()];
+                                }
                             }
                             if (config.TryGetProperty("contributor", out var contributor))
                                 for (int j = 0; j < blend.m_children.Count; j++)
@@ -2454,7 +2461,7 @@ internal static class NativeComparison
                         machineWrapper ? "58510 machine wrapper" :
                         reparent ? "58510 reparent" :
                         syncedPair ? "58510 synchronized machine pair" :
-                        triple ? "58510 fixed machine triples" :
+                        controlTriples ? "58510 control triples" : triple ? "58510 fixed machine triples" :
                         clipBridge ? "58510 nested clip transfer" :
                         outerBridge ? "58510 nested machine transfer" :
                         mixedBridge ? "58510 mixed machine transfer" :
@@ -15608,6 +15615,7 @@ internal static class NativeComparison
         Graphs(data.GetProperty("nestedSlots"), rig, Check);
         Graphs(data.GetProperty("sharedControls"), rig, Check);
         Graphs(data.GetProperty("controlCuts"), rig, Check);
+        Graphs(data.GetProperty("controlTriples"), rig, Check);
         Graphs(data.GetProperty("unwrapMachines"), rig, Check);
         Graphs(data.GetProperty("directionMachines"), rig, Check);
         Graphs(data.GetProperty("blendLatches"), rig, Check);
@@ -16878,7 +16886,7 @@ internal static class NativeComparison
         Console.WriteLine($"PE {data.GetProperty("sha256")}");
         foreach (var (key, stat) in stats)
             Console.WriteLine($"{key}: {stat.Count} comparisons, peak error {stat.Peak:G6}");
-        return stats.Count == (stock ? 1364 : 1340) && stats.All(s => s.Value.Count > 0 &&
+        return stats.Count == (stock ? 1365 : 1341) && stats.All(s => s.Value.Count > 0 &&
             (s.Key.StartsWith("65237 ", StringComparison.Ordinal) ? s.Value.Peak == 0 :
                 s.Value.Peak < (s.Key == "composed clocks" ? 1e-5 : 2e-6))) ? 0 : 1;
     }

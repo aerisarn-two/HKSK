@@ -558,7 +558,8 @@ class ParallelJob(MachineWords):
         self.selector_owner = config.get("selectorOwner")
         self.direct_sibling = config.get("directSibling", False)
         self.clip_sibling = config.get("clipSibling")
-        self.shared_control = config.get("sharedControl")
+        self.control_parents = ((CHILD, GRAND, COMMON) if "controlSlots" in config else
+                                (CHILD, GRAND) if config.get("sharedControl") else ())
         self.switch_clip = config.get("switchClip")
         self.ladder_exit = config.get("ladderExit")
         self.common_pair = config.get("common") == "pair"
@@ -627,7 +628,7 @@ class ParallelJob(MachineWords):
                 put(desc+16, "Q", table+256)
                 put(table+272, "QIIiB", table+320, 1, 1, -1, 0)
                 put(table+336, "iiiibBBBB", 0x41, 0, 0, 7, -1, 0, 11, 4, 0)
-        unique = self.bridge or self.selector_owner or self.switch_clip or self.shared_control
+        unique = self.bridge or self.selector_owner or self.switch_clip or self.control_parents
         self.pose = (BridgePoseJob if unique else IndexedPoseJob)(native, graph, tracks)
         if self.split:
             blend = 0x13b800
@@ -659,7 +660,7 @@ class ParallelJob(MachineWords):
         self.turns.clear()
         before = len(self.writes)
         self.pose.generate()
-        if self.shared_control or self.turns or self.direct_sibling or self.clip_sibling or self.common_pair or self.ladder_exit or self.selector_owner or self.switch_clip:
+        if self.control_parents or self.turns or self.direct_sibling or self.clip_sibling or self.common_pair or self.ladder_exit or self.selector_owner or self.switch_clip:
             # AF175D chooses a single delta parent even when two paths
             # consume the machine. Check the actual record, not just its dt.
             read = self.native.u.mem_read
@@ -668,11 +669,18 @@ class ParallelJob(MachineWords):
             start, count = struct.unpack("<QI", read(ptr(self.graph+0x98), 12))
             records = [start+i*0x90 for i in range(count)]
             nodes = [ptr(r+0x58) for r in records]
-            if self.shared_control:
-                shared = ptr(CHILD+0x258)
-                parents = [n for n in nodes if n in (CHILD, GRAND) and read(n+0x80, 1)[0] == 22]
-                assert nodes.count(shared) == bool(parents)
-                if parents:
+            if self.control_parents:
+                paths = {}
+                for n in nodes:
+                    if n in self.control_parents:
+                        target = ptr(n+0x258 if read(n+0x80, 1)[0] == 22 else n+0x458)
+                        paths.setdefault(target, []).append(n)
+                for n in self.control_parents:
+                    for slot in (0x258, 0x458):
+                        target = ptr(n+slot)
+                        assert (target in nodes) == (target in paths)
+                for shared, parents in paths.items():
+                    assert nodes.count(shared) == 1
                     record = records[nodes.index(shared)]
                     refs, delta, event = struct.unpack("<i8xii", read(record+0x6c, 20))
                     assert refs == len(parents)
@@ -1127,6 +1135,9 @@ def install(native, graph, states, spec, tracks):
                     machine(native, COMMON, [states[5]]*2, 96, 17, 68, False)
                     for j, node in enumerate((CHILD, GRAND, COMMON)):
                         put(descriptor+128*j+48, "Q8xff", node, config["triple"][j], 1)
+                        if "controlSlots" in config:
+                            for k, index in enumerate(config["controlSlots"][j]):
+                                put(node+0x258+512*k, "Q", clip if index == 1 else states[index])
                 elif not mixed and "machineKey" not in config:
                     put(descriptor+128+48, "Q", GRAND)
                 elif "latch" in config:
@@ -2375,6 +2386,32 @@ def fixed_triples(native):
         native.u.mem_unmap(COMMON-16, 4096)
 
 
+def control_triples(native):
+    """Three independent parent paths can join, split or exchange controls."""
+    native.u.mem_map(COMMON-16, 4096)
+    try:
+        for slots, flags, dt, seconds, mode, simultaneous in itertools.product(
+                ([[1, 2], [1, 4], [1, 5]], [[1, 2], [2, 1], [1, 2]], [[1, 2], [2, 4], [4, 1]]),
+                (0, 1, 4), (1/30, .0625), (0, .1875), (1, 2, 3), (False, True)):
+            if not seconds and mode != 1:
+                continue
+            tree = dict(groups=[[1, 3, 5]], states=[0, -1, 2, 3, 4, 5], blendFlags=flags, initial=[0])
+            config = dict(master=-1, event=2 if simultaneous else 16, fade=False,
+                          masks=[.25, .75, .5], triple=[.25, .625, .875], controlSlots=slots)
+            spec = dict(target=-1, guard=-1, event=4, seconds=seconds, childFade=False,
+                        wrapper=None, timers=None, arm=True, parallel=config,
+                        machineWords=dict(fields=["isActive", "currentStateId"], mode=0))
+            shapes = [(d, r, []) for d, r in (
+                (1, 1), (1.2, .75), (1.375, 1.3), (2, 1), (.875, 1.1), (1.5, .9))]
+            events = {1: [1], 3: [2], 5: [16], 7: [17], 8: [16, 2], 10: [17, 16], 12: [2],
+                      14: [17], 15: [4], 16: [16]}
+            frames = [(events.get(i, []), dt, []) for i in range(24)]
+            yield graph_steps(native, [(0, 5), (.175, 10)], frames, [0, .125, .2, .25, .3, 0],
+                              seconds=seconds, mode=mode, flags=[0]*4, sync=shapes, nested=spec, tree=tree)
+    finally:
+        native.u.mem_unmap(COMMON-16, 4096)
+
+
 def directional_machines(native):
     """Speed ladder with a random standing machine and a cyclic direction ladder."""
     native.u.mem_map(COMMON-16, 8192)
@@ -3268,7 +3305,7 @@ if __name__ == "__main__":
     from native_machine import allocator
 
     suites = {"--changing-arms": changing_arms, "--arm-entries": arm_entries, "--nested-slots": nested_slots,
-              "--shared-controls": shared_controls, "--control-cuts": control_cuts}
+              "--shared-controls": shared_controls, "--control-cuts": control_cuts, "--control-triples": control_triples}
     if not __debug__ or len(sys.argv) != 3 or sys.argv[2] not in suites:
         raise SystemExit("python3 native_nested.py SkyrimSE.exe.unpacked.exe " + "|".join(suites))
     engine = Native(Path(sys.argv[1]))

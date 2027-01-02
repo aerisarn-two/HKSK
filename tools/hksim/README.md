@@ -2462,6 +2462,21 @@ updates, 16,856 pre-update and 16,104 post-dispatch movement visits,
 1,768 activations and 1,768 retirements. The child cuts are between
 unwrapped controls without variable bindings.
 
+```sh
+python3 tools/hksim/native_nested.py "$exe" --control-triples | dotnet "$sim" --verify-graphs
+```
+
+`controlTriples` exercises the same reconciliation with three live
+machines. They can converge on one clip, diverge, exchange clips during
+one event, or cycle through three controls. Each generated leaf runs
+once; every contributing machine retains its own mask. Across 144
+schedules and 3,456 frames the three machines share one control on
+261 frames, use two on 1,383 and three on 750. The comparison checks
+7,095 clocks and movement entries, 7,458 updates, 144 seeks, 30,705
+deliveries and 18,072 ordered writes. The native fixture checks both
+parent indices and the reference and suppression fields for each live
+clip, plus absence of every unused clip.
+
 A direct machine, optionally under a timer, can move into either slot
 of an independent pair and back. The destination owns the active record
 and movement entry. `AF175D` prefers the timer wrapper as delta parent,
