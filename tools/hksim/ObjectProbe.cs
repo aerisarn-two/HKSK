@@ -33,10 +33,11 @@ internal static class ObjectProbe
             .ToHashSet(StringComparer.OrdinalIgnoreCase);
         List<Attempt> projects = [];
         foreach (var path in Directory.EnumerateFiles(meshes, "*", SearchOption.AllDirectories)
-                     .Where(p => p.EndsWith(".hkx", StringComparison.OrdinalIgnoreCase)).Order(StringComparer.Ordinal))
+                     .Where(p => p.EndsWith(".hkx", StringComparison.OrdinalIgnoreCase) ||
+                                 p.EndsWith(".hkt", StringComparison.OrdinalIgnoreCase)).Order(StringComparer.Ordinal))
         {
             string stem = Path.GetFileNameWithoutExtension(path);
-            if (actors.Contains(stem) || File.ReadAllBytes(path).AsSpan().IndexOf("hkbProjectData\0"u8) < 0) continue;
+            if (actors.Contains(stem) || File.ReadAllBytes(path).AsSpan().IndexOf("hkbProjectData"u8) < 0) continue;
             var result = new Attempt(Path.GetRelativePath(meshes, path), listed.Contains(stem));
             Dictionary<string, MotionClip> clips = [];
             try
@@ -73,7 +74,7 @@ internal static class ObjectProbe
             projects.Add(result);
         }
         if (projects.Count == 0) throw new InvalidDataException("No object projects found.");
-        return new { scope = "Object HKX startup; saved defaults, one-second nonlooping controllers without text keys",
+        return new { scope = "Object graph startup; saved defaults, one-second nonlooping controllers without text keys",
             nativeComparison = false, fullGraph = false, frames = Frames, delta = RootProbe.Delta, randomState = RootProbe.Seed,
             objects = projects.Count, complete = projects.Count(p => p.Stage == Stage.Complete), projects };
     }

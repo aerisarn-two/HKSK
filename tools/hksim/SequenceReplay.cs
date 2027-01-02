@@ -117,7 +117,7 @@ internal static class SequenceReplay
                     name = editor.Strings.m_eventNames[e.EventId], e.Payload, e.TargetState, e.Child
                 }).ToArray()).ToArray() });
         }
-        return new { scope = sceneSource != null ? "NIF sequence clocks and text keys with object HKX assets; no target interpolation"
+        return new { scope = sceneSource != null ? "NIF sequence clocks and text keys with object graph assets; no target interpolation"
                 : project == null ? "Object behavior with supplied sequence controllers and a single reference bone"
                 : "Object project with supplied sequence controllers and character assets",
             fullGraph = false, sceneSource, bones = rig.Count, initial, trace };

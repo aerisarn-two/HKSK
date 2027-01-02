@@ -1,4 +1,3 @@
-using HKFBX.Hkx;
 using HKFBX.Model;
 using HKSK.Behavior;
 using HKSK.Cache;
@@ -49,7 +48,7 @@ internal sealed class SkyrimProject
         folder = actor.Folder ?? throw new InvalidDataException("Missing project file.");
         DefaultEvents = (TransitionEvents)actor.ProjectFile!.Data.m_defaultEventMode;
         character = actor.Character ?? throw new InvalidDataException("Missing character.");
-        Rig = HkxAnimationFile.ReadSkeleton(Resolve(character.RigName));
+        Rig = HavokFile.ReadSkeleton(Resolve(character.RigName));
         var selected = (behavior == null ? files.RootFile : files.Files.SingleOrDefault(b =>
             Path.GetFileName(b.File.Path).Equals(behavior, StringComparison.OrdinalIgnoreCase))) ??
             throw new InvalidDataException($"Behavior {behavior} is not loaded by {stem}. Loaded files: " +
@@ -70,9 +69,11 @@ internal sealed class SkyrimProject
         DefaultEvents = (TransitionEvents)file.Data.m_defaultEventMode;
         if (file.CharacterFiles.Count != 1)
             throw new NotSupportedException($"Expected one character, found {file.CharacterFiles.Count}.");
-        character = CharacterFile.Load(Resolve(file.CharacterFiles[0]));
-        Rig = HkxAnimationFile.ReadSkeleton(Resolve(character.RigName));
-        var behavior = BehaviorFile.Load(Resolve(character.BehaviorFilename));
+        string Resource(string stored) =>
+            HavokPath.ResolveGraphResource(folder, stored) ?? throw new FileNotFoundException(stored);
+        character = CharacterFile.Load(Resource(file.CharacterFiles[0]));
+        Rig = HavokFile.ReadSkeleton(Resource(character.RigName));
+        var behavior = BehaviorFile.Load(Resource(character.BehaviorFilename));
         graph = new(behavior.File);
         files = BehaviorGraph.Read([behavior], character.BehaviorFilename);
         behaviorNames.Add(graph.Graph, Path.GetFileName(behavior.File.Path));

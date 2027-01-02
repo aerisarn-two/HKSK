@@ -1,4 +1,5 @@
 using HKX2;
+using HKFBX.Model;
 
 namespace HKSK.Havok;
 
@@ -40,6 +41,20 @@ public sealed class HavokFile
     public static HavokFile Of(hkRootLevelContainer root, string path = "") => new(path, root);
 
     public static HavokFile Load(string path) => new(path, ReadRoot(path));
+
+    /// <summary>Read the animation rig from either binary container format.</summary>
+    public static Skeleton ReadSkeleton(string path)
+    {
+        var rig = ReadRoot(path).m_namedVariants.Select(v => v?.m_variant).OfType<hkaAnimationContainer>()
+            .FirstOrDefault()?.m_skeletons.FirstOrDefault()
+            ?? throw new InvalidDataException($"'{path}' holds no animation skeleton.");
+        List<Bone> bones = new(rig.m_bones.Count);
+        for (int i = 0; i < rig.m_bones.Count; i++)
+            bones.Add(new(rig.m_bones[i].m_name ?? $"bone{i}",
+                i < rig.m_parentIndices.Count ? rig.m_parentIndices[i] : (short)-1,
+                i < rig.m_referencePose.Count ? UncompressedAnimation.FromQs(rig.m_referencePose[i]) : BoneTransform.Identity));
+        return new() { Name = rig.m_name ?? System.IO.Path.GetFileNameWithoutExtension(path), Bones = bones };
+    }
 
     internal static hkRootLevelContainer ReadRoot(string path)
     {

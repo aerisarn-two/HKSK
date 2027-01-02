@@ -360,14 +360,14 @@ to `RotateRightClip` at 55 and back at 110. Its expressions drive
 `fRotateSpeed` on the first arm. The stationary phase still drifts
 at the native signed minimum rate.
 
-`--probe-objects` discovers project packfiles by path, excluding stems
+`--probe-objects` discovers project packfiles and tagfiles by path, excluding stems
 with actor movement caches. It preserves duplicate stems and reports
 whether each name occurs in the merged object list. Each project gets
 30 wrapper updates at 30 Hz, seed 0, one-second nonlooping sequence
 controllers without text keys, and no external events. The 1.7.104
-run completes 401 of 408 projects, including all 27 mixed behaviors:
-12,030 updates, 7,440 skeletal clock observations and 6,180 controller
-samples. Six unlisted projects point to
+run completes 414 of 421 projects (401 of 408 without `.hkt` files),
+including all 27 mixed behaviors: 12,420 updates, 7,440 skeletal clock
+observations and 6,780 controller samples. Six unlisted projects point to
 the absent `Fireball01HandEffects` character; `shoutimod.hkx` names none.
 The 380 non-actor AnimationData entries are not a file inventory.
 
@@ -452,11 +452,11 @@ arrives at 93. Both Eye of Magnus controllers loop at 9.333334 s.
 
 `--probe-nifs` selects files containing both the behavior extra-data
 and manager type names. It uses saved inputs and 30 wrapper steps at
-30 Hz. Of 909 installed scenes, 877 completed (149 project paths,
-26,310 updates, 30,677 controller samples and 963 exports). The report
+30 Hz. Of 909 installed scenes, 907 completed (162 case-insensitive
+project paths, 27,210 updates, 31,847 controller samples and 963 exports).
+All 30 scenes backed by tagfile projects now start. The report
 records 15 failed sequence lookups across 14 completed scenes; an absent
-controller consumes its lookup normally. Of the 32 incomplete scenes,
-30 have an HKT tagfile but no requested HKX, one requests the absent
+controller consumes its lookup normally. One scene requests the absent
 ScorpionTrap project and ShoutImod names no character. This is a
 managed startup check; it does not certify every graph path.
 
@@ -481,13 +481,28 @@ payloads, before wrapper filtering. The source NIF records and graph
 event names are supplied to both sides. No target interpolators, parent
 transitions or event remapping are involved.
 
-On the 877 loadable scenes, 4,162 controllers link and 4,388 generator
-instances run. 4,012 find a controller; 376 lookups miss on both sides.
-The comparison matches 4,814 resolved keys, 21,940 updates, 20,060
-controller samples and 5,276 queue entries. The native run also checks
+On the 907 loadable scenes, 4,345 controllers link and 4,603 generator
+instances run. 4,197 find a controller; 406 lookups miss on both sides.
+The comparison matches 4,967 resolved keys, 23,015 updates, 20,985
+controller samples and 5,433 queue entries. The native run also checks
 retirement for each generator. `excluded` reports input failures.
 
 ### Binary tagfile verification
+
+Object graph lookups try `.hkt` before `.hkx`, including an explicit
+`.hkx` request. `BE2D50` installs loader slot 3 (`BE1770`). Project,
+character, skeleton container and behavior calls at `BE100B`, `BE5CFD`,
+`BE655B` and `BE5B50` pass the reflected classes initialized by `D2670`,
+`CDC90`, `D4C40` and `CCCD0`. `BE13D9` passes `hkaAnimationBinding`.
+The separate behavior lookup at `BDE908` also tries `t` then `x`; the
+animation cache path at `BDF2C7` forces `x`. The simulator uses this
+graph resolution policy for NIF projects and object dependencies.
+
+`python3 tools/hksim/native_resources.py "$exe"` runs `BE183C`–`BE19A0`
+with normalized paths and supplied `BC52E0` results. Across 256 schedules
+and 384 requests, only nonzero lookup status triggers a second attempt.
+An admitted handle without a payload fails without retry. This isolates
+extension selection, not the archive manager or its error classification.
 
 `HavokFile.Load` recognizes binary tagfiles by the two magic words
 `CAB00D1E D011FACE`, including files named `.hkx`. `Save` writes an SE

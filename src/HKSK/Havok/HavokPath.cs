@@ -24,6 +24,21 @@ public static class HavokPath
         path.Replace(Path.DirectorySeparatorChar, '\\').Replace('/', '\\');
 
     /// <summary>
+    /// Resolve a project, character, rig or behavior using the Skyrim graph
+    /// resource loader. Only a failed lookup tries the second spelling;
+    /// decoding an admitted resource is a separate operation.
+    /// </summary>
+    public static string? ResolveGraphResource(string baseFolder, string stored)
+    {
+        if (!stored.EndsWith(".hkx", StringComparison.OrdinalIgnoreCase) &&
+            !stored.EndsWith(".hkt", StringComparison.OrdinalIgnoreCase))
+            return Resolve(baseFolder, stored);
+        // BE1899 / BE1933 replace just the final character, even for an
+        // explicit HKX name. BDF2C7's animation cache uses a different rule.
+        return Resolve(baseFolder, stored[..^1] + "t") ?? Resolve(baseFolder, stored[..^1] + "x");
+    }
+
+    /// <summary>
     /// Finds <paramref name="stored"/> relative to <paramref name="baseFolder"/>,
     /// ignoring case at every segment. Returns null when nothing matches.
     /// </summary>

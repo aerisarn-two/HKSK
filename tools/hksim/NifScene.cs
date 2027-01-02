@@ -60,14 +60,8 @@ internal sealed record NifScene(string Project, int? Manager, NifScene.Entry[] C
         return SequenceReplay.Run(ProjectPath(meshes), plan, this, summary);
     }
 
-    private string ProjectPath(string meshes)
-    {
-        string? path = HavokPath.Resolve(meshes, Project);
-        if (path == null && HavokPath.Resolve(meshes, Path.ChangeExtension(Project, ".hkt")) != null)
-            throw new NotSupportedException($"Missing {Project}; only an HKT tagfile was found.");
-        if (path == null) throw new FileNotFoundException($"Missing project: {Project}.");
-        return path;
-    }
+    private string ProjectPath(string meshes) => HavokPath.ResolveGraphResource(meshes, Project)
+        ?? throw new FileNotFoundException($"Missing project: {Project}.");
 
     // Visit even dormant saved generators. Each starts with a fresh scene,
     // so the native comparison needs no synthetic parent state or event pump.
@@ -149,7 +143,7 @@ internal sealed record NifScene(string Project, int? Manager, NifScene.Entry[] C
         }
         if (scenes.Count == 0) throw new InvalidDataException("No NIFs with behavior and manager blocks found.");
         if (isolate) return new { scope = "Isolated saved sequence nodes with NIF inputs", fullGraph = false, complete, scenes };
-        return new { scope = "SE NIF controller clocks, text keys and object HKX startup; no target interpolation",
+        return new { scope = "SE NIF controller clocks, text keys and object graph startup; no target interpolation",
             fullGraph = false, nativeComparison = false, frames, hz = 30, complete, scenes };
     }
 }

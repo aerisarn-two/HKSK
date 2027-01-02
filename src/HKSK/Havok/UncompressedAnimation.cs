@@ -260,7 +260,7 @@ public static class UncompressedAnimation
         t.Scale.X, t.Scale.Y, t.Scale.Z, 0f,
         0f, 0f, 0f, 0f);
 
-    private static HkFbx.BoneTransform FromQs(Matrix4x4 m) => new(
+    internal static HkFbx.BoneTransform FromQs(Matrix4x4 m) => new(
         new Vector3(m.M11, m.M12, m.M13),
         new Quaternion(m.M21, m.M22, m.M23, m.M24),
         new Vector3(m.M31, m.M32, m.M33));
