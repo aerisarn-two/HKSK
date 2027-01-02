@@ -17,7 +17,8 @@ internal static class ParticleProbe
             ushort active = (ushort)(i % 3);
             const uint imageCount = 13;
             var batch = new SequenceParticleBatch(capacity, active, channels, imageCount);
-            var emitter = new SequenceParticleEmitter();
+            bool restored = i < 64;
+            var emitter = restored ? new SequenceParticleEmitter(0) : new SequenceParticleEmitter();
             var budget = new SequenceParticleBudget();
             var basis = Matrix4x4.CreateFromYawPitchRoll(.137f * i, .63f, -.34f);
             basis.Translation = new(-5.3f, .32f, 4.9f);
@@ -56,7 +57,7 @@ internal static class ParticleProbe
                 visits.Add(new { totals, limit, factor, draws, consumed, time, ages, emitter.Remainder,
                     batch.First, batch.Count, particles });
             }
-            yield return new { shape, i, channels = (int)channels, capacity, active, imageCount, radiusScale,
+            yield return new { shape, i, restored, channels = (int)channels, capacity, active, imageCount, radiusScale,
                 system = Raw(system), node = node is { } n ? Raw(n) : null, relative = Raw(volume.Relative),
                 dimensions = Words(volume.Dimensions.X, volume.Dimensions.Y, volume.Dimensions.Z),
                 settings = Words(s.Speed, s.SpeedVariation, s.Declination, s.DeclinationVariation, s.PlanarAngle,

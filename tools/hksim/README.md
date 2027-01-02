@@ -938,9 +938,12 @@ to place the emitter object. Position uses the relative scale, velocity
 only the rotation. Box dimensions are XYZ, cylinder dimensions are
 radius/height and sphere uses X as radius.
 
-384 synthetic schedules matched 1,920 calls and 39,753 supplied CRT draws,
-including 1,419 reduced-budget calls. All 4,672 births matched through
-`F999C0` (1,560 box, 1,558 cylinder, 1,554 sphere), including all 16
+Both emitter constructors (`FA07E4`, `FA08B5`) start the remainder at
+0.5. The fixture executes the volume constructors; half the schedules
+retain this value and half restore a zero remainder. The 384 schedules
+matched 1,920 calls and 39,991 supplied CRT draws, including 1,419
+reduced-budget calls. All 4,699 births matched through `F999C0`
+(1,568 box, 1,567 cylinder, 1,564 sphere), including all 16
 combinations of optional color, radius, size and image storage. The test
 supplies already allocated arrays, initial occupancy, global counts,
 worlds and parameters. The callback observes the initial record before

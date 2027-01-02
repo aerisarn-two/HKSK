@@ -14,7 +14,7 @@ def run(exe, rows):
     native, _ = fixture(exe, True, True)
     prepare(native, pe)
     base, u, put = native.base, native.u, native.movement.put
-    for page in (0x1a24000, 0x1a60000, 0xfa3000, 0xfa9000, 0xf9f000, 0xfb9000, 0xfba000, 0xf05000):
+    for page in (0x1a24000, 0x1a60000, 0xfa1000, 0xfa3000, 0xfa9000, 0xf9f000, 0xfb9000, 0xfba000, 0xf05000):
         u.mem_map(base+page, 4096, UC_PROT_READ | UC_PROT_EXEC)
         off = pe.va2off(base+page)
         u.mem_write(base+page, pe.d[off:off+4096])
@@ -22,6 +22,7 @@ def run(exe, rows):
     assert base+0x1a628d8 in pe.rtti_vftables("NiPSysData")
     assert pe.qword(base+0x1a628d8+41*8) == base+0xfa3e20
     methods = {"Box": 0xfa96e0, "Sphere": 0xfb9e30, "Cylinder": 0xf9f770}
+    constructors = {"Box": 0xfa96a0, "Sphere": 0xfb9e00, "Cylinder": 0xf9f740}
     tables = {}
     for name, method in methods.items():
         table = tables[name] = pe.rtti_vftables(f"NiPSys{name}Emitter")[0]
@@ -76,8 +77,14 @@ def run(exe, rows):
         put(obj+0x188, "f", row["radiusScale"])
         if row["node"]:
             put(node+0x7c, "13i", *row["node"])
-        put(emitter, "Q24xQ8xf15iQ3i", tables[shape], obj, 0, *row["settings"],
-            node if row["node"] else 0, *row["dimensions"])
+        native.call(constructors[shape], emitter)
+        assert u.mem_read(emitter, 8) == struct.pack("<Q", tables[shape])
+        assert u.mem_read(emitter+48, 4) == struct.pack("<f", .5)
+        assert u.mem_read(emitter+108, 4) == struct.pack("<f", 1)
+        if row["restored"]:
+            put(emitter+48, "f", 0)
+        put(emitter+32, "Q", obj)
+        put(emitter+52, "15iQ3i", *row["settings"], node if row["node"] else 0, *row["dimensions"])
         flags = row["channels"]
         put(data, "Q10xH", base+0x1a628d8, row["capacity"])
         put(data+48, "4Q", positions, color if flags & 1 else 0, radius if flags & 2 else 0, size if flags & 4 else 0)

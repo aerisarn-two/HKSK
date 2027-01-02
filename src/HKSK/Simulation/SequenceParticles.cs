@@ -66,9 +66,11 @@ public readonly record struct SequenceEmissionVolume(SequenceVolume Shape, Vecto
 
 /// <summary>NiPSysEmitter slot 42. The draw source supplies Skyrim CRT rand()
 /// results in call order. The sink receives particles before slot 38 modifiers.</summary>
-public sealed class SequenceParticleEmitter
+public sealed class SequenceParticleEmitter(float remainder = .5f)
 {
-    public float Remainder { get; private set; }
+    // Both FA07E4 and FA08B5 start with half a particle.
+    public float Remainder { get; private set; } = remainder is >= 0 and < 1 ? remainder
+        : throw new ArgumentOutOfRangeException(nameof(remainder));
     private const float Unit = 1f / short.MaxValue;
     private const int TableSize = 512;
     private static readonly (float Sin, float Cos)[] angles = Table();
