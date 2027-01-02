@@ -6,9 +6,6 @@ internal sealed record NifBoolTarget(int Controller, int Blend, ushort Flags, in
     string? ModifierName, NifBoolTarget.Modifier[] Modifiers, int? Selected)
 {
     internal sealed record Modifier(int Block, string Name, string Type, bool Active);
-    [Flags]
-    private enum ControllerFlags : ushort { ManagerControlled = 1 << 5 }
-
     internal static IEnumerable<NifBoolTarget> Read(NifModel model, IEnumerable<NifBool> inputs)
     {
         foreach (var input in inputs.DistinctBy(b => b.Controller))
@@ -16,7 +13,7 @@ internal sealed record NifBoolTarget(int Controller, int Blend, ushort Flags, in
             var controller = input.Controller < 0 ? null : model.Blocks[input.Controller];
             if (controller?.Name is not ("NiVisController" or "NiPSysModifierActiveCtlr")) continue;
             ushort flags = checked((ushort)model.GetUInt(controller, "Flags"));
-            if (((ControllerFlags)flags & ControllerFlags.ManagerControlled) == 0 || input.Blend == null)
+            if (((NifControllerFlags)flags & NifControllerFlags.ManagerControlled) == 0 || input.Blend == null)
                 throw new NotSupportedException($"Expected manager-controlled {controller.Name}.");
             var target = model.GetRef(controller, "Target")
                 ?? throw new InvalidDataException($"Missing target for controller {input.Controller}.");

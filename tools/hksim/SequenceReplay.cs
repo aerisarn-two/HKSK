@@ -19,7 +19,8 @@ internal static class SequenceReplay
         Dictionary<string, double>? Variables = null, Dictionary<int, Dictionary<string, double>>? VariableFrames = null,
         Dictionary<int, string[]>? Events = null, uint RandomState = 0, TransitionEvents? DefaultEvents = null,
         RangeInputs? RangeCloneScratch = null, bool SampleFloats = false, bool BlendFloats = false, bool BlendBools = false,
-        bool WriteBools = false, bool BlendPoints = false);
+        bool WriteBools = false, bool BlendPoints = false, bool WriteShaders = false,
+        Dictionary<int, SequenceUvBank>? UvBanks = null);
     private enum Operation { Open, Missing, Sample, Stop }
     private sealed record FloatSample(int Block, int Controller, string Target, int Index, float? Value);
     private sealed record Call(Operation Operation, string Sequence, float? Time = null, float? Weight = null,
@@ -40,7 +41,8 @@ internal static class SequenceReplay
     {
         if (plan.Controllers == null && sceneSource == null || plan.Frames < 1 || plan.Hz is < 1 or > 1000 ||
             plan.Events?.Any(p => (uint)p.Key >= plan.Frames || p.Value == null) == true ||
-            plan.VariableFrames?.Any(p => (uint)p.Key >= plan.Frames || p.Value == null) == true)
+            plan.VariableFrames?.Any(p => (uint)p.Key >= plan.Frames || p.Value == null) == true ||
+            plan.UvBanks?.Any(p => !plan.WriteShaders || (uint)p.Key >= plan.Frames || !Enum.IsDefined(p.Value)) == true)
             throw new InvalidDataException("Supply controllers, positive frames, valid hz and in-range inputs.");
         var file = HavokFile.Load(Path.GetFullPath(path));
         var project = file.First<hkbProjectData>() is { } data ? new SkyrimProject(new ProjectFile(file, data)) : null;
@@ -49,7 +51,9 @@ internal static class SequenceReplay
             throw new NotSupportedException("Expected a state machine root.");
         List<Call> calls = [];
         bool blendBools = plan.BlendBools || plan.WriteBools;
-        if ((plan.SampleFloats || plan.BlendFloats || blendBools || plan.BlendPoints) && sceneSource == null)
+        bool blendFloats = plan.BlendFloats || plan.WriteShaders;
+        bool blendPoints = plan.BlendPoints || plan.WriteShaders;
+        if ((plan.SampleFloats || blendFloats || blendBools || blendPoints) && sceneSource == null)
             throw new InvalidDataException("Controller interpolation requires a NIF.");
         Dictionary<SequenceController, NifFloat[]> blocks = [];
         Dictionary<int, SequenceFloat> curves = [];
@@ -87,9 +91,9 @@ internal static class SequenceReplay
         }
         SequenceController Create(NifScene.Entry entry)
         {
-            var c = entry.Data.Create(entry.Name, plan.BlendFloats ? entry.Floats.Select(Link).ToArray() : null,
+            var c = entry.Data.Create(entry.Name, blendFloats ? entry.Floats.Select(Link).ToArray() : null,
                 blendBools ? entry.Bools.Select(LinkBool).ToArray() : null,
-                plan.BlendPoints ? entry.Points.Select(LinkPoint).ToArray() : null);
+                blendPoints ? entry.Points.Select(LinkPoint).ToArray() : null);
             if (plan.SampleFloats)
             {
                 blocks.Add(c, entry.Floats);
@@ -150,9 +154,12 @@ internal static class SequenceReplay
         }
         var initial = player.Sequences.ToArray();
         List<object> trace = [];
-        List<object>? blendTrace = plan.BlendFloats || blendBools || plan.BlendPoints ? [] : null;
+        List<object>? blendTrace = blendFloats || blendBools || blendPoints ? [] : null;
         var targets = plan.WriteBools ? new NifBoolWrites(sceneSource!.BoolTargets) : null;
+        var shaders = plan.WriteShaders ? new NifShaderWrites(sceneSource!.ShaderTargets) : null;
+        var bank = SequenceUvBank.Second;
         List<object> targetTrace = [];
+        List<object> shaderTrace = [];
         for (int i = 0; i < plan.Frames; i++)
         {
             calls.Clear();
@@ -170,24 +177,39 @@ internal static class SequenceReplay
             RootProbe.Validate(frame.Pose, rig.Count);
             if (blendTrace != null)
             {
-                var values = blends.Where(b => b.Value.Count > 0)
-                    .Select(b => new { block = b.Key, inputs = b.Value.Count, value = (object?)b.Value.Sample() }).ToList();
+                List<object> values = [];
+                Dictionary<int, float?> numbers = [];
+                foreach (var (block, blend) in blends)
+                {
+                    if (blend.Count == 0) continue;
+                    var value = blend.Sample();
+                    numbers.Add(block, value);
+                    values.Add(new { block, inputs = blend.Count, value });
+                }
                 Dictionary<int, bool?> results = [];
                 foreach (var (block, blend) in boolBlends)
                 {
                     if (blend.Count == 0) continue;
                     var value = blend.Sample();
                     results.Add(block, value);
-                    values.Add(new { block, inputs = blend.Count, value = (object?)value });
+                    values.Add(new { block, inputs = blend.Count, value });
                 }
+                Dictionary<int, System.Numerics.Vector3?> points = [];
                 foreach (var (block, blend) in pointBlends)
                 {
                     if (blend.Count == 0) continue;
-                    float[]? value = blend.Sample() is { } p ? [p.X, p.Y, p.Z] : null;
-                    values.Add(new { block, inputs = blend.Count, value = (object?)value });
+                    var point = blend.Sample();
+                    points.Add(block, point);
+                    float[]? value = point is { } p ? [p.X, p.Y, p.Z] : null;
+                    values.Add(new { block, inputs = blend.Count, value });
                 }
                 blendTrace.Add(new { frame = i, values });
                 if (targets != null) targetTrace.Add(targets.Visit(i, results));
+                if (shaders != null)
+                {
+                    if (plan.UvBanks?.TryGetValue(i, out var next) == true) bank = next;
+                    shaderTrace.Add(shaders.Visit(i, bank, numbers, points));
+                }
             }
             if (summary != null)
             {
@@ -207,15 +229,17 @@ internal static class SequenceReplay
                     name = editor.Strings.m_eventNames[e.EventId], e.Payload, e.TargetState, e.Child
                 }).ToArray()).ToArray() });
         }
-        string scope = targets != null ? "Post-step visibility and particle modifier activation on supplied controller visits"
+        string scope = shaders != null ? "Post-step shader fields and optional boolean targets on supplied controller visits"
+                : targets != null ? "Post-step visibility and particle modifier activation on supplied controller visits"
                 : sceneSource != null ? "NIF sequence clocks and text keys with object graph assets; no target writes"
                 : project == null ? "Object behavior with supplied sequence controllers and a single reference bone"
                 : "Object project with supplied sequence controllers and character assets";
         if (blendTrace != null)
             return new { scope, fullGraph = false, sceneSource, bones = rig.Count, initial, trace, blendTrace,
                 boolTargets = sceneSource!.BoolTargets, targetTrace,
+                shaderTargets = sceneSource.ShaderTargets, shaderTrace,
                 pointStreams = sceneSource.Controllers.SelectMany(c => c.Points.Select(p => p.Stream(c.Block))),
-                floatStreams = sceneSource.Controllers.SelectMany(c => c.Floats.Where(_ => plan.BlendFloats).Select(f => f.Stream(c.Block))),
+                floatStreams = sceneSource.Controllers.SelectMany(c => c.Floats.Where(_ => blendFloats).Select(f => f.Stream(c.Block))),
                 boolStreams = sceneSource.Controllers.SelectMany(c => c.Bools.Select(b => new
                     { sequence = c.Block, b.Block, b.Blend, b.Priority, b.Mode, b.Pose, b.Keys })) };
         return new { scope, fullGraph = false, sceneSource, bones = rig.Count, initial, trace };

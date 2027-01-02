@@ -581,6 +581,36 @@ TBC and step interpolation. Bound Bow, Eye of Magnus, rune lightning
 and eclipse burst matched 4,200 blended triples including 1,200 with
 two sources. This checks the interpolator output, before shader writes.
 
+`"writeShaders": true` enables both scalar and point blends and visits
+the five supported effect, lighting and alpha-test controllers after
+the graph step. `shaderTargets` identifies properties, selectors and
+fields. `shaderTrace` records writes and previous values by property.
+Fields with no observed write start unknown. UV scales and offsets have
+two banks. `uvBanks` selects the effective bank (`First` or `Second`)
+from a frame onward, defaulting to `Second` as in the PE initial data.
+The game XORs `+20D69D0` and `+20D69D4`; `93DB08` and `93DB7B` switch
+the second word around one scene update. The caller supplies the bank
+schedule, controller visits and distinct material storage.
+
+```sh
+dotnet "$sim" --play-nif "$meshes" "$models/effects/trailerfx/tfxdragondissolve.nif" \
+  < tools/hksim/cases/nif-shaders.json > shaders.json
+python3 tools/hksim/native_nif_float.py "$exe" --replay < shaders.json
+```
+
+`157BED0` converts falloff angles from degrees with the imported `cosf`
+and calls `152ADF0` for effect alpha (lower bound only). `157AC20`
+stores lighting alpha unchanged and writes the emissive multiplier to
+the property. `157C540` writes RGB without touching alpha. `157B890`
+selects material specular or indirect emissive storage. `157CA50`
+checks for an absent alpha target, clamps to [0,255] and truncates.
+The fixture runs the native offset initializers, supplies host `cosf`
+and checks every destination byte and write span. The dissolve,
+`effects/ashpileghostdark01.nif` and `dlc01/traps/lighttrap/lighttrap01.nif`
+startup cases together exercise all 24 installed selector combinations
+in 10,200 writes. The Skull of Corruption destruction scene also
+exercises negative alpha and nonzero falloff angles.
+
 The manager links sequences in storage order (`F4F46B`). `F501F0`
 rejects an already owned pointer. `F52F63` replaces the name lookup
 when another object has the same fixed name. `native_sequence.lookups`

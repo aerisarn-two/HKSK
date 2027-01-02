@@ -1,0 +1,5 @@
+{
+  "frames": 150,
+  "writeShaders": true,
+  "uvBanks": { "30": "First", "90": "Second" }
+}

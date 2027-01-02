@@ -11,6 +11,7 @@ from unicorn import UC_HOOK_CODE, UC_PROT_EXEC, UC_PROT_READ, x86_const as x
 from native_check import Native, PE, bits
 from native_movement import f32
 from native_nif_targets import map_targets, target_visits
+from native_nif_shader import map_shaders, shader_visits
 
 
 def controller_ids(native):
@@ -47,11 +48,13 @@ def controller_ids(native):
                 assert u.reg_read(x.UC_X86_REG_RAX) == text+i+1
 
 
-def fixture(exe, writes=False):
+def fixture(exe, writes=False, shaders=False):
     pe, native = PE(exe), Native(exe)
     u, base, put = native.u, native.base, native.movement.put
     if writes:
         map_targets(native, pe)
+    if shaders:
+        map_shaders(native, pe)
     for name, table, slot, method in (("NiPosData", 0x1a54250, 24, 0xf714c0),
                                       ("NiPoint3Interpolator", 0x1a5aa88, 39, 0xf84cf0),
                                       ("NiBlendPoint3Interpolator", 0x1a568a0, 39, 0xf73dc0),
@@ -177,7 +180,8 @@ def run(exe, rows):
 def replay(exe, report):
     """Supply the open/sample/stop stream; visit real blend slots after each frame."""
     targets = report.get("boolTargets", [])
-    native, load = fixture(exe, bool(targets))
+    shaders = report.get("shaderTargets", [])
+    native, load = fixture(exe, bool(targets), bool(shaders))
     u, base, put = native.u, native.base, native.movement.put
     arena = 0x1900000
     u.mem_map(arena, 0x1000000)
@@ -235,6 +239,9 @@ def replay(exe, report):
 
     counts = Counter()
     visit = target_visits(native, alloc, blends, targets) if targets else None
+    shade = shader_visits(native, alloc, blends, shaders) if shaders else None
+    if shade:
+        assert len(report["shaderTrace"]) == len(report["trace"])
     if visit:
         assert len(report["targetTrace"]) == len(report["trace"])
     for step, expected in zip(report["trace"], report["blendTrace"], strict=True):
@@ -280,6 +287,9 @@ def replay(exe, report):
         if visit:
             assert report["targetTrace"][frame]["frame"] == frame
             visit(report["targetTrace"][frame], counts)
+        if shade:
+            assert report["shaderTrace"][frame]["frame"] == frame
+            shade(report["shaderTrace"][frame], counts)
     assert counts["blends"]
     print(json.dumps(counts))
 

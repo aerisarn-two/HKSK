@@ -4,10 +4,14 @@ using HKSK.Simulation;
 using HKX2;
 using NIFSharp;
 
+[Flags]
+internal enum NifControllerFlags : ushort { ManagerControlled = 1 << 5 }
+
 /// <summary>Bind the project and controller manager attached to one SE scene root.</summary>
 internal sealed record NifScene(string Project, int? Manager, NifScene.Entry[] Controllers)
 {
     internal NifBoolTarget[] BoolTargets { get; init; } = [];
+    internal NifShaderTarget[] ShaderTargets { get; init; } = [];
     internal sealed record Entry(int Block, string Name, SequenceReplay.Controller Data)
     {
         internal NifFloat[] Floats { get; init; } = [];
@@ -19,9 +23,10 @@ internal sealed record NifScene(string Project, int? Manager, NifScene.Entry[] C
 
     internal static NifScene Load(string path, SequenceReplay.Plan plan) =>
         Read(NifModel.Load(path, Schema.Value), floats: plan.SampleFloats || plan.BlendFloats,
-            bools: plan.BlendBools, writes: plan.WriteBools, points: plan.BlendPoints);
+            bools: plan.BlendBools, writes: plan.WriteBools, points: plan.BlendPoints, shaders: plan.WriteShaders);
 
-    private static NifScene Read(NifModel model, bool floats = false, bool bools = false, bool writes = false, bool points = false)
+    private static NifScene Read(NifModel model, bool floats = false, bool bools = false, bool writes = false,
+        bool points = false, bool shaders = false)
     {
         if (model.Version != 0x14020007 || model.BSVersion is not (83 or 100))
             throw new NotSupportedException($"Expected a Skyrim NIF, got {model.Version:X8}/{model.BSVersion}.");
@@ -59,14 +64,15 @@ internal sealed record NifScene(string Project, int? Manager, NifScene.Entry[] C
                 new(Number(sequence, "Stop Time"), Number(sequence, "Start Time"),
                     Number(sequence, "Frequency"), cycle == Cycle.Loop, text))
                 {
-                    Floats = floats ? NifFloat.Read(model, sequence) : [],
+                    Floats = floats || shaders ? NifFloat.Read(model, sequence) : [],
                     Bools = bools || writes ? NifBool.Read(model, sequence) : [],
-                    Points = points ? NifPoint.Read(model, sequence) : []
+                    Points = points || shaders ? NifPoint.Read(model, sequence) : []
                 });
         }
         return new(project, model.IndexOf(manager), [.. controllers])
         {
-            BoolTargets = writes ? NifBoolTarget.Read(model, controllers.SelectMany(c => c.Bools)).ToArray() : []
+            BoolTargets = writes ? NifBoolTarget.Read(model, controllers.SelectMany(c => c.Bools)).ToArray() : [],
+            ShaderTargets = shaders ? NifShaderTarget.Read(model, controllers).ToArray() : []
         };
     }
 
