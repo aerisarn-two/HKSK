@@ -1457,6 +1457,29 @@ equal to or longer than the pending range on 167, 118 and 54 admissions
 respectively, with 2,540 rows admitted from the tail. Another 143 gaps
 persisted across a held update.
 
+### Particle effect-lighting queue
+
+```sh
+dotnet "$sim" --sample-nif-lighting "$meshes" "$models" |
+  python3 tools/hksim/native_nif_float.py "$exe" --controllers
+```
+
+`particleLighting` adds the callback installed at `14EAEF4` to the
+particle lifecycle replay. After the world count is reported, `F99750`
+calls `14EC060`. A shader with `Effect_Lighting` (bit 30 of Shader
+Flags 2) submits the system even with zero active particles. Held
+controllers do not submit. `150E780` selects the list at manager
+`+1C8`; `222820` appends a strong reference, including duplicates.
+`lightingTrace` records the new entries in order and the capacity
+after each frame. The fixture supplies a single thread, fresh storage
+on successful allocations and no intervening renderer consumption.
+
+Across 907 runnable scenes the native comparison checked 25,842
+callbacks, 6,649 appends (5,076 empty systems) and 557 allocations,
+including the retained pointers and reference counts after growth.
+236 of 922 systems had the flag. Renderer consumption, release and
+allocation failures were not part of this comparison.
+
 ### Mesh particles with linked scene children
 
 ```sh

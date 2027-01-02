@@ -27,7 +27,7 @@ internal static class SequenceReplay
         bool WriteTransforms = false, uint[]? WorldCounters = null, bool WriteBounds = false, bool WriteScalars = false,
         SequenceParticleFrame[]? ParticleFrames = null, int[]? VolumeDraws = null, bool ParticleUpdates = false,
         bool ParticleLife = false, uint? SceneSeed = null, float[][]? ParentWorlds = null, SequenceWind[]? Wind = null,
-        ParticleContext[]? ParticleContexts = null);
+        ParticleContext[]? ParticleContexts = null, bool ParticleLighting = false);
     private enum Operation { Open, Missing, Sample, Stop }
     private sealed record FloatSample(int Block, int Controller, string Target, int Index, float? Value);
     private sealed record Call(Operation Operation, string Sequence, float? Time = null, float? Weight = null,
@@ -77,6 +77,8 @@ internal static class SequenceReplay
             throw new InvalidDataException("Particle updates require particleFrames and writeTransforms.");
         if (plan.ParticleLife && (!plan.ParticleUpdates || !plan.WriteBounds || plan.VolumeDraws == null))
             throw new InvalidDataException("Particle simulation requires particleUpdates, writeBounds and volumeDraws.");
+        if (plan.ParticleLighting && !plan.ParticleLife)
+            throw new InvalidDataException("Particle lighting requires particleLife.");
         if (plan.ParticleContexts is { } contexts && (!plan.ParticleLife || contexts.Length != plan.Frames ||
             contexts.Any(c => c == null || !float.IsFinite(c.View.Distance) ||
                 c.Overrides?.Values.Any(v => !float.IsFinite(v.Distance)) == true)))
@@ -208,7 +210,7 @@ internal static class SequenceReplay
         List<object> scalarTrace = [];
         var draws = plan.VolumeDraws == null ? null : new NifParticleDraws(plan.VolumeDraws);
         var life = plan.ParticleLife ? new NifParticleLife(sceneSource!.Hierarchy!, bounds!, world!, draws!, targets,
-            plan.SceneSeed is uint seed ? new SceneRandom(seed) : null, plan.Wind) : null;
+            plan.SceneSeed is uint seed ? new SceneRandom(seed) : null, plan.Wind, plan.ParticleLighting) : null;
         var volumes = draws == null ? null : new NifVolumes(sceneSource!, world!, draws, life);
         var updates = plan.ParticleUpdates ? new NifParticleUpdates(sceneSource!, life) : null;
         List<object> updateTrace = [];
@@ -351,7 +353,7 @@ internal static class SequenceReplay
                 scalarTargets = sceneSource.ScalarTargets, scalarTrace,
                 emitters = sceneSource.Emitters, emitterTrace, volumeSource = volumes?.Source,
                 updateSource = updates?.Source, updateTrace, particleExclusions = life?.Excluded,
-                plan.SceneSeed, windTrace = life?.WindTrace, budgetTrace = life?.BudgetTrace,
+                plan.SceneSeed, windTrace = life?.WindTrace, budgetTrace = life?.BudgetTrace, lightingTrace = life?.LightingTrace,
                 hierarchy = sceneSource.Hierarchy?.SourceData, sceneTrace, managerTrace,
                 transformSource = transforms?.Source, transformTrace,
                 worldSource = world?.Source, worldTrace,

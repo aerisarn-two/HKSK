@@ -282,6 +282,71 @@ def bind_mesh(native, alloc, emitter, mesh, owner):
         put(geom+0x158, "HH", item["triangles"], item["vertices"])
 
 
+def lighting_queue(native, alloc, cleanup, report, objects, counts):
+    """SE's installed F99750 callback through reference acquisition."""
+    base, u, put = native.base, native.u, native.movement.put
+    manager = alloc(512)
+    thread = alloc(16)
+    u.mem_write(thread, b"\xb8\x01\x00\x00\x00\xc3")
+    for rva in (0x17c8440, 0x20d68b0, 0x331f118):
+        cleanup.callback(u.mem_write, base+rva, bytes(u.mem_read(base+rva, 8)))
+    put(base+0x17c8440, "Q", thread)
+    put(base+0x20d68b0, "Q", manager)
+    u.emu_start(base+0x14eaeed, base+0x14eaefb, count=3)
+    assert u.mem_read(base+0x331f118, 8) == struct.pack("<Q", base+0x14ec060)
+    cleanup.callback(u.mem_write, base+0xcde6a0, bytes(u.mem_read(base+0xcde6a0, 1)))
+    put(base+0xcde6a0, "B", 0xc3)
+    systems = {e["controller"]: e["object"] for e in report["emitters"]}
+    refs = Counter()
+    for source in report["volumeSource"]:
+        if not source.get("simulation"):
+            continue
+        index = systems[source["controller"]]
+        obj = objects[index]
+        refs[obj], = struct.unpack("<I", u.mem_read(obj+8, 4))
+        shader, = struct.unpack("<Q", u.mem_read(obj+0x128, 8))
+        flags = source["simulation"]["shader"]
+        assert bool(shader) == (flags is not None)
+        if shader:
+            put(shader+56, "Q", flags)
+    expected = []
+
+    def observe(uc, pc, length, unused):
+        if pc == base+0x14ec060:
+            counts["postUpdates"] += 1
+        elif pc == base+0x222820:
+            assert uc.reg_read(x.UC_X86_REG_RCX) == manager+0x1c8
+            assert uc.mem_read(TLS+0x80+0x768, 4) == struct.pack("<I", 32)
+            counts["lightingAppends"] += 1
+        else:
+            # CE0CD0/CE0D50 return from the allocator. Supply fresh
+            # storage, retaining the native capacity and pointer copies.
+            uc.reg_write(x.UC_X86_REG_RAX, alloc(uc.reg_read(x.UC_X86_REG_EDX)))
+            counts["lightingAllocations"] += 1
+    for rva in (0x14ec060, 0x222820, 0xce0d22, 0xce0e1d):
+        pc = base+rva
+        cleanup.callback(u.hook_del, u.hook_add(UC_HOOK_CODE, observe, begin=pc, end=pc))
+    tls = bytes(u.mem_read(TLS+0x80+0x768, 4))
+
+    def check(frame):
+        step = report["lightingTrace"][frame]
+        for index in step["queued"]:
+            obj = objects[index]
+            expected.append(obj)
+            refs[obj] += 1
+        ptr, capacity, size = struct.unpack("<QI4xI", u.mem_read(manager+0x1c8, 20))
+        assert (capacity, size) == (step["capacity"], len(expected)), (frame, capacity, size, step)
+        if size:
+            assert u.mem_read(ptr, size*8) == struct.pack(f"<{size}Q", *expected), frame
+        for obj, count in refs.items():
+            assert u.mem_read(obj+8, 4) == struct.pack("<I", count), (frame, obj, count)
+        assert u.mem_read(manager+0x1f8, 8) == bytes(8)
+        assert u.mem_read(TLS+0x80+0x768, 4) == tls
+        assert counts["postUpdates"] == counts["particleUpdates"]
+        counts["lightingFrames"] += bool(step["queued"])
+    return check
+
+
 def begin_budget(native, step, counts):
     base, u = native.base, native.u
     if step["external"]:
@@ -558,7 +623,8 @@ def map_life(native, pe):
                  0x157e000, 0x14e7000, 0x1b2e000, 0x1b4e000, 0x1b4000, 0xfb8000, 0x2b6000, 0xfac000,
                  0xfa7000, 0xfbf000, 0x1a67000, 0x1a6b000, 0xfd8000, 0xfb5000, 0xfb6000, 0xfc1000,
                  0x20ce000, 0xef7000, 0xfbd000, 0xfbe000, 0x1002000, 0x1a72000, 0x1815000, 0x18d5000,
-                 0xfb3000, 0xfb4000, 0x909000, 0x1895000, 0xedc000):
+                 0xfb3000, 0xfb4000, 0x909000, 0x1895000, 0xedc000,
+                 0x14ea000, 0x14ec000, 0x150e000, 0x222000):
         if not any(a <= base+page <= b for a, b, _ in u.mem_regions()):
             u.mem_map(base+page, 4096, UC_PROT_READ | UC_PROT_EXEC)
             off = pe.va2off(base+page)

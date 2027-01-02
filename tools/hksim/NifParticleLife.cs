@@ -6,18 +6,21 @@ using Kind = HKSK.Simulation.SequenceParticleModifier;
 /// <summary>Bind only complete modifier lists. Each unbound system keeps
 /// its previous probe boundary and reports the missing operation.</summary>
 internal sealed class NifParticleLife(NifHierarchy hierarchy, NifBounds bounds, NifWorld world,
-    NifParticleDraws draws, NifBoolWrites? targets, SceneRandom? random, SequenceWind[]? wind)
+    NifParticleDraws draws, NifBoolWrites? targets, SceneRandom? random, SequenceWind[]? wind, bool lighting)
 {
     private sealed record FieldSlot(int Index, object Source,
         Func<NifScalarWrites, ISequenceParticleField> Resolve);
     private sealed record Slot(SequenceParticleSystem System, Kind[] Modifiers, (int Block, bool Active)[] Gates,
         int? RotationBlock, FieldSlot[] Fields,
-        int? InheritObject, NifParticleCollider[]? Colliders);
+        int? InheritObject, NifParticleCollider[]? Colliders, SequenceParticleShaderFlags? Shader);
     private readonly Dictionary<int, Slot> slots = [];
     internal SequenceParticleBudget Budget { get; } = new();
     internal List<object> Excluded { get; } = [];
     internal List<object> WindTrace { get; } = [];
     internal List<object> BudgetTrace { get; } = [];
+    internal List<object> LightingTrace { get; } = [];
+    private readonly SequenceParticleLighting<int> queue = new();
+    private int firstLight;
     private SequenceReplay.ParticleContext? context;
     private uint before;
     private System.Numerics.Vector3 currentWind;
@@ -41,6 +44,11 @@ internal sealed class NifParticleLife(NifHierarchy hierarchy, NifBounds bounds, 
     {
         if (context != null && slots.Count != 0)
             BudgetTrace.Add(new { context.Limit, context.External, before, Budget.Factor, after = Budget.Total });
+        if (lighting && slots.Count != 0)
+        {
+            LightingTrace.Add(new { queued = queue.Pending.Skip(firstLight).ToArray(), queue.Capacity });
+            firstLight = queue.Pending.Count;
+        }
     }
 
     private bool HasWind { get; set; }
@@ -241,12 +249,16 @@ internal sealed class NifParticleLife(NifHierarchy hierarchy, NifBounds bounds, 
             DeathSpawn = byKind.TryGetValue(Kind.AgeDeath, out var age)
                 ? NifParticleCollider.Spawner(model, age, "Spawn on Death") : null
         };
-        slots.Add(target.Object, new(system, [.. order], [.. gates], rotationBlock, [.. fields], inheritObject, colliders));
+        ulong? shader = null;
+        if (lighting && model.GetRef(model.Blocks[target.Object], "Shader Property") is { } property)
+            shader = model.GetUInt(property, "Shader Flags 1") | ((ulong)model.GetUInt(property, "Shader Flags 2") << 32);
+        slots.Add(target.Object, new(system, [.. order], [.. gates], rotationBlock, [.. fields], inheritObject, colliders,
+            (SequenceParticleShaderFlags?)shader));
         HasWind |= order.Contains(Kind.Wind);
         return new { skip, order, lod = Words(settings.Begin, settings.End, settings.Emission, settings.Radius),
             active = gates.Select(g => g.Active), forces = fields.Select(f => f.Source),
             inheritance = InheritSettings(inheritance), inheritObject, inheritFlags,
-            colliders = colliders?.Select(c => c.Source()), strip, system.DeathSpawn,
+            colliders = colliders?.Select(c => c.Source()), strip, system.DeathSpawn, shader,
             rotation = RotationSettings(rotation, channels), atlas = AtlasSettings(atlas),
             colors = curve is { } color ? NifParticleAppearance.Raw(color) : null, scales = scales == null ? null : Words(scales) };
     }
@@ -282,6 +294,7 @@ internal sealed class NifParticleLife(NifHierarchy hierarchy, NifBounds bounds, 
                 spawn: spawns == null ? null : s => spawns.Add(SpawnState(s)));
             bounds.SetParticleModel(id, system.Bound);
             if (system.BoundPresenceChanged) hierarchy.MarkParticleBoundTransition(id);
+            if (lighting) queue.Publish(id, slot.Shader);
         }
         return new { visited, view, scales = Words(system.Scale, system.PreviousScale, system.RadiusScale),
             system.First, pending = system.Pending.Length, bound = NifBounds.Raw(system.Bound),

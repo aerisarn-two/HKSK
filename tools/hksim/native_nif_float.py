@@ -15,7 +15,7 @@ from native_nif_targets import map_targets, target_visits
 from native_nif_shader import map_shaders, shader_visits
 from native_nif_visits import prepare
 from native_nif_transform import map_transforms, transform_visits
-from native_particles import begin_budget, map_life, map_particles, publish_wind, seed_scene
+from native_particles import begin_budget, lighting_queue, map_life, map_particles, publish_wind, seed_scene
 
 
 def controller_ids(native):
@@ -315,6 +315,7 @@ def replay(native, load, traversal, report, cleanup):
     if hierarchy:
         assert len(report["sceneTrace"]) == len(report["trace"])
         update = bind(hierarchy, live, objects, worlds, bounds, alloc)
+    lights = lighting_queue(native, alloc, cleanup, report, objects, counts) if report.get("lightingTrace") else None
     if shade:
         assert len(report["shaderTrace"]) == len(report["trace"])
     if visit:
@@ -348,6 +349,8 @@ def replay(native, load, traversal, report, cleanup):
             world = report["worldTrace"][frame] if worlds else None
             bound = report["boundTrace"][frame] if bounds is not None else None
             entries, dispatched = update(scene, checks, timed[frame]["time"] if timed else None, world, bound)
+            if lights:
+                lights(frame)
             if report.get("budgetTrace"):
                 assert u.mem_read(base+0x331d858, 4) == struct.pack("<I", report["budgetTrace"][frame]["after"]), frame
             if bound:
