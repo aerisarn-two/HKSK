@@ -40,11 +40,13 @@ public static class Modifiers
 
         switch (modifier)
         {
-            case hkbModifierList list:
+            case hkbModifierList or hkbEventDrivenModifier:
             {
+                bool open = modifier is not hkbEventDrivenModifier gate || gate.m_activeByDefault ||
+                    (events?.Raised(variables.EventNameOf(gate.m_activateEventId)) ?? false);
                 bool wrote = false;
-                foreach (hkbModifier inner in list.m_modifiers ?? [])
-                    wrote |= Apply(inner, variables, properties, events, speeds);
+                foreach (var edge in NodeChildren.Enumerate(modifier, ChildFlags.Active, new(Enabled: true, GateOpen: open)))
+                    wrote |= Apply((hkbModifier?)edge.Node, variables, properties, events, speeds);
 
                 return wrote;
             }
@@ -86,14 +88,6 @@ public static class Modifiers
                 return Bindings.Write(sampler, "speedOut", answer, variables);
             }
 
-            case hkbEventDrivenModifier driven:
-                // It wraps a modifier that runs only between its activate and
-                // deactivate events. With no queue to remember, the activate event
-                // being raised is what makes it active.
-                return (driven.m_activeByDefault ||
-                        (events?.Raised(variables.EventNameOf(driven.m_activateEventId)) ?? false)) &&
-                       Apply(driven.m_modifier, variables, properties, events, speeds);
-
             default:
                 return false;
         }
@@ -116,8 +110,8 @@ public static class Modifiers
         switch (modifier)
         {
             case hkbModifierList list:
-                foreach (hkbModifier inner in list.m_modifiers ?? [])
-                    foreach ((int variable, int value) in StateWrites(inner, stateOf))
+                foreach (var edge in NodeChildren.Enumerate(list, ChildFlags.All))
+                    foreach ((int variable, int value) in StateWrites((hkbModifier?)edge.Node, stateOf))
                         yield return (variable, value);
 
                 break;

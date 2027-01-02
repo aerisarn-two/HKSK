@@ -19,6 +19,7 @@ public sealed partial class BlenderPlayer
         public Fade Effect { get; private set; } = new(node.m_fTransitionDuration, Timing.Markers);
         public float Remaining, Age;
         public bool Crossing => mode == CyclicMode.Crossing;
+        public hkbGenerator? Frozen => Crossing ? clone.Saved : null;
         public CyclicState State => new(node.m_name, mode, live.Inputs.Parameter, Remaining, Age)
             { EffectDuration = Crossing ? Effect.CurrentSeconds : null };
         private readonly SyncPair pair = new();
@@ -43,10 +44,10 @@ public sealed partial class BlenderPlayer
                 node.m_EventToFreezeBlendValue.m_payload != null || node.m_EventToCrossBlend.m_payload != null)
                 throw new NotSupportedException($"Expected an unbound cyclic compass with ordinary speed ladders: {node.m_name}.");
             var clone = new Branch(id-1, b.m_name, (BlenderFlags)b.m_flags, b.m_indexOfSyncMasterChild, b.m_minCyclicBlendParameter,
-                b.m_maxCyclicBlendParameter, live.Inputs, null) { Children = live.Children };
+                b.m_maxCyclicBlendParameter, live.Inputs, null) { Saved = b, Children = live.Children };
             return new Branch(id, node.m_name, BlenderFlags.Synchronize, -1, 0, 0,
                 new(0, node.m_fBlendParameter, [], [1, 1]) { TransitionDuration = node.m_fTransitionDuration }, new(node, variables))
-                { Children = [live, clone], Cyclic = new(node, live, clone) };
+                { Saved = node, Children = [live, clone], Cyclic = new(node, live, clone) };
         }
 
         public void Dispatch(int id, float duration)
@@ -93,7 +94,6 @@ public sealed partial class BlenderPlayer
                 Remaining -= wrapper.Step;
                 if (Remaining <= 0) mode = CyclicMode.Tracking;
             }
-            wrapper.Slots = Crossing ? [0, 1] : [0];
             wrapper.Weights = [1, 0];
         }
 

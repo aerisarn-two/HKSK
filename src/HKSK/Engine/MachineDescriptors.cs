@@ -38,66 +38,50 @@ public sealed class MachineDescriptors
     public MachineDescriptors(hkbGenerator root, BehaviorLinks? links = null)
     {
         List<Descriptor> order = [];
-        Dictionary<hkbGenerator, Descriptor?> cache = new(ReferenceEqualityComparer.Instance);
-        HashSet<hkbGenerator> visiting = new(ReferenceEqualityComparer.Instance);
-
-        Descriptor? Visit(hkbGenerator? node, Descriptor? parent, int slot)
-        {
-            if (node == null) return null;
-            if (cache.TryGetValue(node, out var cached))
-            {
-                if (cached != null) parent?.Write(slot, cached); // AD04EE
-                return cached;
-            }
-            if (!visiting.Add(node))
-            {
-                if (node is hkbStateMachine) throw new NotSupportedException($"Recursive state machine {node.m_name}.");
-                throw new InvalidDataException($"Cyclic generator at {node.m_name}.");
-            }
-            System.Runtime.CompilerServices.RuntimeHelpers.EnsureSufficientExecutionStack();
-            Descriptor? result = null;
-            if (node is hkbStateMachine machine)
-            {
-                result = new(machine, order.Count, parent, slot);
-                order.Add(result);
-                machines.Add(machine, result);
-                parent?.Write(slot, result); // AD079F
-                for (int i = 0; i < machine.m_states.Count; i++)
-                    Visit(MachineRuntime.Playback(machine.m_states[i]), result, i);
-            }
-            else
-            {
-                foreach (var child in Children(node, links))
-                {
-                    // AD0C90 caches the first success. Keep visiting: every
-                    // later success still overwrites the enclosing state.
-                    var target = Visit(child, parent, slot);
-                    result ??= target;
-                }
-            }
-            visiting.Remove(node);
-            cache.Add(node, result);
-            return result;
-        }
-
-        Visit(root, null, 0);
+        new Discovery(this, links, order).Visit(root, default);
         Ordered = order.AsReadOnly();
     }
 
-    // Generator edges for descriptor discovery, independent of activation,
-    // weights, clocks and modifier enablement. Private clip controls and
-    // modifiers cannot introduce a state machine.
-    private static IEnumerable<hkbGenerator?> Children(hkbGenerator node, BehaviorLinks? links) => node switch
+    private record struct Path(Descriptor? Parent, int Slot, Descriptor? Result = null);
+
+    private sealed class Discovery(MachineDescriptors table, BehaviorLinks? links, List<Descriptor> order)
+        : GraphVisitor<hkbGenerator, Path, Descriptor>
     {
-        hkbModifierGenerator wrapper => [wrapper.m_generator],
-        hkbManualSelectorGenerator selector => selector.m_generators,
-        hkbBlenderGenerator blend => blend.m_children.Select(c => c.m_generator),
-        BSBoneSwitchGenerator bones => bones.m_ChildrenA.Select(c => c.m_pGenerator).Prepend(bones.m_pDefaultGenerator),
-        BSOffsetAnimationGenerator offset => [offset.m_pDefaultGenerator],
-        BSCyclicBlendTransitionGenerator cyclic => [cyclic.m_pBlenderGenerator],
-        BSiStateTaggingGenerator tag => [tag.m_pDefaultGenerator],
-        hkbBehaviorReferenceGenerator reference => [links?.ReferencedRoot(reference)],
-        hkbBehaviorGraph graph => [graph.m_rootGenerator],
-        _ => []
-    };
+        protected override Descriptor? Cycle(hkbGenerator node) => node is hkbStateMachine
+            ? throw new NotSupportedException($"Recursive state machine {node.m_name}.")
+            : throw new InvalidDataException($"Cyclic generator at {node.m_name}.");
+
+        protected override void Repeat(Path path, Descriptor? result)
+        {
+            if (result != null) path.Parent?.Write(path.Slot, result); // AD04EE
+        }
+
+        protected override IEnumerable<ChildEdge> Enter(hkbGenerator node, ref Path path)
+        {
+            var linked = node is hkbBehaviorReferenceGenerator reference ? links?.ReferencedFile(reference) : null;
+            var edges = NodeChildren.Enumerate(node, ChildFlags.GeneratorsOnly, new(Installed: true), linked);
+            if (node is hkbStateMachine machine)
+            {
+                var descriptor = new Descriptor(machine, order.Count, path.Parent, path.Slot);
+                path.Result = descriptor;
+                order.Add(descriptor);
+                table.machines.Add(machine, descriptor);
+                path.Parent?.Write(path.Slot, descriptor); // AD079F
+                // AF2AA0 appends effects. AD07B7 limits descriptor descent
+                // to the state prefix, not to the total child count.
+                return edges.Take(machine.m_states.Count);
+            }
+            return edges;
+        }
+
+        protected override hkbGenerator? Resolve(hkbGenerator node, Path path, ChildEdge edge, out Path incoming)
+        {
+            incoming = node is hkbStateMachine ? new(path.Result, edge.Slot) : new(path.Parent, path.Slot);
+            return edge.Generator;
+        }
+
+        // AD0C90 retains the first success; later visits still write the parent slot.
+        protected override void Connect(ref Path path, Descriptor? child) => path.Result ??= child;
+        protected override Descriptor? Finish(hkbGenerator node, Path path) => path.Result;
+    }
 }

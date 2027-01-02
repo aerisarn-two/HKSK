@@ -58,8 +58,8 @@ public sealed class BehaviorLinks
     public hkbBehaviorGraph Owner(hkbGenerator node) => Of(node).File;
     // Descriptor lookup can visit dormant edges. Validate the reference's
     // bindings only when following it into a live generator.
-    internal hkbGenerator? ReferencedRoot(hkbBehaviorReferenceGenerator reference) =>
-        targets.GetValueOrDefault(reference)?.m_rootGenerator;
+    internal hkbBehaviorGraph? ReferencedFile(hkbBehaviorReferenceGenerator reference) =>
+        targets.GetValueOrDefault(reference);
     internal Scope Of(hkbGenerator node) => owners.TryGetValue(node, out var owner) ? owner :
         throw new InvalidDataException($"No behavior owner for {node.m_name}.");
 
@@ -67,9 +67,12 @@ public sealed class BehaviorLinks
     {
         var target = ActiveGenerators.Unwrap(node);
         if (target is not hkbBehaviorReferenceGenerator reference) return target;
-        if (links == null || !links.targets.TryGetValue(reference, out var file))
+        var file = NodeChildren.Enumerate(reference, ChildFlags.Active, linked: links?.ReferencedFile(reference))
+            .SingleOrDefault().Generator as hkbBehaviorGraph;
+        if (file == null)
             throw new NotSupportedException($"Unresolved behavior {reference.m_behaviorName}.");
-        if (reference.m_variableBindingSet?.m_bindings.Count > 0 || file.m_rootGenerator is not hkbStateMachine machine)
+        if (reference.m_variableBindingSet?.m_bindings.Count > 0 ||
+            NodeChildren.Enumerate(file, ChildFlags.Active).Single().Generator is not hkbStateMachine machine)
             throw new NotSupportedException($"Expected an unbound reference to a state machine: {reference.m_name}.");
         return machine;
     }

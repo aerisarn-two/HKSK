@@ -113,6 +113,13 @@ internal sealed class StateModifiers
         if (!fixedWriters && context != null && wrapper.m_modifier is hkbModifierList { m_enable: true, m_variableBindingSet: null } list &&
             list.m_modifiers.All(m => Writer(m) || m is hkbEventDrivenModifier gate && Writer(gate.m_modifier)))
             assignments = new(words);
+        // Build the possible child operations once. ModifierScope applies
+        // the live enable and gate inputs at activation and on each rebuild.
+        void Include(hkbModifier parent, ModifierScope scope, ChildFlags flags = ChildFlags.All)
+        {
+            foreach (var edge in NodeChildren.Enumerate(parent, flags))
+                Add((hkbModifier)edge.Node!, scope);
+        }
         void Add(hkbModifier node, ModifierScope scope)
         {
             if (node is hkbEventDrivenModifier gate && Disabled(gate)) return;
@@ -180,7 +187,7 @@ internal sealed class StateModifiers
                     {
                         if (pass == ModifierPass.Activate) child.Reset();
                     });
-                Add(branch.m_modifier, child);
+                Include(branch, child);
                 if (bound && child.Generators.Count != 0)
                     throw new NotSupportedException($"Unsupported dynamic generation container on {node.m_name}.");
                 scope.Include(child);
@@ -196,7 +203,7 @@ internal sealed class StateModifiers
                     {
                         Control = new(node, () => words.Bool(enable), enables, context, null)
                     };
-                    foreach (var member in group.m_modifiers) Add(member, child);
+                    Include(group, child);
                     scope.Include(child);
                     return;
                 }
@@ -204,7 +211,7 @@ internal sealed class StateModifiers
                     throw new NotSupportedException($"Expected a fixed inner modifier list: {node.m_name}.");
                 if (!bound)
                 {
-                    if (node.m_enable) foreach (var child in group.m_modifiers) Add(child, scope);
+                    Include(group, scope, ChildFlags.Active);
                     return;
                 }
             }
@@ -906,8 +913,7 @@ internal sealed class StateModifiers
             if (container)
             {
                 scope.Control = lifetime;
-                if (node is hkbModifierList listRoot)
-                    foreach (var child in listRoot.m_modifiers) Add(child, scope);
+                if (node is hkbModifierList listRoot) Include(listRoot, scope);
                 return;
             }
             onEvent.Add((_, _) => lifetime.Receive());
@@ -918,7 +924,7 @@ internal sealed class StateModifiers
                 {
                     if (pass == ModifierPass.Activate) lifetime.Run(pass, dt, suppressed);
                 });
-                foreach (var child in list.m_modifiers) Add(child, scope);
+                Include(list, scope);
                 leaves.Add((pass, dt, suppressed) =>
                 {
                     if (pass != ModifierPass.Activate) lifetime.Run(pass, dt, suppressed);
@@ -932,7 +938,7 @@ internal sealed class StateModifiers
                 throw new NotSupportedException($"Invalid event gate: {driven.m_name}.");
             if (driven.m_variableBindingSet?.m_bindings.Count > 0) Add(driven, root);
             else ExclusiveNodes.Add(driven);
-            Add(driven.m_modifier, root);
+            Include(driven, root);
         }
         else Add(wrapper.m_modifier, root);
         if (fixedWriters) ExclusiveNodes.Remove(wrapper.m_modifier);

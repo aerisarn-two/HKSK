@@ -69,7 +69,7 @@ public static class ActiveGenerators
                 !(seen ??= new(ReferenceEqualityComparer.Instance)).Add(wrapper))
                 throw new InvalidDataException($"Cyclic generator chain on {wrapper.m_name}.");
             chain?.Push(wrapper);
-            node = wrapper.m_generator;
+            node = NodeChildren.Enumerate(wrapper, ChildFlags.GeneratorsOnly).Single().Generator;
         }
         return node;
     }
@@ -112,26 +112,6 @@ public static class ActiveGenerators
         node is hkbBlenderGenerator pair && FixedPair(pair) &&
         pair.m_children.All(c => c.m_generator is hkbStateMachine && c.m_variableBindingSet == null);
 
-    // Speed selects between a standing machine and a cyclic ladder of
-    // directional machines. Their output bindings can alias the same word.
-    internal static hkbStateMachine? DirectionalTarget(hkbGenerator? node)
-    {
-        const short ladder = (short)(BlenderFlags.Synchronize | BlenderFlags.Parametric);
-        const short compass = ladder | (short)BlenderFlags.Cyclic;
-        if (node is not hkbBlenderGenerator { m_flags: ladder, m_indexOfSyncMasterChild: -1,
-                m_subtractLastChild: false, m_children: [
-                    { m_generator: hkbStateMachine standing, m_variableBindingSet: null },
-                    { m_generator: hkbBlenderGenerator { m_flags: compass, m_indexOfSyncMasterChild: -1,
-                        m_subtractLastChild: false } directions, m_variableBindingSet: null }] } ||
-            directions.m_children.Count < 2) return null;
-        static bool Direct(hkbStateMachine m) => m.m_wildcardTransitions?.m_transitions.Count is null or 0 &&
-            m.m_randomTransitionEventId == -1 && m.m_states.All(s => s.m_generator is hkbClipGenerator &&
-                s.m_transitions?.m_transitions.Count is null or 0);
-        return Direct(standing) && directions.m_children.All(c => c.m_variableBindingSet == null &&
-            c.m_generator is hkbStateMachine { m_states.Count: 1 } arm && Direct(arm))
-            ? (hkbStateMachine)directions.m_children[^1].m_generator! : null;
-    }
-
     // Clip-only selector graphs can reuse a selector both on its own
     // and as one side of a switch. FromState checks cycles on descent.
     internal static bool SelectsClips(hkbGenerator? node)
@@ -164,19 +144,6 @@ public static class ActiveGenerators
         node is BSBoneSwitchGenerator { m_pDefaultGenerator: hkbStateMachine basis,
             m_ChildrenA: [{ m_pGenerator: var arm }] } &&
         (arm is hkbClipGenerator || SelectsClips(arm)) ? basis : null;
-
-    // Two descriptors apply different masks to the same machine. The
-    // second one is permanently active, even when the first weight is zero.
-    internal static hkbStateMachine? RepeatedOverlay(hkbGenerator? node) =>
-        node is hkbBlenderGenerator { m_flags: 0, m_indexOfSyncMasterChild: -1, m_subtractLastChild: false,
-            m_variableBindingSet: null, m_children: [
-                { m_weight: 1, m_variableBindingSet: null, m_generator: var basis },
-                { m_generator: hkbStateMachine machine, m_worldFromModelWeight: 0,
-                  m_variableBindingSet.m_bindings: [{ m_memberPath: "weight" }] },
-                { m_generator: var other, m_weight: 1, m_worldFromModelWeight: 0, m_variableBindingSet: null }] } b &&
-        b.GetType() == typeof(hkbBlenderGenerator) && ReferenceEquals(machine, other) &&
-        (basis is hkbClipGenerator || IndependentPair(basis) &&
-            ((hkbBlenderGenerator)basis!).m_children.All(c => c.m_generator is hkbClipGenerator)) ? machine : null;
 
     /// <summary>Every generator active below one, the root itself first.</summary>
     /// <remarks>
@@ -326,7 +293,7 @@ public static class ActiveGenerators
     private static Trace Run(hkbGenerator root, Tables reading)
     {
         Trace trace = new([], new Dictionary<IHavokObject, int>(ReferenceEqualityComparer.Instance), []);
-        Visit(root, 1f, 0, reading, trace, new HashSet<hkbGenerator>(ReferenceEqualityComparer.Instance));
+        new WeightedVisit(reading, trace).Visit(root, new(1, 0, 1));
 
         return trace;
     }
@@ -378,24 +345,44 @@ public static class ActiveGenerators
         }
     }
 
-    private static void Visit(
-        hkbGenerator? node, float weight, int depth, Tables tables,
-        Trace trace, HashSet<hkbGenerator> seen, float motion = 1f)
-    {
-        if (node is null || weight <= 0f || depth > 64 || !seen.Add(node)) return;
+    private record struct Path(float Weight, int Depth, float Motion, float[]? Shares = null, float[]? Moving = null);
 
-        List<ActiveNode> found = trace.Active;
-        found.Add(new ActiveNode(node, weight, depth, motion));
+    // SpeedData consumes each weighted contribution, even when two slots
+    // share a single active control. Only the current ancestry is excluded.
+    private sealed class WeightedVisit(Tables tables, Trace trace)
+        : GraphVisitor<hkbGenerator, Path, hkbGenerator>(reuse: false)
+    {
+        protected override hkbGenerator? Cycle(hkbGenerator node) => null;
+        protected override IEnumerable<ChildEdge> Enter(hkbGenerator node, ref Path path) =>
+            Select(node, ref path, tables, trace);
+
+        protected override hkbGenerator? Resolve(hkbGenerator node, Path path, ChildEdge edge, out Path incoming)
+        {
+            // 65237 keeps the pose weight but only the default drives movement.
+            bool overlay = node is BSBoneSwitchGenerator bones && (edge.Slot != 0 || bones.m_pDefaultGenerator == null);
+            incoming = new(path.Weight * (path.Shares?[edge.Slot] ?? 1), path.Depth + 1,
+                overlay ? 0 : path.Motion * (path.Moving?[edge.Slot] ?? 1));
+            return incoming.Weight <= 0 || incoming.Depth > 64 ? null : edge.Generator;
+        }
+
+        protected override hkbGenerator Finish(hkbGenerator node, Path path)
+        {
+            if (node is hkbStateMachine) trace.NestedStart = null;
+            return node;
+        }
+    }
+
+    private static IEnumerable<ChildEdge> Select(hkbGenerator node, ref Path path, Tables tables, Trace trace)
+    {
+        trace.Active.Add(new ActiveNode(node, path.Weight, path.Depth, path.Motion));
         Variables variables = tables.For(node);
         Properties? properties = tables.Properties;
         ProjectWalk? walk = tables.Walk;
 
+        int selected = 0;
+        hkbBehaviorGraph? linked = null;
         switch (node)
         {
-            case hkbBehaviorGraph graph:
-                Visit(graph.m_rootGenerator, weight, depth + 1, tables, trace, seen, motion);
-                break;
-
             case hkbStateMachine machine:
             {
                 int? from = trace.NestedStart is { } named && Find(machine, named) is not null ? named : null;
@@ -404,22 +391,16 @@ public static class ActiveGenerators
                 int? at = StateIdOf(machine, variables, tables.Events, properties, from, out int? nested);
                 if (at is not null) trace.States[machine] = at.Value;
 
-                trace.NestedStart = nested;
-                Visit(Find(machine, at ?? int.MinValue), weight, depth + 1, tables, trace, seen, motion);
-                trace.NestedStart = null;
+                selected = StateSlot(machine, at ?? int.MinValue);
+                if (selected >= 0) trace.NestedStart = nested;
                 break;
             }
 
             case hkbBlenderGenerator blend:
             {
                 IList<hkbBlenderGeneratorChild> children = blend.m_children ?? [];
-                float[] shares = Shares(blend, children, variables, properties);
-                float[] moving = Moving(children, shares, variables, properties);
-
-                for (int i = 0; i < children.Count; i++)
-                    Visit(children[i].m_generator, weight * shares[i], depth + 1, tables, trace, seen,
-                        motion * moving[i]);
-
+                path.Shares = Shares(blend, children, variables, properties);
+                path.Moving = Moving(children, path.Shares, variables, properties);
                 break;
             }
 
@@ -430,15 +411,12 @@ public static class ActiveGenerators
                     wrapper.m_modifier, variables, properties, tables.Events, tables.Speeds);
                 if (wrapper.m_modifier is { } modifier) trace.Managers.Add((modifier, variables));
 
-                Visit(wrapper.m_generator, weight, depth + 1, tables, trace, seen, motion);
                 break;
 
             case hkbManualSelectorGenerator selector:
             {
-                if (selector.m_generators is not { Count: > 0 } arms) break;
-                int pick = ManualSelection.Read(selector, variables, properties).Current;
-                Visit(arms[pick], weight, depth + 1, tables, trace, seen, motion);
-
+                selected = selector.m_generators is { Count: > 0 }
+                    ? ManualSelection.Read(selector, variables, properties).Current : -1;
                 break;
             }
 
@@ -446,37 +424,15 @@ public static class ActiveGenerators
                 // It tags the subtree it guards: iState holds its value from here down.
                 // Which variable is not stored anywhere, so it is the one named iState.
                 variables.Set("iState", tagging.m_iStateToSetAs);
-                Visit(tagging.m_pDefaultGenerator, weight, depth + 1, tables, trace, seen, motion);
-                break;
-
-            case BSCyclicBlendTransitionGenerator cyclic:
-                Visit(cyclic.m_pBlenderGenerator, weight, depth + 1, tables, trace, seen, motion);
-                break;
-
-            case BSBoneSwitchGenerator bones:
-                Visit(bones.m_pDefaultGenerator, weight, depth + 1, tables, trace, seen, motion);
-                // 65237 keeps the pose weight but only the default drives movement.
-                foreach (BSBoneSwitchGeneratorBoneData data in bones.m_ChildrenA ?? [])
-                    Visit(data.m_pGenerator, weight, depth + 1, tables, trace, seen, 0);
-
                 break;
 
             case hkbBehaviorReferenceGenerator reference when walk is not null:
-                Visit(Referenced(reference, walk), weight, depth + 1, tables, trace, seen, motion);
+                linked = Referenced(reference, walk);
                 break;
-
-            // The offset generator plays its default generator and adds a bone offset
-            // clip on top. The player's whole third-person tree hangs below one, so
-            // treating it as a leaf left that tree unvisited.
-            case BSOffsetAnimationGenerator offset:
-                Visit(offset.m_pDefaultGenerator, weight, depth + 1, tables, trace, seen, motion);
-                break;
-
-            // hkbClipGenerator, BSSynchronizedClipGenerator and hkbReferencePoseGenerator
-            // are leaves: they sample, they do not select.
         }
 
-        seen.Remove(node);
+        return selected < 0 ? [] : NodeChildren.Enumerate(node, ChildFlags.Active | ChildFlags.GeneratorsOnly,
+            new(selected, path.Shares), linked);
     }
 
     /// <summary>
@@ -605,13 +561,15 @@ public static class ActiveGenerators
             : Transitions.Settle(machine, wanted, events, variables, properties, out nested);
     }
 
-    private static hkbGenerator? Find(hkbStateMachine machine, int stateId)
+    private static int StateSlot(hkbStateMachine machine, int stateId)
     {
-        foreach (hkbStateMachineStateInfo state in machine.m_states ?? [])
-            if (state.m_stateId == stateId) return state.m_generator;
-
-        return null;
+        for (int i = 0; i < machine.m_states.Count; i++)
+            if (machine.m_states[i].m_stateId == stateId) return i;
+        return -1;
     }
+
+    private static hkbGenerator? Find(hkbStateMachine machine, int stateId) =>
+        StateSlot(machine, stateId) is >= 0 and var slot ? machine.m_states[slot].m_generator : null;
 
     /// <summary>The graph a reference generator names, resolved through the visit.</summary>
     /// <remarks>
@@ -619,7 +577,7 @@ public static class ActiveGenerators
     /// whatever <see cref="ProjectVisitor"/> opened for it: the file's root
     /// container, whose behaviour graph is the entry point.
     /// </remarks>
-    private static hkbGenerator? Referenced(hkbBehaviorReferenceGenerator reference, ProjectWalk walk)
+    private static hkbBehaviorGraph? Referenced(hkbBehaviorReferenceGenerator reference, ProjectWalk walk)
     {
         foreach (ProjectStep step in walk.Steps)
             if (ReferenceEquals(step.Parent, reference) && step.Node is hkRootLevelContainer container)

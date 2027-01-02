@@ -2119,6 +2119,32 @@ The [historical swimming case](cases/swim-events.json) runs the saved
 blenders and two independent effects. `moveStop` returns to `TreadWater`
 on row 66. This tests scheduling and pose generation, not water physics.
 
+### Child enumeration and graph visits (Skyrim SE 1.7.104)
+
+Skyrim has two callers with different work to do, but both ask the node
+for its children. [NodeChildren](../../src/HKSK/Engine/NodeChildren.cs)
+implements that contract. [GraphVisitor](../../src/HKSK/Engine/GraphVisitor.cs)
+owns the ordered recursion, identity table and return from each edge.
+Descriptor discovery, active blender records and weighted SpeedData paths
+supply their own inputs and callbacks. Weighted paths consume each pose
+contribution; active records reuse a completed node on a repeated edge.
+
+| Executable control flow | HKSK counterpart |
+|---|---|
+| `AD0519/AD05AB` and `AF1383/AF1408` call vtable `+40/+48` with flags `2` and `1` respectively. `AD2140` can return 2 even when `AD2110` emits nothing. | `ChildFlags.GeneratorsOnly` and `Active` select the same enumerator. Only returned edges determine descent. |
+| `AF2AA0` lists states, local effects, then wildcard effects. `AD07B7` replaces the descent count with `machine+98`. `AF8C70` instead returns the newest live effect or the selected state. | `Discovery.Enter` takes the state prefix. `ChildSelection` supplies runtime state **slot** and optional effect. |
+| `AF10E7` looks up the previous record; `AF130D/AF131E/AF133C` copy inputs, activate, then conditionally publish. `AF14A9` queries a separate, current-pass table; `AF14E4` passes that table through recursive calls. | `ActiveVisit.Enter` handles retained and fresh records before enumerating. Compilation keeps a single identity table through wrapper descendants. A repeated entry skips descent; it does not skip the incoming edge. |
+| `AF151C` counts an edge after its child returns. `AF1593` appends the parent, `AF1671` indexes it, `AF1732/AF173D` assign suppression and event parent, `AF175D/AF177E` choose the delta parent, `AF17C0` synchronizes. | `Connect`, `Finish`, then `Publish`. `IndexParents` visits the emitted edges in order. Later parent writes cannot change an earlier seek. |
+| `B01BB0` reads the active descriptor bytes; `B03600` reads the selected slot. `B03BB0` emits the generator before its optional modifier. `BB1130` and `BB5530` exclude the private clip on active visits. | Membership uses resolved weights, keep-active and the master. An explicit master and a synchronized edge are distinct from a selector clock alias. |
+| `B1B7F0` emits destination before source, collapsing equal pointers. `B1CAE0` emits source/transition/destination, transition/destination or destination/transition by stage. `AF154A` combines the fourth edge byte across incoming paths; `AD0F92` uses it to force a zero step. | `ChildEdge` carries the four independent bytes: suppression, reset, synchronization and zero delta. `ChildSelection.ResetDestination` is the resolved one-shot request. |
+
+This covers the common descent and edge contract. The temporal player
+still manages machine and effect lifetimes across separate player objects.
+In particular, wrappers can still be folded into child records, and
+transfers between simultaneous effects have additional restrictions.
+Enumerating a generator transition's children does not implement its
+timing, pose generation or reset lifecycle.
+
 ### Nested machines
 
 `MachinePlayer.Descriptors` is a graph-wide lookup built once before
@@ -2139,17 +2165,20 @@ dotnet "$sim" --sample-descriptors "$meshes" |
 
 The [native comparison](native_descriptors.py) reconstructs the generator
 topology with original virtual tables and a supplied class registry.
-It checks each machine pointer, discovery position, parent, parent slot
-and every state lookup. All 49 actor projects matched: 23,006 projected
-nodes, 4,378 machine descriptors, 12,405 state slots and 4,752 nonempty
-lookups (shared files counted per project). Another 96 synthetic graphs
-with duplicate names, repeated subgraphs and up to 15 added layers
-matched 480 descriptors and 960 state slots. The fixture projects
-direct state tags to their default generator and treats synchronized
-children as private. It omits transition data, modifier contents and
-resource loading. This verifies static discovery, not execution of
-every active combination. Borrowed machines can still receive a
-cascading exit without a second update or dispatch.
+It calls both slots for both flags on every projected node, checking
+pointer order and all four edge bytes, then runs `ACE720` and checks
+every descriptor and lookup. All 49 actor projects matched: 25,019 nodes,
+50,038 queries, 58,871 edges, 9,805 effect references, 4,378 descriptors,
+12,405 state slots and 4,752 nonempty lookups (shared files counted per
+project). Another 96 synthetic graphs matched 3,168 queries, 5,007 edges,
+480 descriptors and 960 slots. Each places a machine behind a transition
+generator, reachable by slot 9 but excluded by `AD07B7`.
+
+The fixture projects direct state tags to their default generator.
+Selections, descriptor membership, effect stages and endpoints are
+supplied inputs. Modifier pointers are opaque, and the fixture does not
+load resources or replay the complete actor. Borrowed machines can still
+receive a cascading exit without a second update or dispatch.
 
 A state may also reference another file whose root is a state machine.
 Use the calling file as `behavior`. Events in the plan are names, including
@@ -7208,8 +7237,9 @@ The native test isolates one speed blender with three directions, ordered
 and permuted keys, both loop modes and three event masks. It checks the
 random word, ordered writes, seeks, lifecycle, deliveries, updates,
 movement weights and generated pose. The two-attack replay is a stock
-integration case. Directional arms require direct clips without internal
-transitions; forced nested entry and external seeks are unsupported.
+integration case. These arms use the common active-record visit. The
+directional fixture covers direct clips without internal transitions;
+forced nested entry and external seeks are not verified by that fixture.
 
 The [steering case](cases/bound-steering.json) changes rate and direction
 on the same frame. Unknown writes, property or bit bindings, changing

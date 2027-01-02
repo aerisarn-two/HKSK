@@ -97,10 +97,7 @@ public sealed class MachineRuntime
     // FLAG_DELAY_STATE_CHANGE keeps Current and its local edges until
     // retirement. The newest effect already enumerates the target generator.
     internal State PlaybackState => active.Count == 0 ? Current : states[active[^1].Edge.m_toStateId];
-    // C44D70 installs a state listener and replaces the direct tag with
-    // its default generator. Keep the saved object intact for other replays.
-    internal static hkbGenerator? Playback(State state) => state.m_generator is BSiStateTaggingGenerator tag
-        ? tag.m_pDefaultGenerator : state.m_generator;
+    internal static hkbGenerator? Playback(State state) => NodeChildren.State(state);
     public int PreviousId { get; private set; }
     public float TimeInState { get; private set; }
     public int PendingCount => pending.Count;

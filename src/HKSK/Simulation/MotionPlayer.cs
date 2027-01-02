@@ -77,13 +77,7 @@ public sealed record Fade(double Seconds, Timing Timing = Timing.Independent,
 
     /// <summary>AE 59491 and B1B7F0. A shared generator is enumerated once, never suppressed.</summary>
     public (bool From, bool To) EventMask(TransitionEvents project, bool same = false) =>
-        (same ? TransitionEvents.Both : Events == TransitionEvents.Default ? project : Events) switch
-        {
-            TransitionEvents.IgnoreFrom => (false, true),
-            TransitionEvents.IgnoreTo => (true, false),
-            TransitionEvents.Default or TransitionEvents.Both => (true, true),
-            _ => throw new ArgumentOutOfRangeException(nameof(project))
-        };
+        NodeChildren.EventMask(Events, project, same);
 
     public double Weight(double age)
     {
@@ -662,8 +656,6 @@ public sealed class MotionPlayer
         if (trees.Length + (entering == null ? 0 : 1) < 2) return null;
         HashSet<MotionClip> seen = entering == null ? [] : [.. entering.Clips];
         if (!trees.Any(t => t.Clips.Any(c => !seen.Add(c)))) return null;
-        if (entering?.MachineLast == true || trees.Any(t => t.MachineLast))
-            throw new NotSupportedException("Repeated machine overlays cannot share controls across effects.");
         BlenderPlayer.SharedLeaves shared = new();
         foreach (var tree in trees) shared.Remember(tree);
         return shared;
@@ -2144,15 +2136,11 @@ public sealed class MotionPlayer
         for (int i = 0; i < deferred?.Count; i++)
         {
             var work = deferred[i];
-            var old = work.Owner.Machines;
             if (work.Owner.FinishHandoff(frameTime ?? (float)dt, work.Order, work.Events, shared, ActivationChanged))
                 continue;
-            var current = work.Owner.Finish(frameTime ?? (float)dt, work.Order, work.Events, shared, activation: ActivationChanged);
-            if (!work.Owner.Directional && old != work.Owner.Machines)
-                foreach (var arm in work.Owner.EnteringMachines) NotifyInitial(arm.Player.layers[^1]);
+            work.Owner.Finish(frameTime ?? (float)dt, work.Order, work.Events, shared, activation: ActivationChanged,
+                entering: arm => NotifyInitial(arm.Player.layers[^1]));
             foreach (var (clip, seconds) in work.Owner.ControlSeeks) Seeked?.Invoke(clip, seconds);
-            if (shared == null && !work.Owner.MachineLast)
-                foreach (int j in current.Activated) ActivationChanged?.Invoke(work.Owner.ClipAt(j), true);
         }
         var delta = BoneTransform.Identity;
         for (int i = 0; i < layers.Count; i++)

@@ -30,7 +30,7 @@ public sealed partial class BlenderPlayer
         if (target.DirectClip is not { } clip) return;
         foreach (var node in next)
         {
-            if (node is not MachineArm { Borrowed: false, Live: { } first } owner ||
+            if (node == incoming || node is not MachineArm { Borrowed: false, Live: { } first } owner ||
                 first.Player.DirectClip != clip || first.Player.Borrowed) continue;
             target.FollowControl(first.Player);
             incoming.ClockAlias = owner;
@@ -123,7 +123,9 @@ public sealed partial class BlenderPlayer
         SharedLeaves? shared, Action<MotionClip, bool>? activation)
     {
         if (!TransfersControls) return false;
-        bool entering = root.Children[root.Slots[0]] is MachineArm;
+        // The input copy is current, but AF1408 has not enumerated the
+        // next active list yet. Slots still describe the old publication.
+        bool entering = root.Children[root.Selection!.Value.Current] is MachineArm;
         if (Machines.Length != 0 && leavingMachine == entering)
             throw new NotSupportedException($"Machine update changed selector ownership on {root.Name}.");
         if (entering == (Machines.Length != 0)) return false;

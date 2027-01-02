@@ -84,7 +84,7 @@ public sealed class BlenderBindings
         {
             clipCopies = [[]];
             Add(offset, -1, "fOffsetVariable");
-            if (offset.m_pDefaultGenerator is hkbClipGenerator basis) Clip(basis, 0);
+            if (NodeChildren.Enumerate(offset, ChildFlags.Active).Single().Generator is hkbClipGenerator basis) Clip(basis, 0);
             return;
         }
         if (generator is BSBoneSwitchGenerator bones)
@@ -92,12 +92,14 @@ public sealed class BlenderBindings
             Add(bones, -1);
             clipCopies = new List<(int, string)>[bones.m_ChildrenA.Count + 1];
             Masks = new float[]?[clipCopies.Length];
-            for (int i = 0; i < clipCopies.Length; i++)
+            if (bones.m_pDefaultGenerator == null)
+                throw new NotSupportedException($"Expected a default bone switch generator on {bones.m_name}.");
+            foreach (var edge in NodeChildren.Enumerate(bones, ChildFlags.GeneratorsOnly))
             {
+                int i = edge.Slot;
                 clipCopies[i] = [];
                 if (i > 0) Masks[i] = BoneSwitch.Mask(bones.m_ChildrenA[i-1], variables, properties);
-                if ((i == 0 ? bones.m_pDefaultGenerator : bones.m_ChildrenA[i-1].m_pGenerator) is hkbClipGenerator clip)
-                    Clip(clip, i);
+                if (edge.Generator is hkbClipGenerator clip) Clip(clip, i);
             }
             return;
         }
@@ -128,8 +130,8 @@ public sealed class BlenderBindings
                     throw new NotSupportedException($"Unsupported manual selector binding on {selector.m_name}.");
                 copies.Add((index, b.m_memberPath, -1));
             }
-            for (int i = 0; i < selector.m_generators.Count; i++)
-                if (selector.m_generators[i] is hkbClipGenerator clip) Clip(clip, i);
+            foreach (var edge in NodeChildren.Enumerate(selector, ChildFlags.GeneratorsOnly))
+                if (edge.Generator is hkbClipGenerator clip) Clip(clip, edge.Slot);
             return;
         }
         var root = (hkbBlenderGenerator)generator;
@@ -139,8 +141,9 @@ public sealed class BlenderBindings
         // ADBA30 still copies blendParameter on a fixed-weight blender.
         // Only the parametric resolver uses it to select descriptors.
         Add(root, -1, "referencePoseWeightThreshold", "blendParameter");
-        for (int i = 0; i < root.m_children.Count; i++)
+        foreach (var edge in NodeChildren.Enumerate(root, ChildFlags.GeneratorsOnly))
         {
+            int i = edge.Slot;
             var child = root.m_children[i];
             Add(child, i, parametric ? ["worldFromModelWeight"] : ["weight", "worldFromModelWeight"]);
             if (Masks[i] == null)
@@ -148,7 +151,7 @@ public sealed class BlenderBindings
                 Add(child.m_boneWeights, i);
                 Masks[i] = child.m_boneWeights?.m_boneWeights.ToArray();
             }
-            if (child.m_generator is hkbClipGenerator clip) Clip(clip, i);
+            if (edge.Generator is hkbClipGenerator clip) Clip(clip, i);
         }
     }
 
