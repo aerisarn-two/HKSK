@@ -131,6 +131,72 @@ def volume_visits(native, alloc, cleanup, volumes, targets, owner):
     return check
 
 
+def map_appearance(native, pe):
+    base, u = native.base, native.u
+    for page in (0x1a73000, 0x157d000, 0x1003000, 0x1007000):
+        u.mem_map(base+page, 4096, UC_PROT_READ | UC_PROT_EXEC)
+        off = pe.va2off(base+page)
+        u.mem_write(base+page, pe.d[off:off+4096])
+    for name, method in (("BSPSysSimpleColorModifier", 0x157d420), ("BSPSysScaleModifier", 0x1003bd0)):
+        table = pe.rtti_vftables(name)[0]
+        assert pe.qword(table+37*8) == base+method
+
+
+def appearance(exe, rows):
+    from native_nif_float import fixture, prepare
+    pe = PE(exe)
+    n, _ = fixture(exe, True, True)
+    prepare(n, pe)
+    map_appearance(n, pe)
+    u, put = n.u, n.movement.put
+    for page in (0xfab000, 0xfa1000):
+        off = pe.va2off(n.base+page)
+        u.mem_map(n.base+page, 4096, UC_PROT_READ | UC_PROT_EXEC)
+        u.mem_write(n.base+page, pe.d[off:off+4096])
+    arena = 0x1900000
+    u.mem_map(arena, 0x400000)
+    data, obj, mod, scale, samples, records, output = (arena+i for i in
+        (0, 256, 768, 1024, 4096, 0x100000, 0x300000))
+    put(obj+0x158, "Q", data)
+    put(data, "Q", pe.rtti_vftables("NiPSysData")[0])
+    put(data+0x90, "Q", records)
+    counts = Counter()
+    paths = set()
+    for row in map(json.loads, rows):
+        paths.add(row["path"])
+        name, settings, age = row["name"], row["settings"], row["age"]
+        color = name == "BSPSysSimpleColorModifier"
+        count = len(age)
+        assert 0 < count <= 65535 and len(settings) <= 65535
+        put(data+0x12, "H", count)
+        put(data+0x7c, "H", count)
+        put(data+0x38, "Q8xQ", output if color else 0, 0 if color else output)
+        put(mod, "Q", pe.rtti_vftables(name)[0])
+        put(mod+32, "QB", obj, 1)
+        if color:
+            put(mod+48, "18i", *settings)
+            n.call(0x157d6e0, mod, obj)
+            assert u.mem_read(mod+120, 1)[0] == 0
+        else:
+            assert name == "BSPSysScaleModifier"
+            put(mod+48, "Q", scale)
+            put(scale+16, "QI", samples, len(settings))
+            put(samples, f"{len(settings)}i", *settings)
+            counts["scaleKeys"] += len(settings)
+        u.mem_write(records, b"".join(struct.pack("<12xif12x", a, 1) for a in age))
+        width = 4 if color else 1
+        u.mem_write(output, b"\xcd"*(4*width*count))
+        n.call(0x157d420 if color else 0x1003bd0, mod, r8=data, limit=5000000)
+        assert u.reg_read(x.UC_X86_REG_AL)
+        actual = struct.unpack(f"<{width*count}i", u.mem_read(output, width*count*4))
+        for i, (a, b) in enumerate(zip(actual, row["expected"], strict=True)):
+            assert a == b, (row["path"], row["block"], name, i//width, i%width, a, b)
+        counts["colors" if color else "scales"] += 1
+        counts["colorSamples" if color else "sizeSamples"] += count
+    assert counts["colors"] and counts["scales"]
+    print(json.dumps(dict(scenes=len(paths), **counts)))
+
+
 class Life:
     """F99510 with ordinary NiPSysData and a supplied linked modifier order."""
     def __init__(self, native, pe, arena, obj, data, emitter, counts):
@@ -369,4 +435,9 @@ def run(exe, rows):
 
 
 if __name__ == "__main__":
-    run(Path(sys.argv[1]), sys.stdin)
+    if not __debug__:
+        raise RuntimeError("Run without -O: comparison assertions are required.")
+    if sys.argv[2:] == ["--appearance"]:
+        appearance(Path(sys.argv[1]), sys.stdin)
+    else:
+        run(Path(sys.argv[1]), sys.stdin)

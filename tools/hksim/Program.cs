@@ -35,7 +35,7 @@ if (args is ["--verify-bank", var directory]) return NativeComparison.Bank(direc
 if (args is ["--verify-foot-bank"]) return NativeComparison.FootBank();
 if (args.Length != 3 && args is not ["--measure-skin" or "--check-bank" or "--probe-roots" or "--probe-objects"
         or "--sample-nif-floats" or "--sample-nif-bools" or "--sample-nif-points" or "--sample-nif-visits"
-        or "--sample-nif-transforms" or "--sample-nif-paths", _])
+        or "--sample-nif-transforms" or "--sample-nif-paths" or "--sample-nif-appearance", _])
 {
     Console.Error.WriteLine("hksim <motion bank | HBT_Sample_Project directory | Project.hkx> <case.json> <report.json>");
     Console.Error.WriteLine("hksim --check-bank <directory>");
@@ -54,6 +54,7 @@ if (args.Length != 3 && args is not ["--measure-skin" or "--check-bank" or "--pr
     Console.Error.WriteLine("hksim --sample-nif-emitters <extracted meshes> <model directory> > emitters.jsonl");
     Console.Error.WriteLine("hksim --sample-nif-volumes <extracted meshes> <model directory> > volumes.jsonl");
     Console.Error.WriteLine("hksim --sample-nif-updates <extracted meshes> <model directory> > updates.jsonl");
+    Console.Error.WriteLine("hksim --sample-nif-appearance <model directory> > appearance.jsonl");
     Console.Error.WriteLine("hksim --sample-world-history > history.jsonl");
     Console.Error.WriteLine("hksim --sample-particle-births > births.jsonl");
     Console.Error.WriteLine("hksim --sample-particle-life > life.jsonl");
@@ -74,13 +75,14 @@ if (args.Length != 3 && args is not ["--measure-skin" or "--check-bank" or "--pr
 try
 {
     if (args is ["--sample-nif-floats" or "--sample-nif-bools" or "--sample-nif-points" or "--sample-nif-visits"
-        or "--sample-nif-transforms" or "--sample-nif-paths", var models])
+        or "--sample-nif-transforms" or "--sample-nif-paths" or "--sample-nif-appearance", var models])
     {
         var probes = args[0] switch
         {
             "--sample-nif-bools" => NifScene.BoolProbes(models),
             "--sample-nif-points" => NifScene.PointProbes(models),
             "--sample-nif-visits" => NifScene.VisitProbes(models),
+            "--sample-nif-appearance" => NifParticleAppearance.Probe(models),
             "--sample-nif-transforms" or "--sample-nif-paths" => NifScene.TransformProbes(models, args[0] == "--sample-nif-paths"),
             _ => NifScene.FloatProbes(models)
         };

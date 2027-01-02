@@ -2,7 +2,7 @@ using System.Numerics;
 
 namespace HKSK.Simulation;
 
-public enum SequenceParticleModifier { AgeDeath, Lod, Emitter, Spawn, Position, BoundUpdate }
+public enum SequenceParticleModifier { AgeDeath, Lod, Emitter, Spawn, Position, BoundUpdate, SimpleColor, Scale }
 public readonly record struct SequenceParticleLod(float Begin, float End, float Emission, float Radius);
 public readonly record struct SequenceParticleView(float Distance, bool IgnoreDistance);
 
@@ -28,6 +28,8 @@ public sealed class SequenceParticleSystem
     public int Cursor { get; private set; }
     public bool BoundPresenceChanged { get; private set; }
     public SequenceParticleLod? Lod { get; init; }
+    public SequenceParticleColor? ColorCurve { get; init; }
+    public SequenceParticleScale? SizeCurve { get; init; }
 
     public SequenceParticleSystem(ushort capacity, SequenceParticleChannels channels, uint imageCount = 0,
         short updateSkip = -1)
@@ -77,6 +79,28 @@ public sealed class SequenceParticleSystem
                     if (batch.Active == 0) goto Done;
                     break;
                 case SequenceParticleModifier.Spawn: break; // FB9810, no death callback attached
+                case SequenceParticleModifier.SimpleColor:
+                    if (batch.Channels.HasFlag(SequenceParticleChannels.Color))
+                    {
+                        var colors = ColorCurve ?? throw new InvalidOperationException("Missing particle colors.");
+                        for (int i = 0; i < batch.Active; i++)
+                        {
+                            var p = records[i];
+                            records[i] = p with { Color = colors.Sample(p.Age / p.LifeSpan) };
+                        }
+                    }
+                    break;
+                case SequenceParticleModifier.Scale:
+                    if (batch.Channels.HasFlag(SequenceParticleChannels.Size))
+                    {
+                        var sizes = SizeCurve ?? throw new InvalidOperationException("Missing particle scales.");
+                        for (int i = 0; i < batch.Active; i++)
+                        {
+                            var p = records[i];
+                            records[i] = p with { Size = sizes.Sample(p.Age / p.LifeSpan) };
+                        }
+                    }
+                    break;
                 case SequenceParticleModifier.Position: Move(time); break;
                 case SequenceParticleModifier.BoundUpdate: UpdateBound(); break;
                 default: throw new NotSupportedException($"Unsupported particle modifier {modifier}.");

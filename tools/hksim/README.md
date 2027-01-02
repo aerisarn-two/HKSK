@@ -1053,6 +1053,28 @@ These schedules supply birth requests and use the previously integrated
 system time to date the next batch. Full installed modifier chains are
 not yet reproduced by this test.
 
+### Particle appearance
+
+```sh
+dotnet "$sim" --sample-nif-appearance "$models" |
+  python3 tools/hksim/native_particles.py "$exe" --appearance
+```
+
+`BSPSysSimpleColorModifier` (`157D420`) samples RGB and alpha separately.
+An empty RGB interval selects the middle color rather than dividing by
+zero. The final RGB endpoint still runs the interpolation arithmetic.
+`BSPSysScaleModifier` (`1003BD0` → `1007700`) replaces the size multiplier
+from an evenly spaced table, selecting the last entry directly at one.
+Bounds then use size times radius.
+
+The probe loads all saved curves and tests each boundary and its two
+adjacent float32 values on ordinary particle arrays. Across 477 scenes,
+914 color modifiers matched 23,764 RGBA samples and 805 scale modifiers
+with 66,085 keys matched 204,695 sizes. This includes 162 zero-width
+first RGB intervals and 97 zero-width second intervals. The fixture
+supplies decoded parameters and unit lifetimes; mesh-particle material
+propagation is separate.
+
 The manager links sequences in storage order (`F4F46B`). `F501F0`
 rejects an already owned pointer. `F52F63` replaces the name lookup
 when another object has the same fixed name. `native_sequence.lookups`
