@@ -306,6 +306,34 @@ one-epsilon ranges select zero percent.
 These are different denominators. Do not convert counts of comparisons,
 loaded graphs, classes or completed startups into a completion percentage.
 
+### Synchronized clip event filtering
+
+```sh
+dotnet "$sim" --sample-sync-events "$meshes" |
+  python3 tools/hksim/native_sync.py "$exe"
+```
+
+`BSSynchronizedClipGenerator` uses the character behavior event names
+at activation (`BB15E0`). The null prefix defaults to `NPC`; a non-null
+empty prefix stays empty. Exact `PairEnd` maps to itself. For longer
+names beginning with the exact prefix, the first exact suffix match
+wins. Unmapped events are discarded.
+
+`BB0D90 → BB1750` processes the **increase in queue length** by
+popping that many events from the **front**, requeuing successful
+translations at the tail with the same payload and sender. Older
+events can be consumed while new child notifications remain untouched.
+Without a symbol mapper all popped entries are lost. `SynchronizedEvents`
+accepts IDs in the event table namespace, with a one-to-one mapper
+or no mapper.
+
+The stock probe supplies the owning file's table for each of the 37
+file/prefix combinations across 30 files and 537 nodes (314 null, 223
+`2_`). The native maps matched 495 entries over 15,226 names. With six
+additional synthetic tables, 387 wrapped queue comparisons processed
+91,509 entries, including both mapper directions. This checks supplied
+tables, not live actor symbol linking.
+
 ### Object graphs and Gamebryo sequences
 
 ```sh
