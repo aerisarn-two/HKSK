@@ -261,6 +261,8 @@ internal sealed class NestedMachine
         }
         if (generator is hkbStateMachine nested)
         {
+            if (fade == null && entry == null && pendingBelow == null &&
+                parent.JoinMachine(this, nested, saved!, pending.m_toStateId, activate)) return;
             if (entry == null && pendingBelow == null &&
                 (Player.RewrapMachine(saved, fade, pending.m_toStateId, root, () => activate(saved, Player)) ||
                  Player.TakeMachine(nested, fade, pending.m_toStateId, () => activate(saved, Player), saved, root))) return;

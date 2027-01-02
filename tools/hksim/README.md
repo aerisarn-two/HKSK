@@ -2606,6 +2606,18 @@ parent machines are live. They check 11,100 frames, 14,970 clocks and
 movement entries, 15,830 clip updates, 34,035 deliveries, 33,300 machine
 writes and 7,164 latch writes with fixed and bound effect durations.
 
+```sh
+python3 tools/hksim/native_nested.py "$exe" --parent-returns | dotnet "$sim" --verify-graphs
+```
+
+`parentReturns` revisits the shared child during the same outer effect.
+If an edge survived, `AF14B1` keeps the child's selected state and clock.
+If both left, even a return on the next queued event of the same frame
+activates a fresh child. In 240 schedules the child stays in state 32;
+in 60 it re-enters state 22. The 300 schedules check 11,100 frames,
+14,320 clocks and movement entries, 14,920 clip updates, 41,805 deliveries,
+1,920 machine lifetime calls, 33,300 machine writes and 10,330 latch writes.
+
 `reparentArms` and `directArms` transfer an individual machine or its
 saved wrapper out of a fixed independent blender. A synchronized edge
 from the new machine path supplies the delta (`AF175D`), even when

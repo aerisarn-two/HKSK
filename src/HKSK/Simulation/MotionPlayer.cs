@@ -1171,6 +1171,38 @@ public sealed class MotionPlayer
     private MotionPlayer? armOwner;
     private void ForgetParent() => (previousParent, armOwner) = (null, null);
 
+    // AF14B1 can also find a live record on a later descent, after one
+    // of the parents spent time in a different state. The first path in
+    // destination-first order owns the update, regardless of which returned.
+    internal bool JoinMachine(NestedMachine returning, hkbStateMachine target, hkbGenerator saved,
+        int state, Func<hkbGenerator?, MotionPlayer, StateModifiers?> activate)
+    {
+        var player = returning.Player;
+        if (player.DirectClip == null || player.Borrowed || player.previousParent != null ||
+            layers.Count != 2 || layers[1].Fade?.Timing != Timing.Independent ||
+            layers[0].Nested is not { } older || layers[1].Nested is not { } newer ||
+            returning != older && returning != newer) return false;
+        var peer = returning == newer ? older : newer;
+        if (peer.ChangingState || peer.Player.previousParent != null ||
+            peer.Player.layers is not [{ Borrowed: false, Nested: { Referenced: false } child } live] ||
+            child.Saved != target || ActiveGenerators.Unwrap(saved) != target) return false;
+
+        bool same = live.Modifiers?.Saved == saved;
+        var next = new Layer(null, 0, nested: child)
+        {
+            TargetState = state,
+            Modifiers = same ? live.Modifiers : activate(saved, player)
+        };
+        player.Deactivate(1);
+        player.layers[0] = next;
+        var source = older.Player.layers[0];
+        source.ReleaseChild();
+        if (same) source.RepeatedBy = newer.Player.layers[0];
+        newer.Player.previousParent = layers[0];
+        player.RefreshSync([]);
+        return true;
+    }
+
     // Both parent dispatches have completed. A cut can drop either incoming
     // edge while the effect joining the two parents continues to run.
     private static void CutTransfer(NestedMachine previous, NestedMachine current)

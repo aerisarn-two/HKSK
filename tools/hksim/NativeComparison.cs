@@ -742,6 +742,7 @@ internal static class NativeComparison
             JsonElement reparentConfig = default;
             bool reparent = nested && hierarchy.TryGetProperty("reparent", out reparentConfig);
             bool parentCuts = reparent && reparentConfig.TryGetProperty("parentCuts", out _);
+            bool parentReturns = parentCuts && reparentConfig.TryGetProperty("rejoin", out _);
             bool reparentEntry = reparent && hierarchy.TryGetProperty("grand", out _);
             bool reparentTree = reparent && reparentConfig.TryGetProperty("tree", out _);
             bool reparentArm = reparent && reparentConfig.TryGetProperty("arm", out _);
@@ -2463,6 +2464,7 @@ internal static class NativeComparison
                         nestedSlots ? "58510 nested selector slots" : machineSlots ? "58510 shared machine selector" :
                         selectorOwner ? "58510 shared selector" :
                         machineWrapper ? "58510 machine wrapper" :
+                        parentReturns ? "58510 returning transfer parents" :
                         parentCuts ? "58510 cutting transfer parents" : reparent ? "58510 reparent" :
                         syncedPair ? "58510 synchronized machine pair" :
                         controlTriples ? "58510 control triples" : triple ? "58510 fixed machine triples" :
@@ -15622,6 +15624,7 @@ internal static class NativeComparison
         Graphs(data.GetProperty("controlTriples"), rig, Check);
         Graphs(data.GetProperty("timedWrappers"), rig, Check);
         Graphs(data.GetProperty("parentCuts"), rig, Check);
+        Graphs(data.GetProperty("parentReturns"), rig, Check);
         Graphs(data.GetProperty("unwrapMachines"), rig, Check);
         Graphs(data.GetProperty("directionMachines"), rig, Check);
         Graphs(data.GetProperty("blendLatches"), rig, Check);
@@ -16892,7 +16895,7 @@ internal static class NativeComparison
         Console.WriteLine($"PE {data.GetProperty("sha256")}");
         foreach (var (key, stat) in stats)
             Console.WriteLine($"{key}: {stat.Count} comparisons, peak error {stat.Peak:G6}");
-        return stats.Count == (stock ? 1367 : 1343) && stats.All(s => s.Value.Count > 0 &&
+        return stats.Count == (stock ? 1368 : 1344) && stats.All(s => s.Value.Count > 0 &&
             (s.Key.StartsWith("65237 ", StringComparison.Ordinal) ? s.Value.Peak == 0 :
                 s.Value.Peak < (s.Key == "composed clocks" ? 1e-5 : 2e-6))) ? 0 : 1;
     }

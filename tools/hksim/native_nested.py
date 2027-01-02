@@ -3092,7 +3092,7 @@ def reparented_machines(native):
         native.u.mem_unmap(COMMON-16, 4096)
 
 
-def parent_cuts(native):
+def parent_cuts(native, returning=False):
     """A parent changes state while an independent effect still visits both paths."""
     native.u.mem_map(COMMON-16, 4096)
     try:
@@ -3109,12 +3109,22 @@ def parent_cuts(native):
                       15: [18], 24: [18], 27: [3]}
             if cut in ("oldNew", "newOld"):
                 events[14] = [16 if cut == "oldNew" else 2]
+            if returning:
+                spec["reparent"]["rejoin"] = True
+                if cut in ("oldNew", "newOld"):
+                    events[14] += events[13] + events[14]
+                else:
+                    events[14] = events[13]
             frames = [(events.get(i, []), dt, [.1875 if i >= 15 else .25]) if bound else
                       (events.get(i, []), dt) for i in range(37)]
             yield graph_steps(native, [(.35, 40), (.5, 50)], frames, [0, .125, .2, .25, .3, .05],
                               seconds=.25, mode=mode, flags=[0]*4, sync=shapes, nested=spec, trace_modes=True)
     finally:
         native.u.mem_unmap(COMMON-16, 4096)
+
+
+def parent_returns(native):
+    yield from parent_cuts(native, returning=True)
 
 
 def reparent_arms(native, direct=False):
@@ -3355,7 +3365,7 @@ if __name__ == "__main__":
 
     suites = {"--changing-arms": changing_arms, "--arm-entries": arm_entries, "--nested-slots": nested_slots,
               "--shared-controls": shared_controls, "--control-cuts": control_cuts, "--control-triples": control_triples,
-              "--timed-wrappers": timed_wrappers, "--parent-cuts": parent_cuts}
+              "--timed-wrappers": timed_wrappers, "--parent-cuts": parent_cuts, "--parent-returns": parent_returns}
     if not __debug__ or len(sys.argv) != 3 or sys.argv[2] not in suites:
         raise SystemExit("python3 native_nested.py SkyrimSE.exe.unpacked.exe " + "|".join(suites))
     engine = Native(Path(sys.argv[1]))
