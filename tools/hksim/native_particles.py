@@ -131,6 +131,112 @@ def volume_visits(native, alloc, cleanup, volumes, targets, owner):
     return check
 
 
+class Life:
+    """F99510 with ordinary NiPSysData and a supplied linked modifier order."""
+    def __init__(self, native, pe, arena, obj, data, emitter, counts):
+        self.native, self.obj, self.data, self.emitter, self.counts = native, obj, data, emitter, counts
+        self.arena = arena
+        base, u, put = native.base, native.u, native.movement.put
+        for page in (0xf14000, 0xf15000, 0xfab000, 0xfa6000, 0xfb7000, 0xfa8000,
+                     0x157e000, 0x14e7000, 0x1b2e000, 0x1b4e000):
+            u.mem_map(base+page, 4096, UC_PROT_READ | UC_PROT_EXEC)
+            off = pe.va2off(base+page)
+            u.mem_write(base+page, pe.d[off:off+4096])
+        assert pe.qword(base+0x1a628d8+42*8) == base+0xfab490
+        assert pe.qword(base+0x1a628d8+39*8) == base+0xfab3c0
+        self.tables = {}
+        for kind, name, method in (("AgeDeath", "NiPSysAgeDeathModifier", 0xfa67f0),
+                                   ("Lod", "BSPSysLODModifier", 0x157e280),
+                                   ("Position", "NiPSysPositionModifier", 0xfb74c0),
+                                   ("Spawn", "NiPSysSpawnModifier", 0xfb9810),
+                                   ("BoundUpdate", "NiPSysBoundUpdateModifier", 0xfa80d0)):
+            table = self.tables[kind] = pe.rtti_vftables(name)[0]
+            assert pe.qword(table+37*8) == base+method
+        self.parent, self.prop, self.view = arena+0x1000, arena+0x1200, arena+0x1300
+        put(self.parent, "Q", pe.rtti_vftables("BSFadeNode")[0])
+        put(obj+48, "Q", self.parent)
+        put(self.prop+96, "Q", self.view)
+        # FA8F20 frees the initially null bound cache before allocating.
+        put(base+0xcde6a0, "B", 0xc3)
+        self.calls = []
+
+        def watch(uc, address, length, unused):
+            if address == base+0xf996df:
+                self.calls.append(uc.reg_read(x.UC_X86_REG_RCX))
+            elif address == base+0xfab3c0:
+                counts["retired"] += 1
+                active, = struct.unpack("<H", uc.mem_read(data+0x7c, 2))
+                counts["tailCopies"] += uc.reg_read(x.UC_X86_REG_DX) != active-1
+            elif address == base+0xf99571:
+                counts["resets"] += 1
+            else:
+                counts["initializers"] += 1
+        for pc in (0xf996df, 0xfab3c0, 0xf99571, 0xf99a08):
+            u.hook_add(UC_HOOK_CODE, watch, begin=base+pc, end=base+pc)
+
+    def start(self, row):
+        n, obj = self.native, self.obj
+        put = n.movement.put
+        self.nodes = []
+        put(n.base+0x331d858, "I", 0)
+        put(obj+0x180, "3fI", 1, 1, 1, 0xff7fffff)
+        put(obj+0x110, "16x")
+        put(self.data+0x14, "16x")
+        n.u.mem_write(self.arena, bytes(0x1000))
+        link = obj+0x168
+        for i, kind in enumerate(row["modifiers"]):
+            node = self.arena+i*256
+            ptr = self.emitter if kind == "Emitter" else node+32
+            if kind != "Emitter":
+                put(ptr, "Q", self.tables[kind])
+            put(ptr+32, "QB", obj, 1)
+            if kind == "BoundUpdate":
+                self.bound = ptr
+                n.call(0xfa8f20, ptr, row["skip"] & 0xffff)
+            elif kind == "Lod":
+                put(ptr+48, "4i", *row["lod"])
+            put(link, "Q", node)
+            put(node+16, "Q", ptr)
+            link = node
+            self.nodes.append(ptr)
+
+    def update(self, step, arrays, key):
+        n, obj, data, counts = self.native, self.obj, self.data, self.counts
+        u, put = n.u, n.movement.put
+        view = step["view"]
+        put(obj+0x128, "Q", self.prop if view else 0)
+        if view:
+            put(self.view+0xf4, "I", int(view["ignoreDistance"]) << 15)
+            put(self.view+0x144, "f", view["distance"])
+        put(obj+0x190, "B", step["reset"])
+        put(self.parent+0xf4, "I", 0)
+        put(self.parent+0x109, "B", 0)
+        self.calls.clear()
+        n.call(0xf99510, obj, xmm1=step["time"], limit=500000)
+        assert self.calls == self.nodes[:step["visited"]], (key, self.calls)
+        assert u.mem_read(obj+0x180, 17) == struct.pack("<3ifB", *step["scales"], step["time"], 0), key
+        changed = step["boundPresenceChanged"]
+        assert u.mem_read(self.parent+0xf4, 4) == struct.pack("<I", changed << 22), key
+        assert u.mem_read(self.parent+0x109, 1)[0] == changed << 5, key
+        assert u.mem_read(obj+0x110, 16) == struct.pack("<4i", *step["bound"]), (key, step["bound"], struct.unpack("<4i", u.mem_read(obj+0x110, 16)))
+        assert u.mem_read(data+0x14, 16) == struct.pack("<4i", *step["dataBound"]), key
+        skip, cursor, cache = struct.unpack("<hH4xQ", u.mem_read(self.bound+48, 16))
+        assert (cursor, skip) == (step["cursor"], step["updateSkip"]) and max(skip, 1) == len(step["history"]), key
+        for i, sphere in enumerate(step["history"]):
+            assert u.mem_read(cache+i*16, 16) == struct.pack("<4i", *sphere), (key, i, sphere)
+        active = len(step["active"])
+        assert u.mem_read(data+0x7c, 2) == struct.pack("<H", active), key
+        assert u.mem_read(n.base+0x331d858, 4) == struct.pack("<I", active), key
+        assert u.mem_read(data+0xa0, 4) == struct.pack("<HH", 0, step["first"]), key
+        for particle in step["active"]:
+            check_particle(u, arrays, particle, key)
+        counts["active"] += active
+        counts["boundChanges"] += changed
+        counts["rotating"] += cursor != 0
+        counts["modifiers"] += len(self.calls)
+        counts["shortCircuits"] += len(self.calls) < len(self.nodes)
+
+
 def run(exe, rows):
     from native_nif_float import fixture, prepare
     pe = PE(exe)
@@ -155,6 +261,7 @@ def run(exe, rows):
     counts = Counter()
     indices = []
     consumed = 0
+    life = None
 
     def draw(uc, address, length, unused):
         nonlocal consumed
@@ -162,10 +269,14 @@ def run(exe, rows):
         consumed += 1
 
     def published(uc, address, length, unused):
-        assert uc.reg_read(x.UC_X86_REG_RCX) == mod
-        assert uc.reg_read(x.UC_X86_REG_RDX) == data
-        assert uc.reg_read(x.UC_X86_REG_R9) == positions
-        indices.append(uc.reg_read(x.UC_X86_REG_R8D))
+        if address == callback:
+            assert uc.reg_read(x.UC_X86_REG_RCX) == mod
+            assert uc.reg_read(x.UC_X86_REG_RDX) == data
+            assert uc.reg_read(x.UC_X86_REG_R9) == positions
+            indices.append(uc.reg_read(x.UC_X86_REG_R8D))
+        else:
+            assert uc.reg_read(x.UC_X86_REG_RCX) == obj
+            indices.append(uc.reg_read(x.UC_X86_REG_DX))
 
     def placed(uc, address, length, unused):
         assert address == base+METHODS[row["shape"]]
@@ -176,8 +287,13 @@ def run(exe, rows):
     for method in METHODS.values():
         u.hook_add(UC_HOOK_CODE, placed, begin=base+method, end=base+method)
     u.hook_add(UC_HOOK_CODE, draw, begin=rand, end=rand)
-    u.hook_add(UC_HOOK_CODE, published, begin=callback, end=callback)
     for row in map(json.loads, rows):
+        if not counts["schedules"]:
+            if "modifiers" in row:
+                life = Life(native, pe, arena+0x7000, obj, data, emitter, counts)
+            pc = base+0xf999c0 if life else callback
+            u.hook_add(UC_HOOK_CODE, published, begin=pc, end=pc)
+        assert ("modifiers" in row) == bool(life)
         shape = row["shape"]
         counts["schedules"] += 1
         put(obj+0x7c, "13i", *row["system"])
@@ -198,10 +314,13 @@ def run(exe, rows):
         put(data+0x68, "I", row["imageCount"])
         put(data+0x7c, "H2xQ8xQ8xHH", row["active"], image if flags & 8 else 0, info, 0, 0)
         u.mem_write(positions, b"\xcd"*0x6000)
+        assert 32*row["capacity"] <= 4096
+        if life:
+            life.start(row)
         for step in row["visits"]:
             consumed = 0
             indices.clear()
-            for total in step["totals"]:
+            for total in step.get("totals", []):
                 native.call(0xf05630, total)
             native.call(0xf055e0, step["limit"])
             assert u.mem_read(base+0x331d858, 4) == bytes(4)
@@ -212,7 +331,7 @@ def run(exe, rows):
             key = shape, row["i"], step["time"]
             assert u.mem_read(emitter+48, 4) == struct.pack("<f", step["remainder"]), key
             assert u.mem_read(data+0xa0, 4) == struct.pack("<HH", step["count"], step["first"]), key
-            assert consumed == step["consumed"], (key, consumed, step["consumed"])
+            assert consumed == step.get("consumed", len(step["draws"])), (key, consumed)
             assert indices == [p["index"] for p in step["particles"]], key
             counts["visits"] += 1
             counts["draws"] += consumed
@@ -220,6 +339,8 @@ def run(exe, rows):
             for p in step["particles"]:
                 check_particle(u, (positions, info, color, radius, size, image), p, key)
                 counts[shape] += 1
+            if life:
+                life.update(step["update"], (positions, info, color, radius, size, image), key)
     assert counts["placements"] == sum(counts[shape] for shape in METHODS) and all(counts[k] for k in METHODS)
     print(json.dumps(counts))
 

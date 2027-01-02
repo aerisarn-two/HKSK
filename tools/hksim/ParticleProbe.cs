@@ -1,6 +1,7 @@
 using System.Numerics;
 using HKSK.Simulation;
 using static NifTransformWrites;
+using static HKSK.Simulation.SequenceParticleModifier;
 
 internal static class ParticleProbe
 {
@@ -18,6 +19,70 @@ internal static class ParticleProbe
             info = Words(v.X, v.Y, v.Z, p.Age, p.LifeSpan, p.Born),
             color = p.Color is { } c ? Words(c.X, c.Y, c.Z, c.W) : null,
             radius = p.Radius is float r ? BitConverter.SingleToInt32Bits(r) : (int?)null, p.Size, p.Image };
+    }
+
+    internal static IEnumerable<object> Life()
+    {
+        var rng = new Random(0x1217);
+        for (int i = 0; i < 36; i++)
+        {
+            var shape = (SequenceVolume)(i % 3);
+            var channels = SequenceParticleChannels.Radius | SequenceParticleChannels.Size;
+            if ((i & 1) != 0) channels |= SequenceParticleChannels.Color;
+            if ((i & 2) != 0) channels |= SequenceParticleChannels.Image;
+            ushort capacity = (ushort)(i % 5 == 0 ? 13 : 126);
+            short skip = new short[] { -1, 0, 1, 2, 4 }[(i / 3) % 5];
+            const uint imageCount = 8;
+            var budget = new SequenceParticleBudget();
+            var emitter = new SequenceParticleEmitter();
+            SequenceParticleLod lod = new(3.75f, 9.5f, .34f, 1.77f);
+            var particles = new SequenceParticleSystem(capacity, channels, imageCount, skip) { Lod = lod };
+            SequenceParticleModifier[] modifiers = (i % 4) switch
+            {
+                0 => [AgeDeath, Lod, Emitter, Spawn, Position, BoundUpdate],
+                1 => [AgeDeath, Position, Lod, BoundUpdate],
+                2 => [Position, AgeDeath, BoundUpdate, Lod],
+                _ => [AgeDeath, Lod, Spawn, BoundUpdate, Position]
+            };
+            var settings = new SequenceBirthSettings(7, 3, 1.57f, 1, 0, 3, new(.5f, 1, .84f, 1),
+                .9f, i % 3 == 2 ? 1.3f : .45f, .51f, .57f);
+            var identity = new SceneLocal(Matrix4x4.Identity, 1);
+            var volume = new SequenceEmissionVolume(shape, new(3, 4, .45f), identity);
+            List<object> visits = [];
+            for (int frame = 0; frame < 38; frame++)
+            {
+                float time = frame switch { 12 => 11 / 30f, 19 => 1.75f, 35 => 3, 36 => 3, 37 => 3.25f, _ => frame / 30f };
+                float clock = time + (frame % 4 == 2 ? .14f : -.01f);
+                bool reset = frame == 30 && i % 3 == 1;
+                SequenceParticleView? view = frame % 9 == 0 ? null :
+                    new(new float[] { 0, 3.75f, 4.77f, 9.5f, 11 }[frame % 5], frame % 7 == 0);
+                uint limit = frame % 6 == 5 ? 41u : 150u;
+                var factor = budget.Reset(limit);
+                float[] ages = Enumerable.Range(0, frame == 0 || frame >= 34 ? 0 : 15)
+                    .Select(j => j * .004f).ToArray();
+                List<int> draws = [];
+                int Draw()
+                {
+                    int r = rng.Next(32768);
+                    draws.Add(r);
+                    return r;
+                }
+                particles.Emit(emitter, new(clock, ages), settings, volume, budget, Draw);
+                var pending = particles.Pending.ToArray().Select(Record).ToArray();
+                var first = particles.First;
+                int visited = particles.Update(time, modifiers, budget, view, reset);
+                visits.Add(new { time = clock, ages, draws, first, count = pending.Length, particles = pending,
+                    emitter.Remainder, limit, factor, update = new { time, reset, view, visited, particles.First,
+                        particles.Cursor, particles.UpdateSkip, particles.BoundPresenceChanged, bound = NifBounds.Raw(particles.Bound),
+                        dataBound = NifBounds.Raw(particles.DataBound), history = particles.History.ToArray().Select(NifBounds.Raw),
+                        scales = Words(particles.Scale, particles.PreviousScale, particles.RadiusScale),
+                        active = particles.Active.ToArray().Select(Record) } });
+            }
+            yield return new { i, shape, skip, modifiers, channels = (int)channels, capacity, active = 0, imageCount,
+                restored = false, radiusScale = 1, system = Raw(identity), relative = Raw(identity), node = (int?)null,
+                lod = Words(lod.Begin, lod.End, lod.Emission, lod.Radius), dimensions = Words(3, 4, .45f),
+                settings = Settings(settings), visits };
+        }
     }
 
     internal static IEnumerable<object> Controls()

@@ -9,6 +9,11 @@ var json = new JsonSerializerOptions(JsonSerializerDefaults.Web)
     Converters = { new JsonStringEnumConverter() }
 };
 if (args is ["--verify-native"]) return NativeComparison.Run();
+if (args is ["--sample-particle-life"])
+{
+    foreach (var row in ParticleProbe.Life()) Console.WriteLine(JsonSerializer.Serialize(row, json));
+    return 0;
+}
 if (args is ["--sample-particle-births"])
 {
     foreach (var row in ParticleProbe.Controls()) Console.WriteLine(JsonSerializer.Serialize(row, json));
@@ -49,6 +54,7 @@ if (args.Length != 3 && args is not ["--measure-skin" or "--check-bank" or "--pr
     Console.Error.WriteLine("hksim --sample-nif-volumes <extracted meshes> <model directory> > volumes.jsonl");
     Console.Error.WriteLine("hksim --sample-world-history > history.jsonl");
     Console.Error.WriteLine("hksim --sample-particle-births > births.jsonl");
+    Console.Error.WriteLine("hksim --sample-particle-life > life.jsonl");
     Console.Error.WriteLine("hksim --sample-nif-floats <model directory> > floats.jsonl");
     Console.Error.WriteLine("hksim --sample-nif-bools <model directory> > bools.jsonl");
     Console.Error.WriteLine("hksim --sample-nif-points <model directory> > points.jsonl");

@@ -982,6 +982,41 @@ and 846 sphere. Of 14,190 visits, 1,115 saw fields different from the
 saved values and 606 births used those changed settings. By the last
 pass 113 systems had filled their pending storage.
 
+### Particle updates
+
+```sh
+dotnet "$sim" --sample-particle-life |
+  python3 tools/hksim/native_particles.py "$exe"
+```
+
+`SequenceParticleSystem.Update` runs an ordered schedule of active
+modifiers over ordinary `NiPSysData` (`F99510`, slot 57). `FAB490`
+admits pending records before the reset check. Backward time or an
+explicit reset discards them. `FA68E0` visits particles in reverse,
+clamps negative elapsed time to zero, and removes only ages strictly
+above lifetime. `FAB3C0` copies the last surviving record, including
+optional channels, into each hole. `FB74C0` advances positions and
+overwrites the time word initially set to birth time. Changing the
+order of these two modifiers changes the elapsed time seen by aging.
+An empty emitter (`FA0380`) ends the pass. `157E280` uses supplied
+view distance and flags to update the next emission scales. Missing
+view data models a null property and retains all three words.
+
+`FA80D0` computes a sphere from a rotating subset of particle extents.
+Automatic skip initializes on the first nonempty bound update. The
+pass starts with the center of particle zero and merges cached slots
+starting at one. The system clears its model bound every pass; a skipped
+modifier may retain an older data bound. `BoundPresenceChanged` reports
+the zero/nonzero radius transition used to dirty the parent.
+
+36 synthetic schedules executed the native emitter, initializer chain,
+update and budget feedback for 1,368 passes. Comparisons covered 9,724
+births, 85,114 active records, 6,348 modifier updates, 6,218 removals
+including 4,255 tail copies, 48 resets, 50 early stops and 159 parent
+notifications. The fixture supplies the ordered chains, times, random
+draws, view and allocator. It uses no death-spawn callback, specialized
+strip or mesh data, force modifiers, or post-update rendering callback.
+
 The manager links sequences in storage order (`F4F46B`). `F501F0`
 rejects an already owned pointer. `F52F63` replaces the name lookup
 when another object has the same fixed name. `native_sequence.lookups`

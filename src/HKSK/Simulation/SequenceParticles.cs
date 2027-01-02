@@ -28,7 +28,7 @@ public sealed class SequenceParticleBatch(ushort capacity, ushort active, Sequen
     uint imageCount = 0)
 {
     public ushort Capacity { get; } = capacity;
-    public ushort Active { get; } = active <= capacity ? active : throw new ArgumentOutOfRangeException(nameof(active));
+    public ushort Active { get; private set; } = active <= capacity ? active : throw new ArgumentOutOfRangeException(nameof(active));
     public SequenceParticleChannels Channels { get; } = channels;
     public uint ImageCount { get; } = channels.HasFlag(SequenceParticleChannels.Image) && imageCount == 0
         ? throw new ArgumentOutOfRangeException(nameof(imageCount)) : imageCount;
@@ -41,6 +41,20 @@ public sealed class SequenceParticleBatch(ushort capacity, ushort active, Sequen
         if (First + Count >= Capacity) return -1;
         return First + Count++;
     }
+
+    // FAB490: newly emitted records follow the active prefix. Removing
+    // from the prefix can leave a stale first index with no pending rows.
+    internal void Commit()
+    {
+        if (Count != 0 && First != Active)
+            throw new NotSupportedException("Pending particles separated from the active range.");
+        Active += Count;
+        First = Active;
+        Count = 0;
+    }
+
+    internal int RemoveLast() => --Active;
+    internal void Clear() => Active = Count = First = 0;
 }
 
 public readonly record struct SequenceBirthSettings(float Speed, float SpeedVariation, float Declination,
