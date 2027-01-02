@@ -1281,8 +1281,8 @@ public sealed partial class BlenderPlayer
                     if (parent != machine.Saved) return null;
                     if (next.Find(n => n is Branch { Master: -1, Synchronized: false } b &&
                         (ReferenceEquals(b.SharedKey, saved) ||
-                         machine.Wrapper == null && b.Wrapper == null && ReferenceEquals(b.Selector, saved) &&
-                         b.Children.All(c => c is Leaf { Independent: true } or MachineArm))) is not Branch group) return null;
+                         machine.Wrapper == null && b.Wrapper == null && ReferenceEquals(b.Selector, saved)))
+                        is not Branch group) return null;
                     group.SharedPath = true;
                     return new(this, group, machine.Saved.m_maxSimultaneousTransitions);
                 }
@@ -1293,6 +1293,7 @@ public sealed partial class BlenderPlayer
                 machine.Enter(Parallel && machine == arms[1] ? arms[0].Live : null,
                     root is { Synchronized: false, Master: -1 } && next.Count > 0 ? Reuse : null);
                 resolvedRig ??= machine.Live!.Player.Rig;
+                if (!machine.Borrowed && !machine.Retained) TransferActiveClip(machine, next);
             }
             else
             {
@@ -1362,8 +1363,6 @@ public sealed partial class BlenderPlayer
             else if (b.Selector != null)
             {
                 var selected = b.Children[b.Slots[0]];
-                if (!b.Fresh && selected is MachineArm { Fresh: true } incoming)
-                    TransferSelectedClip(b, incoming);
                 b.ClockAlias = selected.ClockAlias ?? selected;
             }
             else if (b.Synchronized)

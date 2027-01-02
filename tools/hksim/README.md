@@ -2721,6 +2721,22 @@ including zero, 22 and 32. The 288 in-place schedules cover 8,064 frames,
 10,717 clocks and visitor entries, 11,247 clip updates, 21,484 deliveries,
 1,512 machine lifetime calls and 32,412 ordered output writes.
 
+```sh
+python3 tools/hksim/native_nested.py "$exe" --nested-slots | dotnet "$sim" --verify-graphs
+```
+
+`nestedSlots` makes the borrowed selector choose a second selector,
+with an alias to either the entire inner selector or a machine inside
+it. Both selectors have independent live inputs. `AF14B1` preserves the
+same clip across changes of machine owner, including a change between
+different depths. The previous active list identifies the source; a
+second saved path alone does not mean that two owners are live.
+The 192 schedules cover 5,376 frames, 7,064 clocks and movement entries,
+7,400 clip updates, 18,004 deliveries, 2,496 machine lifetime calls and
+24,102 output writes. In 48 changes of machine the clip was neither
+retired nor reactivated. The case uses single direct controls on both
+sides of each handoff and checks that generation visits each leaf once.
+
 Two fixed machine descriptors can synchronize by weighted phase or use
 either descriptor as master. Only non-master arms seek on entry. A seek
 propagated through a machine and its selector is one leaf operation, not

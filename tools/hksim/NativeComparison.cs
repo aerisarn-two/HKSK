@@ -688,6 +688,7 @@ internal static class NativeComparison
             bool selectedMachine = parallel && hierarchy.GetProperty("parallel").TryGetProperty("selector", out _);
             bool selectorOwner = parallel && hierarchy.GetProperty("parallel").TryGetProperty("selectorOwner", out _);
             bool machineSlots = selectorOwner && hierarchy.GetProperty("parallel").TryGetProperty("machineSlots", out _);
+            bool nestedSlots = machineSlots && hierarchy.GetProperty("parallel").TryGetProperty("nestedSlots", out _);
             string? choices = selectedMachine && hierarchy.GetProperty("parallel").TryGetProperty("choices", out var choiceKind)
                 ? choiceKind.GetString() : null;
             bool mixedMachine = selectedMachine && hierarchy.GetProperty("parallel").TryGetProperty("mixed", out _);
@@ -1244,6 +1245,7 @@ internal static class NativeComparison
                     if (reparentDuration) wordNames.Add("unused");
                     if (transferDuration) wordNames.Add("duration");
                     if (selectedMachine || selectorOwner) wordNames.Add("slot");
+                    if (nestedSlots) wordNames.Add("inner");
                     if (splitMachine) wordNames.Add("speed");
                     if (weightedMachine) wordNames.Add("direction");
                     if (directional) wordNames.AddRange(["speed", "direction"]);
@@ -1359,7 +1361,10 @@ internal static class NativeComparison
                         {
                             other.m_states[0].m_generator = nodes[1];
                             var alternative = Inner("common", 96, 68, 17, false, nodes[4], nodes[1]);
-                            child.m_states[0].m_generator = Select(6, other, nodes[3], nodes[3], alternative);
+                            hkbGenerator first = nestedSlots ? Select(7, other, nodes[3], alternative) : other;
+                            hkbGenerator last = nestedSlots && config.GetProperty("nestedSlots").GetString() == "repeat"
+                                ? first : alternative;
+                            child.m_states[0].m_generator = Select(6, first, nodes[3], nodes[3], last);
                             if (config.TryGetProperty("slotGuard", out var slotGuard))
                             {
                                 var edge = child.m_states[0].m_transitions!.m_transitions[0];
@@ -2441,7 +2446,7 @@ internal static class NativeComparison
                         hierarchy.TryGetProperty("deferState", out _) ? "AF2690 deferred state" :
                         hierarchy.TryGetProperty("self", out _) ? "AF3790 machine reentry" :
                         choices != null ? "58510 selector choices" :
-                        machineSlots ? "58510 shared machine selector" :
+                        nestedSlots ? "58510 nested selector slots" : machineSlots ? "58510 shared machine selector" :
                         selectorOwner ? "58510 shared selector" :
                         machineWrapper ? "58510 machine wrapper" :
                         reparent ? "58510 reparent" :
@@ -15596,6 +15601,7 @@ internal static class NativeComparison
         Graphs(data.GetProperty("weightedMachines"), rig, Check);
         Graphs(data.GetProperty("changingArms"), rig, Check);
         Graphs(data.GetProperty("armEntries"), rig, Check);
+        Graphs(data.GetProperty("nestedSlots"), rig, Check);
         Graphs(data.GetProperty("unwrapMachines"), rig, Check);
         Graphs(data.GetProperty("directionMachines"), rig, Check);
         Graphs(data.GetProperty("blendLatches"), rig, Check);
@@ -16866,7 +16872,7 @@ internal static class NativeComparison
         Console.WriteLine($"PE {data.GetProperty("sha256")}");
         foreach (var (key, stat) in stats)
             Console.WriteLine($"{key}: {stat.Count} comparisons, peak error {stat.Peak:G6}");
-        return stats.Count == (stock ? 1361 : 1337) && stats.All(s => s.Value.Count > 0 &&
+        return stats.Count == (stock ? 1362 : 1338) && stats.All(s => s.Value.Count > 0 &&
             (s.Key.StartsWith("65237 ", StringComparison.Ordinal) ? s.Value.Peak == 0 :
                 s.Value.Peak < (s.Key == "composed clocks" ? 1e-5 : 2e-6))) ? 0 : 1;
     }

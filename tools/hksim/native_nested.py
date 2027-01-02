@@ -589,6 +589,8 @@ class ParallelJob(MachineWords):
         inputs = [blend] if config.get("selector") or self.split or "machineKey" in config else []
         if self.selector_owner:
             inputs = [0x13b800]
+            if config.get("nestedSlots"):
+                inputs.append(0x13ac20)
         if self.directional:
             inputs = [blend, 0x13ac20]
         if "hands" in config or config.get("syncSelectors"):
@@ -1096,6 +1098,13 @@ def install(native, graph, states, spec, tracks):
                         if "slotGuard" in config:
                             put(CHILD+0x2d8, "i6xH", config["slotGuard"], 0x1000)
                         slots[0], slots[3] = GRAND, COMMON
+                        if config.get("nestedSlots"):
+                            inner = 0x13ac20
+                            native.u.mem_write(inner, bytes(384))
+                            selector_node(native, inner, [GRAND, states[3], COMMON])
+                            slots[0] = inner
+                            if config["nestedSlots"] == "repeat":
+                                slots[3] = inner
                     selector_node(native, owner, slots)
                     put(descriptor+48, "Q", owner)
                     put(descriptor+128+48, "Q", CHILD)
@@ -2302,6 +2311,31 @@ def shared_machine_selectors(native):
         native.u.mem_unmap(COMMON-16, 4096)
 
 
+def nested_slots(native):
+    """A later machine borrows a selector containing another selector."""
+    native.u.mem_map(COMMON-16, 4096)
+    try:
+        for layout, dt, guard, seconds, mode, shift in itertools.product(
+                ("repeat", "direct"), (.0625, 1/30), (0, 22, 32), (0, .1875), (1, 2, 3), range(4)):
+            if not seconds and mode != 1:
+                continue
+            tree = dict(groups=[[1, 3]], states=[0, -1, 2, 3, 4, 5], blendFlags=0, initial=[0])
+            config = dict(master=-1, mixed=True, selectorOwner=True, world=1, event=16, fade=False,
+                          masks=[.25, .75], machineSlots=True, slotGuard=guard, nestedSlots=layout)
+            spec = dict(target=-1, guard=-1, event=4, seconds=seconds, childFade=False,
+                        wrapper=None, timers=None, arm=True, parallel=config,
+                        machineWords=dict(fields=["isActive", "currentStateId"], mode=0))
+            shapes = [(d, r, []) for d, r in (
+                (1, 1), (1.2, .75), (1.375, 1.3), (2, 1), (.875, 1.1), (1.5, .9))]
+            events = {1: [1], 2: [16], 7: [17], 10: [2], 12: [16], 15: [17], 18: [4]}
+            inputs = [(0, 0), (3, 2), (3, 0), (0, 1), (1, 2), (0, 2), (0, 0), (3, 1), (2, 0), (0, 0)]
+            frames = [(events.get(i, []), dt, inputs[(i//2+shift) % len(inputs)]) for i in range(28)]
+            yield graph_steps(native, [(0, 5), (.175, 10)], frames, [0, .125, .2, .25, .3, 0],
+                              seconds=seconds, mode=mode, flags=[0]*4, sync=shapes, nested=spec, tree=tree)
+    finally:
+        native.u.mem_unmap(COMMON-16, 4096)
+
+
 def fixed_triples(native):
     """Three independent machine arms with smoothed or linear descriptor weights."""
     native.u.mem_map(COMMON-16, 4096)
@@ -3190,9 +3224,9 @@ if __name__ == "__main__":
     from native_check import Native
     from native_machine import allocator
 
-    suites = {"--changing-arms": changing_arms, "--arm-entries": arm_entries}
+    suites = {"--changing-arms": changing_arms, "--arm-entries": arm_entries, "--nested-slots": nested_slots}
     if not __debug__ or len(sys.argv) != 3 or sys.argv[2] not in suites:
-        raise SystemExit("python3 native_nested.py SkyrimSE.exe.unpacked.exe --changing-arms|--arm-entries")
+        raise SystemExit("python3 native_nested.py SkyrimSE.exe.unpacked.exe " + "|".join(suites))
     engine = Native(Path(sys.argv[1]))
     allocator(engine)
     json.dump(list(suites[sys.argv[2]](engine)), sys.stdout, separators=(",", ":"), allow_nan=False)
