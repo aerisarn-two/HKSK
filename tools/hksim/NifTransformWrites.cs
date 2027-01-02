@@ -61,7 +61,8 @@ internal sealed class NifTransformWrites
             if (target is int index) Local(index);
 
         List<object> streams = [];
-        Dictionary<int, (SequenceTransform Sampler, int[] Pose, int[] Words)> sources = [];
+        Dictionary<int, ISequenceTransformSource> sources = [];
+        List<object> curves = [];
         foreach (var entry in scene.Controllers)
         {
             List<SequenceTransformBlock> attached = [];
@@ -71,7 +72,7 @@ internal sealed class NifTransformWrites
             {
                 if (model.GetString(slot, "Controller Type") != "NiTransformController") continue;
                 var input = model.GetRef(slot, "Interpolator");
-                if (input?.Name != "NiTransformInterpolator" || model.GetRef(slot, "Controller") != multi)
+                if (input?.Name is not ("NiTransformInterpolator" or "NiPathInterpolator") || model.GetRef(slot, "Controller") != multi)
                     throw new NotSupportedException($"Unsupported transform source: {input?.Name}.");
                 int block = model.IndexOf(input);
                 var name = model.GetString(slot, "Node Name");
@@ -83,8 +84,23 @@ internal sealed class NifTransformWrites
                     selected = controller.Bind(target);
                     flags[target] |= SequenceObjectFlags.TransformTarget;
                     if (!sources.TryGetValue(block, out var curve))
-                        sources.Add(block, curve = new NifTransform(model, input).Read());
-                    attached.Add(new(controller.Blend(selected.Value), curve.Sampler, priority));
+                    {
+                        var reader = new NifTransform(model, input);
+                        if (input.Name == "NiPathInterpolator")
+                        {
+                            var path = reader.ReadPath();
+                            curves.Add(path.Stream);
+                            curve = path.Sampler;
+                        }
+                        else
+                        {
+                            var data = reader.Read();
+                            curves.Add(new { block, data.Pose, data.Words });
+                            curve = data.Sampler;
+                        }
+                        sources.Add(block, curve);
+                    }
+                    attached.Add(new(controller.Blend(selected.Value), curve, priority));
                 }
                 streams.Add(new { sequence = entry.Block, block, name, priority, selected });
             }
@@ -93,7 +109,7 @@ internal sealed class NifTransformWrites
         Source = new { controller = id, flags = (ushort)control, targets, streams,
             palette = names.Where(p => locals.ContainsKey(p.Value)).ToDictionary(),
             objects = locals.Select(p => new { id = p.Key, local = Raw(p.Value) }).ToArray(),
-            curves = sources.Select(p => new { block = p.Key, p.Value.Pose, p.Value.Words }).ToArray() };
+            curves };
     }
 
     internal SequenceTransformBlock[] Blocks(int sequence) => blocks[sequence];

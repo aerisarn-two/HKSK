@@ -7,7 +7,7 @@ namespace HKSK.Simulation;
 public readonly record struct SequenceFloatBlock(SequenceFloatBlend Target, SequenceFloat Source, byte Priority = 0);
 public readonly record struct SequenceBoolBlock(SequenceBoolBlend Target, SequenceBool Source, byte Priority = 0);
 public readonly record struct SequencePointBlock(SequencePointBlend Target, SequencePoint Source, byte Priority = 0);
-public readonly record struct SequenceTransformBlock(SequenceTransformBlend Target, SequenceTransform Source, byte Priority = 0);
+public readonly record struct SequenceTransformBlock(SequenceTransformBlend Target, ISequenceTransformSource Source, byte Priority = 0);
 
 public sealed class SequenceFloatBlend : SequenceScalarBlend
 {

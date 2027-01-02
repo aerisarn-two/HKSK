@@ -762,6 +762,35 @@ across 899 scenes, including 5,034 multi-source results and nine negative
 input scales. Eight scenes required path interpolators in addition to
 the two unavailable graph resources.
 
+`NiPathInterpolator` now shares transform blend slots with ordinary
+transform curves. For isolated coverage of dormant sequences too:
+
+```sh
+dotnet "$sim" --sample-nif-paths "$models" > paths.jsonl
+python3 tools/hksim/native_nif_transform.py "$exe" --paths < paths.jsonl
+```
+
+`F64890` and `F649D0` load and link the position and percentage curves.
+`F8ED20` samples curvature at 21 fractions per segment. Constant velocity
+uses the five-point integral at `F66BF0` and up to 32 Newton corrections
+at `F66680`; ordinary playback searches by key time, retaining the old
+index on endpoint clamps. `F650E0` stores the sample time at `+74` but
+tests `+10` for reuse. `F66098` builds the follow frame from the tangent
+and world Z. Keep the two rounded products of each cross-product component
+separate: fused arithmetic changes quaternion bits.
+
+The native comparison matched 45 paths from eight installed scenes
+(222 cumulative lengths and 3,240 samples), plus 234 samples on 18
+controls covering all three follow axes, flip, position-only output,
+negative laps, repeated timestamps and backward seeks. It checks the
+curvature, lengths, both indices, time and sparse transform words.
+The fixture supplies stream links, storage and host `fmodf`. The supported
+position keys are quadratic; banking and `AllowFlip` remain unsupported.
+With these paths enabled, `--sample-nif-locals` matched 14,128 links,
+one palette miss, 123,750 visits and 122,340 writes over 27,210 frames
+in all 907 runnable scenes. The Scorpion Trap project is missing and
+ShoutImod has no character.
+
 The manager links sequences in storage order (`F4F46B`). `F501F0`
 rejects an already owned pointer. `F52F63` replaces the name lookup
 when another object has the same fixed name. `native_sequence.lookups`

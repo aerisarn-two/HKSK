@@ -15,6 +15,9 @@ public sealed class SequencePoint
     public int Index { get; private set; }
     public float LastTime { get; private set; } = float.MinValue;
     public Vector3 Value { get; private set; }
+    internal int Count => keys.Length;
+    internal SequenceFloatMode Mode => mode;
+    internal float Time(int index) => keys[index].Time;
 
     public SequencePoint(Vector3 pose, SequenceFloatMode mode, IReadOnlyList<SequencePointKey> keys)
     {
@@ -92,7 +95,25 @@ public sealed class SequencePoint
         float t = upper == a.Time ? 1 : (time - a.Time) / (upper - a.Time);
         if (mode == SequenceFloatMode.Linear) return (1 - t) * a.Value + t * b.Value;
         if (mode == SequenceFloatMode.Step) return t >= 1 ? b.Value : a.Value;
-        var (quadratic, cubic) = coefficients[Index];
-        return ((cubic * t + quadratic) * t + a.Backward) * t + a.Value;
+        return Cubic(Index, t);
+    }
+
+    internal Vector3 Cubic(int index, float t)
+    {
+        var (quadratic, cubic) = coefficients[index];
+        return ((cubic * t + quadratic) * t + keys[index].Backward) * t + keys[index].Value;
+    }
+
+    // F8EFC0/F8F050: derivatives with respect to the interval fraction.
+    internal Vector3 Tangent(int index, float t)
+    {
+        var (a, b) = coefficients[index];
+        return (a + a + b * (3 * t)) * t + keys[index].Backward;
+    }
+
+    internal Vector3 Acceleration(int index, float t)
+    {
+        var (a, b) = coefficients[index];
+        return a + a + b * (6 * t);
     }
 }

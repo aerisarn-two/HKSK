@@ -130,6 +130,77 @@ internal sealed class NifTransform(NifModel model, NifItem source)
         return (new(pose, position, rotation, scale), Raw(pose), [.. words]);
     }
 
+    internal (SequencePath Sampler, object Stream) ReadPath()
+    {
+        var points = model.GetRef(source, "Path Data") ?? throw new InvalidDataException("Missing path points.");
+        var driver = model.GetRef(source, "Percent Data") ?? throw new InvalidDataException("Missing path percentage.");
+        var flags = (SequencePathFlags)checked((ushort)model.GetUInt(source, "Flags"));
+        var axis = (SequencePathAxis)checked((short)model.GetUInt(source, "Follow Axis"));
+        words.Clear();
+        var path = PositionGroup(Field(points, "Data")) ?? throw new InvalidDataException("Empty path.");
+        int[] positions = [.. words];
+        words.Clear();
+        var percent = FloatGroup(Field(driver, "Data"));
+        if (words[0] == 0) throw new InvalidDataException("Empty path percentage.");
+        var curve = new SequencePath(path, percent, flags, axis);
+        return (curve, new { block = model.IndexOf(source), flags = (ushort)flags, axis = (short)axis,
+            bank = unchecked((int)model.GetUInt(source, "Bank Dir")),
+            angle = Bits(Field(source, "Max Bank Angle").Value.ToFloat()),
+            smoothing = Bits(Field(source, "Smoothing").Value.ToFloat()), positions, percentages = words.ToArray(),
+            lengths = curve.Lengths.Select(Bits).ToArray(), curvature = Bits(curve.MaxCurvature) });
+    }
+
+    internal object PathProbe(string path, NifScene.Entry entry)
+    {
+        var (curve, stream) = ReadPath();
+        float start = entry.Data.Start, end = entry.Data.End;
+        var times = Enumerable.Range(0, 65).Select(i => start + (end - start) * (i / 64f))
+            .Concat([end, end + .25f, start - .125f, start, end, start, float.MinValue]);
+        return PathSamples(path, stream, curve, times);
+    }
+
+    internal static IEnumerable<object> PathControls()
+    {
+        SequencePointKey[] keys = [
+            new(0, new(1, 2, 3), default, new(2, 1, -3)),
+            new(.25f, new(-2, 4, 1), new(-3, 5, 1), new(1, -1, 2)),
+            new(1, new(7, 3, 2), new(3, 1, 4))];
+        List<int> positions = [keys.Length, (int)SequenceFloatMode.Quadratic];
+        foreach (var key in keys)
+        {
+            positions.Add(Bits(key.Time));
+            foreach (var v in new[] { key.Value, key.Forward, key.Backward })
+                positions.AddRange([Bits(v.X), Bits(v.Y), Bits(v.Z)]);
+        }
+        int[] percentages = [2, (int)SequenceFloatMode.Linear, 0, 0, Bits(1), Bits(1)];
+        int block = 0;
+        foreach (var axis in Enum.GetValues<SequencePathAxis>())
+        foreach (var follow in new[] { SequencePathFlags.None, SequencePathFlags.Follow,
+            SequencePathFlags.Follow | SequencePathFlags.Flip })
+        foreach (var speed in new[] { SequencePathFlags.None, SequencePathFlags.ConstantVelocity })
+        {
+            var flags = follow | speed;
+            var curve = new SequencePath(new(default, SequenceFloatMode.Quadratic, keys),
+                new(0, SequenceFloatMode.Linear, [new(0, 0), new(1, 1)]), flags, axis);
+            var stream = new { block = --block, flags = (ushort)flags, axis = (short)axis,
+                bank = 1, angle = 0, smoothing = 0, positions, percentages,
+                lengths = curve.Lengths.Select(Bits).ToArray(), curvature = Bits(curve.MaxCurvature) };
+            yield return PathSamples("<control>", stream, curve,
+                [float.MinValue, 0, .25f, .8f, .25f, .125f, 1, -1, -.25f, 0, .5f, .5f, float.MinValue]);
+        }
+    }
+
+    private static object PathSamples(string path, object stream, SequencePath curve, IEnumerable<float> times)
+    {
+        var samples = times.Select(time =>
+        {
+            var value = curve.Sample(time);
+            return new { time = Bits(time), value = value is { } v ? Raw(v) : null,
+                last = Bits(curve.LastTime), curve.PositionIndex, curve.PercentIndex };
+        }).ToArray();
+        return new { path, stream, samples };
+    }
+
     internal object Probe(string path, NifScene.Entry entry)
     {
         var (sampler, pose, data) = Read();

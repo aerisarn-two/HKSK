@@ -33,7 +33,7 @@ public static class SceneBones
 
     // EF9250: NiMatrix is transposed relative to our row-vector basis.
     // A zero trace takes the dominant diagonal path, first on ties.
-    private static Quaternion Rotation(Matrix4x4 m)
+    internal static Quaternion Rotation(Matrix4x4 m)
     {
         float trace = m.M11 + m.M22 + m.M33;
         if (trace > 0)

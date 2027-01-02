@@ -12,10 +12,15 @@ public readonly record struct SequenceTransformValue(Vector3 Translation, Quater
     public bool Valid => HasTranslation || HasRotation || HasScale;
 }
 
+public interface ISequenceTransformSource
+{
+    SequenceTransformValue? Sample(float time);
+}
+
 /// <summary>F63840: one NiTransformInterpolator cache, three independent
 /// key indices. Only valid outputs publish a new time.</summary>
 public sealed class SequenceTransform(SequenceTransformValue pose, SequencePoint? translation = null,
-    SequenceRotation? rotation = null, SequenceFloat? scale = null)
+    SequenceRotation? rotation = null, SequenceFloat? scale = null) : ISequenceTransformSource
 {
     public SequenceTransformValue Value { get; private set; } = pose;
     public float LastTime { get; private set; } = float.MinValue;

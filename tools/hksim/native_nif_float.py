@@ -118,10 +118,10 @@ def fixture(exe, writes=False, shaders=False, allocator=None):
     def load(row, node, data, storage):
         nonlocal heap, transform_loader
         heap = storage
-        if "words" in row:
+        if "words" in row or "positions" in row:
             if transform_loader is None:
                 transform_loader = map_transforms(native, pe)
-            return transform_loader(row, node, data)
+            return transform_loader(row, node, data, storage)
         put(reader+24, "Q", source)
         mode, keys = row["mode"], row["keys"]
         boolean = mode in ("Step", "Timeline")

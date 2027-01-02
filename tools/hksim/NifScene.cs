@@ -201,11 +201,12 @@ internal sealed record NifScene(string Project, int? Manager, NifScene.Entry[] C
         }
     }
 
-    internal static IEnumerable<object> TransformProbes(string directory)
+    internal static IEnumerable<object> TransformProbes(string directory, bool paths)
     {
-        foreach (var control in NifTransform.Controls()) yield return control;
+        foreach (var control in paths ? NifTransform.PathControls() : NifTransform.Controls()) yield return control;
         foreach (var (relative, bytes) in Scenes(directory))
         {
+            if (paths && bytes.AsSpan().IndexOf("NiPathInterpolator"u8) < 0) continue;
             using var stream = new MemoryStream(bytes, writable: false);
             var model = NifModel.Load(stream, Schema.Value);
             foreach (var entry in Read(model).Controllers)
@@ -213,8 +214,12 @@ internal sealed record NifScene(string Project, int? Manager, NifScene.Entry[] C
                 var slots = model.FindItem(model.Blocks[entry.Block], "Controlled Blocks")
                     ?? throw new InvalidDataException("Missing controlled blocks.");
                 foreach (var slot in slots.Children)
-                    if (model.GetRef(slot, "Interpolator") is { Name: "NiTransformInterpolator" } source)
-                        yield return new NifTransform(model, source).Probe(relative, entry);
+                    if (model.GetRef(slot, "Interpolator") is { } source &&
+                        source.Name == (paths ? "NiPathInterpolator" : "NiTransformInterpolator"))
+                    {
+                        var reader = new NifTransform(model, source);
+                        yield return paths ? reader.PathProbe(relative, entry) : reader.Probe(relative, entry);
+                    }
             }
         }
     }
