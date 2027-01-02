@@ -79,8 +79,8 @@ public sealed class BehaviorLinks
     }
 }
 
-/// <summary>One event in the replay namespace. Null means no payload; an
-/// empty string is a present hkbStringEventPayload.</summary>
+/// <summary>One event in the replay namespace. Payload is the string data;
+/// a missing string pointer and an absent object both have null text.</summary>
 public readonly record struct GraphEvent(int EventId, string? Payload = null)
 {
     // AF0470 compares the payload object, not its text. This metadata is
@@ -101,7 +101,7 @@ internal readonly record struct GraphEvents(Queue<GraphEvent> Queue, BehaviorLin
     public static string? Payload(hkbEventBase e) => e.m_payload switch
     {
         null => null,
-        hkbStringEventPayload p when p.GetType() == typeof(hkbStringEventPayload) && p.m_data != null => p.m_data,
+        hkbStringEventPayload p when p.GetType() == typeof(hkbStringEventPayload) => p.m_data,
         _ => throw new NotSupportedException($"Unsupported notification payload: {e.m_payload.GetType().Name}.")
     };
 

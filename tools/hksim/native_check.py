@@ -946,6 +946,7 @@ class Native:
                            (0xbcf2b3, 0xbccea0), (0xbcf4fc, 0xbcb290), (0xbcf50a, 0xbcc7e0),
                            (0xbcb5ac, 0xacd1d0), (0xbcb5db, 0xbcc7e0),
                            (0xbccf2f, 0xaf0470), (0xbccf52, 0xacd4b0),
+                           (0xbccf7a, 0xaf0470), (0xbcd05a, 0x17eed0), (0xbcd066, 0xeb11e0),
                            (0xbc0797, 0xbcf570), (0xbc0805, 0xbcedb0), (0xbc088f, 0xbcf360),
                            (0xbc0732, 0xbc21e0), (0xbcf5ef, 0xce25f0), (0x6c08b3, 0x7c6a10),
                            (0xbc0b5a, 0xbc22d0), (0xbc2314, 0xbc3680), (0xbc2366, 0xbcfa30),
@@ -1482,6 +1483,8 @@ def collect(native, args, output):
     result["nestedPump"] = list(fading_pump(native, moving=True, nested=True))
     from native_manager import managers, embedded
     result["managers"] = list(managers(native))
+    from native_manager import object_managers
+    result["objectManagers"] = list(object_managers(native))
     result["embeddedManager"] = list(embedded(native))
     result["zeroManager"] = list(embedded(native, zero=True))
     result["partialManager"] = list(embedded(native, partial=True))
@@ -1927,6 +1930,7 @@ def collect(native, args, output):
     result["nestedMachines"] = list(nested(native))
     result["linkedArms"] = list(linked_arms(native))
     result["nestedMachines"].extend(parallel_arms(native))
+    result["keptArms"] = list(parallel_arms(native, keep_active=True))
     result["nestedMachines"].extend(parallel_arms(native, shared=True))
     result["switchMachines"] = list(parallel_arms(native, switch=True))
     result["switchMachines"].extend(parallel_arms(native, shared=True, switch=True))

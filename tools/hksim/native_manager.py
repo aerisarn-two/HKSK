@@ -36,6 +36,17 @@ def run(native, arena, frame, dt, config, passes, steps, events, updates, child_
     def get(at, fmt="Q"):
         return struct.unpack("<"+fmt, u.mem_read(at, struct.calcsize("<"+fmt)))
 
+    if "nullData" in config:
+        # A real payload object, but no hkStringPtr fixup (LightTrap,
+        # PlantTrap). The initial FIFO already references these objects.
+        for i in config["nullData"]:
+            payload, = get(0x137020+64*(i//2)+16*(i%2)+8)
+            assert payload and get(payload)[0] == base+0x19dd3d8
+            put(payload+16, "Q", 0)
+        # 17EED0 returns the initialized shared empty BSFixedString.
+        saved.append((base+0x219e540, bytes(u.mem_read(base+0x219e540, 12))))
+        put(base+0x219e540, "QI", stub+0x810, 0)
+        put(stub+0x800, "I12xB", 0x7fff, 0)
     if config["shared"]:
         # Two slots refer to the same payload object. State 0 already
         # appended its entry notifications during machine construction.
@@ -133,8 +144,12 @@ def run(native, arena, frame, dt, config, passes, steps, events, updates, child_
             jobs_seen.append(r)
             return
         elif r == 0xeb0f90:
-            put(rcx, "Q", fixed(stub+128+64*len(strings), string(rdx)))
-            strings.append(string(rdx))
+            if rdx:
+                put(rcx, "Q", fixed(stub+128+64*len(strings), string(rdx)))
+                strings.append(string(rdx))
+            else:
+                assert "nullData" in config
+                put(rcx, "Q", 0)
             u.reg_write(x.UC_X86_REG_RAX, rcx)
         elif at == stub+32:
             i = wrappers.index(rcx-0x5900)
@@ -471,6 +486,22 @@ def managers(native):
             queued = list(schedule(native, 900, .03125, .35, False, False, config | dict(jobs=True)))
             assert rows == queued
             yield dict(**config, rows=rows)
+
+
+def object_managers(native):
+    """Compare absent, empty and null-text payloads in both wrapper FIFOs."""
+    for shared in (False, True):
+        for other in (None, "", "second"):
+            for first in (0, 1, 2):
+                payloads = [(20+i//4+10*((i//2)%2), other if i%2 else "") for i in range(16)] + [(99, None)]
+                # Both transitions (1 -> 21 -> 3) enqueue an unadorned 30
+                # in separate passes. Only the aggregate export deduplicates it.
+                payloads[2:4] = payloads[6:8] = [(30, None), (30, None)]
+                config = dict(payloads=payloads, first=first, mask=3, limits=[100, 100],
+                              shared=shared, mute=False, jobs=False,
+                              nullData=[i for i in range(16) if i not in (2, 3, 6, 7) and (not i%2 or other == "")])
+                rows = list(schedule(native, 900, .03125, .35, False, False, config))
+                yield dict(**config, rows=rows)
 
 
 def references(k):

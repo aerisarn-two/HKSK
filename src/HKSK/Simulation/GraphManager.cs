@@ -212,7 +212,7 @@ public sealed class GraphManager
             var names = graphs[selected].EventNames;
             for (int i = 0; i < graphs.Length; i++)
                 if (inputs[i].Subscribed)
-                    foreach (var e in source.After)
+                    foreach (var e in source.WrapperExports)
                         if ((uint)e.EventId < names.Count)
                             deliveries.Add(new(i, names[e.EventId], e.Payload ?? ""));
         }

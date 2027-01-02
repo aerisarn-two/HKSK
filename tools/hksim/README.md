@@ -352,6 +352,15 @@ cover 4,032 frames, 1,800 controller samples and 1,140 delivered key events.
 This does not verify scene-controller lookup, NIF interpolation or shared
 controller ownership across overlapping activations.
 
+The stock archive has 603 sequence generators in 146 behaviors. With
+one-second controllers, no text keys and saved inputs, the 119 files
+without skeletal clips all complete 30 wrapper updates (4,140 samples).
+This includes LightTrap and PlantTrap with null string data, and four
+graphs with parallel machines under `KeepActive`. The other 27 files mix
+skeletal and scene animation. A successful startup need not visit every
+node. The independent fixed `KeepActive` pair fixture compares 56 native
+schedules, 3,139 clocks and movement entries, and 3,337 clip updates.
+
 ### HLE stream differential
 
 ```sh
@@ -555,7 +564,8 @@ include even the clips that entered and left within a single frame.
 State notifications, authored clip triggers, timers, rising edges, counters,
 modifier exits, ragdoll contacts, ungrounded legs and look-at limit events retain
 `hkbStringEventPayload` through both passes. `payload` on a crossing or
-delivery distinguishes no payload (`null`) from an empty string (`""`).
+delivery distinguishes missing text (`null`) from an empty string (`""`).
+An object with a null data pointer retains its identity during filtering.
 `pendingEvents` preserves the FIFO records for the next step; `queued`
 lists just their names. IDs remap by file, independently of the payload.
 Use `MachineRuntime.TryDequeueEvent` for the full record in flat replay.
@@ -4516,7 +4526,13 @@ the character pose and transform event. Keep returned pose arrays immutable.
 * `AF0470` filters each batch by event ID and **payload object identity**.
   Reusing a single payload drops the duplicate. Two distinct payloads
   containing `"Left"` both survive, as do an empty string and a null
-  payload. The `ADAE70` replay retains its separate FIFO policy.
+  payload. `BCCF7A` repeats the filter on the combined export list:
+  the machines can receive a notification on successive passes while
+  the subscriber receives it only once. `BCD037` masks the low pointer
+  bit; `BCD05A` → `17EED0` substitutes the shared empty fixed string
+  for a present payload with no text. The 18 additional manager schedules
+  compare 648 passes, 990 machine deliveries and 390 subscriber calls.
+  The `ADAE70` replay retains its separate FIFO policy.
 * After delivery `BC0999` publishes all wrappers in order. With job byte
   `+2D` set and both queue services available, `BCB53A` calls `C41730` →
   `ACD1D0` for generation. This does not switch the graph update to `ADAE70`.
@@ -6520,7 +6536,8 @@ calls slot 5 (`ACBC60`) and `BCF2B3` calls the event pump.
 updates the active graph **before** dispatching any queued notifications.
 `BCCEA0` then runs up to five nonempty FIFO passes. Each pass sees the
 membership left by the preceding one. `WrapperPasses` retains batch
-boundaries, `After` flattens them in order and `DiscardedEvents` contains
+boundaries, `After` flattens them in order, `WrapperExports` holds the
+filtered aggregate before the project name lookup and `DiscardedEvents` contains
 the tail cleared by `BCCF69`. Generation sees the final active state.
 The change notification emitted on the next update is distinct from the
 entry and exit events consumed in the current pump.

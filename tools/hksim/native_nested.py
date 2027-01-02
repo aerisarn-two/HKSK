@@ -2401,13 +2401,18 @@ def switch_clips(native):
 
 
 def parallel_arms(native, shared=False, switch=False, default_turn=False, mixed=False, latch=False, direct=False,
-                  hands=False, inner=False, alias=False, clip_sibling=False, borrow_group=False, turn_slot=None):
+                  hands=False, inner=False, alias=False, clip_sibling=False, borrow_group=False, turn_slot=None,
+                  keep_active=False):
     """A machine with a second machine or clip under a fixed blender or bone switch."""
     for master, dt, markers, seconds, mode, fade, simultaneous in itertools.product(
             (-1, 0), (.0625, 1/30), (0, 2), (0, .25), (1, 2, 3), (False, True), (False, True)):
         if not seconds and (fade or mode != 1):
             continue
         tree = dict(groups=[[1, 3]], states=[0, -1, 2, 3, 4, 5], blendFlags=int(master == 0), initial=[0])
+        if keep_active:
+            if master != -1:
+                continue
+            tree["blendFlags"] = 8
         spec = dict(target=32 if markers else -1, guard=22 if markers else -1, event=4, seconds=seconds, childFade=fade,
                     wrapper=None, timers=None, arm=True, parallel=dict(master=master, event=2 if simultaneous else 16, fade=fade),
                     machineWords=dict(fields=["isActive", "currentStateId"], mode=0))

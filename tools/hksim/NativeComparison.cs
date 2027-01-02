@@ -14,7 +14,7 @@ internal static class NativeComparison
     private static hkbStateMachineEventPropertyArray Notify(int id) =>
         new() { m_events = [new() { m_id = id }, new() { m_id = id + 20 }] };
 
-    private static void InstallPayloads(hkbStateMachine machine, JsonElement payloads)
+    private static void InstallPayloads(hkbStateMachine machine, JsonElement payloads, int[]? nullData = null)
     {
         var slots = machine.m_states.SelectMany(s => s.m_enterNotifyEvents!.m_events
             .Concat(s.m_exitNotifyEvents!.m_events)).Cast<hkbEventBase>()
@@ -25,7 +25,7 @@ internal static class NativeComparison
             var value = payloads[j++];
             slot.m_id = value[0].GetInt32();
             if (value[1].GetString() is string text)
-                slot.m_payload = new hkbStringEventPayload { m_data = text };
+                slot.m_payload = new hkbStringEventPayload { m_data = nullData?.Contains(j - 1) == true ? null! : text };
         }
     }
 
@@ -6766,7 +6766,7 @@ internal static class NativeComparison
         if (manager is { } config && config.TryGetProperty("payloads", out var payloads) &&
             payloads.ValueKind == JsonValueKind.Array)
         {
-            InstallPayloads(machine, payloads);
+            InstallPayloads(machine, payloads, config.TryGetProperty("nullData", out var missing) ? missing.Deserialize<int[]>() : null);
             if (config.GetProperty("shared").GetBoolean())
                 foreach (var state in machine.m_states)
                     foreach (var events in new[] { state.m_enterNotifyEvents!, state.m_exitNotifyEvents! })
@@ -7361,7 +7361,8 @@ internal static class NativeComparison
                 if (!result.Deliveries.SequenceEqual(sent))
                     throw new InvalidDataException($"Manager exports {index}: {JsonSerializer.Serialize(result.Deliveries)} vs {row.GetProperty("sent")}.");
                 for (int j = 0; j < sent.Length; j++)
-                    check("BCF360 delivery", result.Deliveries[j].Recipient, sent[j].Recipient, 0);
+                    check(test.TryGetProperty("nullData", out _) ? "BCCF7A aggregate delivery" : "BCF360 delivery",
+                        result.Deliveries[j].Recipient, sent[j].Recipient, 0);
                 for (int i = 0; i < bindings.Length; i++)
                 {
                     var p = result.Publications[i].Output ?? throw new InvalidDataException("Missing manager publication.");
@@ -15385,6 +15386,7 @@ internal static class NativeComparison
         Graphs(data.GetProperty("sharedSelectors"), rig, Check);
         Graphs(data.GetProperty("sharedMachineSelectors"), rig, Check);
         Graphs(data.GetProperty("syncedPairs"), rig, Check);
+        Graphs(data.GetProperty("keptArms"), rig, Check);
         Graphs(data.GetProperty("siblingAssignments"), rig, Check);
         Graphs(data.GetProperty("overlapLadders"), rig, Check);
         Graphs(data.GetProperty("sharedGroups"), rig, Check);
@@ -16233,6 +16235,7 @@ internal static class NativeComparison
         PumpCases(data.GetProperty("pairPump"), Check);
         PumpCases(data.GetProperty("nestedPump"), Check);
         ManagerCases(data.GetProperty("managers"), Check);
+        ManagerCases(data.GetProperty("objectManagers"), Check);
         ManagerCases(data.GetProperty("embeddedManager"), Check);
         ManagerCases(data.GetProperty("zeroManager"), Check);
         ManagerCases(data.GetProperty("partialManager"), Check);
@@ -16645,7 +16648,7 @@ internal static class NativeComparison
         Console.WriteLine($"PE {data.GetProperty("sha256")}");
         foreach (var (key, stat) in stats)
             Console.WriteLine($"{key}: {stat.Count} comparisons, peak error {stat.Peak:G6}");
-        return stats.Count == (stock ? 1332 : 1309) && stats.All(s => s.Value.Count > 0 &&
+        return stats.Count == (stock ? 1333 : 1310) && stats.All(s => s.Value.Count > 0 &&
             s.Value.Peak < (s.Key == "composed clocks" ? 1e-5 : 2e-6)) ? 0 : 1;
     }
 

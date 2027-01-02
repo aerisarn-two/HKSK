@@ -43,6 +43,9 @@ public sealed record MachineFrame(PoseFrame Pose, PlayingClip[] Entries, Dispatc
     public GraphEvent[] PendingEvents { get; init; } = [];
     /// <summary>Nonempty post-update batches on the synchronous wrapper path.</summary>
     public DispatchResult[][] WrapperPasses { get; init; } = [];
+    /// <summary>BCCF7A filters the aggregate notification FIFO again before
+    /// project name lookup. This does not undo any machine delivery.</summary>
+    public GraphEvent[] WrapperExports { get; init; } = [];
     public GraphEvent[] DiscardedEvents { get; init; } = [];
     /// <summary>Actual update order, including children retired before the final snapshot.</summary>
     public ClipUpdate[] ClipUpdates { get; init; } = [];
@@ -538,7 +541,7 @@ public sealed class MachinePlayer
 
     // AF0470 retains the first occurrence of each (ID, payload pointer)
     // in this pass only. Null is a key distinct from an empty string object.
-    private void FilterWrapperBatch()
+    private static void FilterWrapperBatch(Queue<GraphEvent> queue)
     {
         if (queue.Count < 2) return;
         Dictionary<int, HashSet<object?>> seen = [];
@@ -735,6 +738,7 @@ public sealed class MachinePlayer
         CommitChildren();
         DispatchResult[] after;
         DispatchResult[][] passes = [];
+        GraphEvent[] exports = [];
         GraphEvent[] discarded = [];
         if (wrapper)
         {
@@ -742,11 +746,15 @@ public sealed class MachinePlayer
             // BCCF26 tests the limit before each drain. Notifications
             // appended during pass five are cleared at BCCF69.
             List<DispatchResult[]> batches = [];
+            Queue<GraphEvent> aggregate = new();
             while (!suppressEvents && queue.Count != 0 && batches.Count < 5)
             {
-                FilterWrapperBatch();
+                FilterWrapperBatch(queue);
+                foreach (var item in queue) aggregate.Enqueue(item);
                 batches.Add(DispatchBatch());
             }
+            if (batches.Count > 1) FilterWrapperBatch(aggregate);
+            exports = aggregate.ToArray();
             passes = batches.ToArray();
             after = batches.SelectMany(batch => batch).ToArray();
             discarded = queue.ToArray();
@@ -769,7 +777,7 @@ public sealed class MachinePlayer
             Array.ConvertAll(pending, e => e.EventId), peak)
         {
             PendingEvents = pending,
-            WrapperPasses = passes, DiscardedEvents = discarded,
+            WrapperPasses = passes, WrapperExports = exports, DiscardedEvents = discarded,
             ClipUpdates = updates.ToArray(), EffectSteps = effectSteps, Seeks = seeks.ToArray(),
             Timers = timers.ToArray(), Writes = writes.ToArray(), ModifierEvents = modifierEvents.ToArray(),
             MachineWrites = modifierContext.MachineWrites.ToArray(),
