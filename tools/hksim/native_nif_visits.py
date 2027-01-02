@@ -32,6 +32,9 @@ def prepare(native, pe):
     context, stub, callback, controller = start, start+64, start+80, start+128
     u.mem_write(stub, b"\xc3")
     u.mem_write(callback, b"\xc3")
+    # Unmodeled controllers in a particle chain are not emitter instances.
+    u.mem_write(stub+4, b"\x31\xc0\xc3")
+    put(controller+2*8, "Q", stub+4)
     put(controller+39*8, "Q", callback)
     tables, entries, calls, ids = {}, [], [], {}
     for i, (method, types) in enumerate(methods.items()):
@@ -73,6 +76,14 @@ def prepare(native, pe):
         put(full+47*8, "Q", base+bound)
         if bound == 0xefc810:
             put(full+54*8, "Q", pe.qword(pe.rtti_vftables(name)[0]+54*8))
+        if name in particles:
+            table = pe.rtti_vftables(name)[0]
+            assert pe.qword(table+56*8) == base+0xf99500 and pe.qword(table+57*8) == base+0xf99510
+            for ptr in (dest, full):
+                # Slot 56 tail-calls 57. Reproduce the time store at F996FB
+                # while the full modifier chain is outside this scene probe.
+                put(ptr+56*8, "QQ", base+0xf99500, start+96)
+            u.mem_write(start+96, bytes.fromhex("f30f11898c010000c3"))
         bound_tables[name] = full
 
     def composed(uc, address, size, unused):

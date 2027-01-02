@@ -21,7 +21,7 @@ internal static class ParticleProbe
             radius = p.Radius is float r ? BitConverter.SingleToInt32Bits(r) : (int?)null, p.Size, p.Image };
     }
 
-    internal static IEnumerable<object> Life()
+    internal static IEnumerable<object> Life(bool clocked)
     {
         var rng = new Random(0x1217);
         for (int i = 0; i < 36; i++)
@@ -37,6 +37,10 @@ internal static class ParticleProbe
             var emitter = new SequenceParticleEmitter();
             SequenceParticleLod lod = new(3.75f, 9.5f, .34f, 1.77f);
             var particles = new SequenceParticleSystem(capacity, channels, imageCount, skip) { Lod = lod };
+            float frequency = new float[] { 1, .73f, 0, -.5f }[(i / 3) % 4];
+            float phase = (i % 5) * .083f;
+            bool loop = i % 2 == 0;
+            var controller = new SequenceParticleClock(frequency, phase);
             SequenceParticleModifier[] modifiers = (i % 4) switch
             {
                 0 => [AgeDeath, Lod, Emitter, Spawn, Position, BoundUpdate],
@@ -52,7 +56,8 @@ internal static class ParticleProbe
             for (int frame = 0; frame < 38; frame++)
             {
                 float time = frame switch { 12 => 11 / 30f, 19 => 1.75f, 35 => 3, 36 => 3, 37 => 3.25f, _ => frame / 30f };
-                float clock = time + (frame % 4 == 2 ? .14f : -.01f);
+                float clock = clocked && particles.Time != float.MinValue
+                    ? particles.Time + .033f : time + (frame % 4 == 2 ? .14f : -.01f);
                 bool reset = frame == 30 && i % 3 == 1;
                 SequenceParticleView? view = frame % 9 == 0 ? null :
                     new(new float[] { 0, 3.75f, 4.77f, 9.5f, 11 }[frame % 5], frame % 7 == 0);
@@ -67,18 +72,26 @@ internal static class ParticleProbe
                     draws.Add(r);
                     return r;
                 }
+                int carried = particles.Pending.Length;
                 particles.Emit(emitter, new(clock, ages), settings, volume, budget, Draw);
-                var pending = particles.Pending.ToArray().Select(Record).ToArray();
+                var pending = particles.Pending[carried..].ToArray().Select(Record).ToArray();
                 var first = particles.First;
-                int visited = particles.Update(time, modifiers, budget, view, reset);
-                visits.Add(new { time = clock, ages, draws, first, count = pending.Length, particles = pending,
+                int count = particles.Pending.Length;
+                bool enabled = frame != 6, force = frame == 12 || frame == 23;
+                bool published = !clocked || controller.Advance(time, loop ? settings.LifeSpan : null, enabled, force);
+                int visited = published ? particles.Update(clocked ? controller.ScaledTime : time, modifiers, budget, view, reset) : 0;
+                visits.Add(new { time = clock, ages, draws, first, count, particles = pending,
                     emitter.Remainder, limit, factor, update = new { time, reset, view, visited, particles.First,
-                        particles.Cursor, particles.UpdateSkip, particles.BoundPresenceChanged, bound = NifBounds.Raw(particles.Bound),
+                        enabled, force, published, pending = particles.Pending.Length, systemTime = particles.Time,
+                        clock = Words(controller.StartTime, controller.LastTime, controller.Accumulated, controller.ScaledTime),
+                        changed = published && particles.BoundPresenceChanged,
+                        particles.Cursor, particles.UpdateSkip, bound = NifBounds.Raw(particles.Bound),
                         dataBound = NifBounds.Raw(particles.DataBound), history = particles.History.ToArray().Select(NifBounds.Raw),
                         scales = Words(particles.Scale, particles.PreviousScale, particles.RadiusScale),
                         active = particles.Active.ToArray().Select(Record) } });
             }
-            yield return new { i, shape, skip, modifiers, channels = (int)channels, capacity, active = 0, imageCount,
+            yield return new { i, shape, skip, modifiers, clocked, frequency, phase, loop,
+                channels = (int)channels, capacity, active = 0, imageCount,
                 restored = false, radiusScale = 1, system = Raw(identity), relative = Raw(identity), node = (int?)null,
                 lod = Words(lod.Begin, lod.End, lod.Emission, lod.Radius), dimensions = Words(3, 4, .45f),
                 settings = Settings(settings), visits };

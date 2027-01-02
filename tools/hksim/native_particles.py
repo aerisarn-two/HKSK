@@ -6,7 +6,7 @@ import struct
 import sys
 
 from unicorn import UC_HOOK_CODE, UC_PROT_EXEC, UC_PROT_READ, UC_PROT_WRITE, x86_const as x
-from native_check import PE
+from native_check import PE, TLS
 
 METHODS = {"Box": 0xfa96e0, "Sphere": 0xfb9e30, "Cylinder": 0xf9f770}
 CONSTRUCTORS = {"Box": 0xfa96a0, "Sphere": 0xfb9e00, "Cylinder": 0xf9f740}
@@ -14,7 +14,7 @@ CONSTRUCTORS = {"Box": 0xfa96a0, "Sphere": 0xfb9e00, "Cylinder": 0xf9f740}
 
 def map_particles(native, pe):
     base, u = native.base, native.u
-    for page in (0x1a24000, 0x1a60000, 0xfa1000, 0xfa3000, 0xfa9000, 0xf9f000, 0xfb9000, 0xfba000, 0xf05000):
+    for page in (0x1a24000, 0xfa1000, 0xfa3000, 0xfa9000, 0xf9f000, 0xfb9000, 0xfba000, 0xf05000):
         u.mem_map(base+page, 4096, UC_PROT_READ | UC_PROT_EXEC)
         off = pe.va2off(base+page)
         u.mem_write(base+page, pe.d[off:off+4096])
@@ -153,6 +153,9 @@ class Life:
             table = self.tables[kind] = pe.rtti_vftables(name)[0]
             assert pe.qword(table+37*8) == base+method
         self.parent, self.prop, self.view = arena+0x1000, arena+0x1200, arena+0x1300
+        self.rate, self.controller, self.context = arena+0x1500, arena+0x1600, arena+0x1700
+        put(obj, "Q", pe.rtti_vftables("NiParticleSystem")[0])
+        u.reg_write(x.UC_X86_REG_GS_BASE, TLS)
         put(self.parent, "Q", pe.rtti_vftables("BSFadeNode")[0])
         put(obj+48, "Q", self.parent)
         put(self.prop+96, "Q", self.view)
@@ -182,6 +185,17 @@ class Life:
         put(obj+0x180, "3fI", 1, 1, 1, 0xff7fffff)
         put(obj+0x110, "16x")
         put(self.data+0x14, "16x")
+        self.clocked = row["clocked"]
+        if self.clocked:
+            put(TLS+0x80+0x9cc, "I16x", 0xffffffff)
+            put(obj+24, "Q", self.rate)
+            put(self.rate, "Q8xH", n.base+0x1a5f028, 104 if row["loop"] else 108)
+            put(self.rate+56, "QQ16xQ", obj, self.controller, self.emitter)
+            put(self.controller, "Q8xH2x2f8xII4xI", n.base+0x1a60c80, 76, row["frequency"], row["phase"],
+                0xff7fffff, 0xff7fffff, 0xff7fffff)
+            put(self.controller+56, "QQ", obj, 0)
+        else:
+            put(obj+24, "Q", 0)
         n.u.mem_write(self.arena, bytes(0x1000))
         link = obj+0x168
         for i, kind in enumerate(row["modifiers"]):
@@ -212,10 +226,19 @@ class Life:
         put(self.parent+0xf4, "I", 0)
         put(self.parent+0x109, "B", 0)
         self.calls.clear()
-        n.call(0xf99510, obj, xmm1=step["time"], limit=500000)
+        if self.clocked:
+            put(self.context, "fI", step["time"], 1)
+            put(self.controller+16, "H", 68 | (step["enabled"] << 3) | (step["force"] << 7))
+            n.call(0xfa27f0, self.controller, self.context, limit=500000)
+            assert u.mem_read(self.controller+36, 16) == struct.pack("<4i", *step["clock"]), (key, step["clock"])
+            counts["published" if step["published"] else "held"] += 1
+            counts["heldPending"] += step["pending"]
+        else:
+            n.call(0xf99510, obj, xmm1=step["time"], limit=500000)
         assert self.calls == self.nodes[:step["visited"]], (key, self.calls)
-        assert u.mem_read(obj+0x180, 17) == struct.pack("<3ifB", *step["scales"], step["time"], 0), key
-        changed = step["boundPresenceChanged"]
+        assert u.mem_read(obj+0x180, 17) == struct.pack("<3ifB", *step["scales"], step["systemTime"],
+                                                     step["reset"] and not step["published"]), key
+        changed = step["changed"]
         assert u.mem_read(self.parent+0xf4, 4) == struct.pack("<I", changed << 22), key
         assert u.mem_read(self.parent+0x109, 1)[0] == changed << 5, key
         assert u.mem_read(obj+0x110, 16) == struct.pack("<4i", *step["bound"]), (key, step["bound"], struct.unpack("<4i", u.mem_read(obj+0x110, 16)))
@@ -226,15 +249,15 @@ class Life:
             assert u.mem_read(cache+i*16, 16) == struct.pack("<4i", *sphere), (key, i, sphere)
         active = len(step["active"])
         assert u.mem_read(data+0x7c, 2) == struct.pack("<H", active), key
-        assert u.mem_read(n.base+0x331d858, 4) == struct.pack("<I", active), key
-        assert u.mem_read(data+0xa0, 4) == struct.pack("<HH", 0, step["first"]), key
+        assert u.mem_read(n.base+0x331d858, 4) == struct.pack("<I", active if step["published"] else 0), key
+        assert u.mem_read(data+0xa0, 4) == struct.pack("<HH", step["pending"], step["first"]), key
         for particle in step["active"]:
             check_particle(u, arrays, particle, key)
         counts["active"] += active
         counts["boundChanges"] += changed
         counts["rotating"] += cursor != 0
         counts["modifiers"] += len(self.calls)
-        counts["shortCircuits"] += len(self.calls) < len(self.nodes)
+        counts["shortCircuits"] += step["published"] and len(self.calls) < len(self.nodes)
 
 
 def run(exe, rows):

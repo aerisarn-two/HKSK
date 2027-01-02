@@ -1017,6 +1017,42 @@ notifications. The fixture supplies the ordered chains, times, random
 draws, view and allocator. It uses no death-spawn callback, specialized
 strip or mesh data, force modifiers, or post-update rendering callback.
 
+### Particle controller clock and feedback
+
+```sh
+dotnet "$sim" --sample-nif-updates "$meshes" "$models" > updates.jsonl
+python3 tools/hksim/native_nif_float.py "$exe" --controllers < updates.jsonl
+dotnet "$sim" --sample-particle-feedback |
+  python3 tools/hksim/native_particles.py "$exe"
+```
+
+`"particleUpdates": true` in `--play-nif` takes the particle time from
+the preceding update of that system instead of `particleFrames.time`.
+It requires `writeTransforms` and `particleFrames`; scales and scratch
+still come from the plan. `updateSource` and `updateTrace` identify
+the clock, its state and whether it published. `systemTime` in each
+emitter visit is the input *before* that publication.
+
+All 922 installed update controllers follow a single emitter at the
+tail of the chain and have flags 76, frequency one and zero phase.
+`FA27F0` forces clamp, temporarily widens the limits, finds the first
+emitter and checks **its** cycle and live lifetime. A large loop gap
+can consume the input without advancing scaled time. `FA292E` clears
+both limits before dispatch through `F99500` to slot 57. The stock
+probe executes this path through slot 56, supplying the time store at
+slot 57. Across 907 runnable scenes all 25,842 publications and 1,818
+holds matched. Relative to the supplied 30 Hz particle clock, 10,359
+request times and 5,905 birth timestamps changed.
+
+The feedback probe executes slot 57 itself with the controlled modifier
+chains above. It varies phase, positive, zero and negative frequency,
+enable and force flags, looping lifetime and view. Pending particles
+survive held updates. 36 schedules matched 975 publications, 393 holds,
+9,666 births, 68,074 active records, 315 resets and 2,164 removals.
+These schedules supply birth requests and use the previously integrated
+system time to date the next batch. Full installed modifier chains are
+not yet reproduced by this test.
+
 The manager links sequences in storage order (`F4F46B`). `F501F0`
 rejects an already owned pointer. `F52F63` replaces the name lookup
 when another object has the same fixed name. `native_sequence.lookups`

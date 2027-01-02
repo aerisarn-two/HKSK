@@ -34,6 +34,9 @@ def map_targets(native, pe):
             assert pe.qword(base+table+63*8) == base+setter
     assert pe.cstr(base+pe.qword(base+0x17c8440)+2) == "GetCurrentThreadId"
     assert base+0x1a5f028 in pe.rtti_vftables("NiPSysEmitterCtlr")
+    assert base+0x1a60c80 in pe.rtti_vftables("NiPSysUpdateCtlr")
+    for slot, method in ((39, 0xfa27f0), (43, 0xef86d0)):
+        assert pe.qword(base+0x1a60c80+slot*8) == base+method
     for slot, method in ((30, 0xfa0c60), (39, 0xf9aaf0), (43, 0xef86d0)):
         assert pe.qword(base+0x1a5f028+slot*8) == base+method
     for kind in ("Box", "Cylinder", "Sphere", "Mesh"):
@@ -41,13 +44,13 @@ def map_targets(native, pe):
     for page in (0xee0000, 0xf8a000, 0xfc1000, 0xfb5000, 0xf9d000, 0xfa0000,
                  0xf69000, 0xf97000, 0xeea000, 0x1a63000, 0x1a64000, 0xfad000,
                  0xfae000, 0xfaf000, 0xfb1000, 0xfb2000, 0xfc0000, 0xf9a000, 0x1a5f000,
-                 0x1a5c000, 0x1a65000, 0x1a66000, 0x1a62000, 0x1a61000):
+                 0x1a5c000, 0x1a65000, 0x1a66000, 0x1a62000, 0x1a61000, 0x1a60000, 0xfa2000, 0xf9c000):
         u.mem_map(base+page, 4096, UC_PROT_READ | UC_PROT_EXEC)
         off = pe.va2off(base+page)
         u.mem_write(base+page, pe.d[off:off+4096])
 
 
-def target_visits(native, alloc, blends, targets, cleanup, context, objects, scalars, emitters, sources, volumes):
+def target_visits(native, alloc, blends, targets, cleanup, context, objects, scalars, emitters, sources, volumes, updates):
     base, u, put = native.base, native.u, native.movement.put
     modifiers, controllers, symbols = {}, {}, {}
     cast = alloc(16)
@@ -187,13 +190,13 @@ def target_visits(native, alloc, blends, targets, cleanup, context, objects, sca
     nodes = {index: info[0] for index, info in (controllers | scalar_nodes).items()}
     if emitters:
         emit = emitter_visits(native, alloc, blends, emitters, cleanup, modifiers,
-                              owner, link_modifiers, fixed, nodes, sources, volumes)
+                              owner, link_modifiers, fixed, nodes, sources, volumes, updates)
     else:
         emit = None
     return nodes, visit if targets else None, scalar_visit if scalars else None, emit
 
 
-def emitter_visits(native, alloc, blends, emitters, cleanup, modifiers, owner, link, fixed, nodes, sources, volumes):
+def emitter_visits(native, alloc, blends, emitters, cleanup, modifiers, owner, link, fixed, nodes, sources, volumes, updates):
     """Run F9AAF0 including dominant selection and F9BCF0; observe slot 42 at its boundary."""
     base, u, put = native.base, native.u, native.movement.put
     limit, = struct.unpack("<H", u.mem_read(base+0x20cf408, 2))
@@ -246,15 +249,37 @@ def emitter_visits(native, alloc, blends, emitters, cleanup, modifiers, owner, l
         pc = base+0xfa03b0
         cleanup.callback(u.hook_del, u.hook_add(UC_HOOK_CODE, receive, begin=pc, end=pc))
 
-    def visit(step, counts):
+    clocks, published = {}, []
+    if updates:
+        for update in updates:
+            obj, _ = targets[update["emitter"]]
+            c = nodes[update["controller"]] = alloc(80)
+            put(c, "Q8xH2x2f8xII4xI", base+0x1a60c80, update["flags"], update["frequency"], update["phase"],
+                0xff7fffff, 0xff7fffff, 0xff7fffff)
+            put(c+56, "Q", obj)
+            put(obj+0x18c, "I", 0xff7fffff)
+            clocks[update["emitter"]] = update["controller"]
+        assert clocks.keys() == targets.keys()
+
+        def publish(uc, address, size, unused):
+            published.append((uc.reg_read(x.UC_X86_REG_RCX), uc.reg_read(x.UC_X86_REG_XMM1) & 0xffffffff))
+        pc = base+0xf99500
+        cleanup.callback(u.hook_del, u.hook_add(UC_HOOK_CODE, publish, begin=pc, end=pc))
+
+    def visit(step, counts, tick):
         nonlocal scratch, invalid
         system = step["system"]
         scratch = system["rateScratch"]
-        for expected in step["visits"]:
+        if clocks:
+            assert tick["frame"] == step["frame"] and len(tick["visits"]) == len(step["visits"])
+        for ordinal, expected in enumerate(step["visits"]):
             index = expected["controller"]
             c, (obj, dest) = nodes[index], targets[index]
             put(obj+0x180, "ff", system["scale"], system["previousScale"])
-            put(obj+0x18c, "f", system["time"])
+            if clocks:
+                assert u.mem_read(obj+0x18c, 4) == struct.pack("<f", expected["systemTime"])
+            else:
+                put(obj+0x18c, "f", system["time"])
             requests.clear()
             invalid = False
             if volume:
@@ -280,4 +305,17 @@ def emitter_visits(native, alloc, blends, emitters, cleanup, modifiers, owner, l
                 counts["emptyCalls"] += not ages
                 counts["atLimit"] += len(ages) == 4*limit
                 counts["particleRequests"] += len(ages)//4
+            if clocks:
+                update = tick["visits"][ordinal]
+                assert update["controller"] == clocks[index]
+                ctl = nodes[clocks[index]]
+                published.clear()
+                yield ctl, 0xfa27f0
+                words = struct.pack("<4f", update["startTime"], update["lastTime"], update["accumulated"], update["scaledTime"])
+                assert u.mem_read(ctl+36, 16) == words, (step["frame"], update, struct.unpack("<4f", u.mem_read(ctl+36, 16)))
+                assert u.mem_read(ctl+28, 8) == bytes(8)  # FA292E clears both temporary limits
+                assert u.mem_read(obj+0x18c, 4) == words[-4:]
+                assert published == ([(obj, int.from_bytes(words[-4:], "little"))] if update["published"] else [])
+                counts["particleUpdates"] += len(published)
+                counts["particleHolds"] += not published
     return visit

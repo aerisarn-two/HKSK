@@ -262,7 +262,8 @@ def replay(native, load, traversal, report, cleanup):
     context, bind = traversal
     objects = {}
     target_nodes, visit, scalar_visit, emit = target_visits(native, alloc, blends, targets, cleanup, context,
-                                                           objects, scalars, emitters, sources, report.get("volumeSource"))
+                                                           objects, scalars, emitters, sources, report.get("volumeSource"),
+                                                           report.get("updateSource"))
     shader_nodes, shade = shader_visits(native, alloc, blends, shaders, cleanup) if shaders else ({}, None)
     hierarchy = report.get("hierarchy")
     timed = report.get("managerTrace")
@@ -317,7 +318,8 @@ def replay(native, load, traversal, report, cleanup):
             checks.append(scalar_visit(report["scalarTrace"][frame], counts))
         if emit:
             assert report["emitterTrace"][frame]["frame"] == frame
-            checks.append(emit(report["emitterTrace"][frame], counts))
+            tick = report["updateTrace"][frame] if report.get("updateSource") else None
+            checks.append(emit(report["emitterTrace"][frame], counts, tick))
         if shade:
             assert report["shaderTrace"][frame]["frame"] == frame
             checks.append(shade(report["shaderTrace"][frame], counts, order))

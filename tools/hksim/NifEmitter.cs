@@ -46,8 +46,59 @@ internal sealed record NifEmitter(int Controller, ushort Flags, int Object, uint
     }
 }
 
+internal sealed class NifParticleUpdates
+{
+    private sealed record Slot(NifEmitter Emitter, SequenceParticleClock Clock);
+    private readonly Dictionary<int, Slot> updates = [];
+    private readonly Dictionary<int, SequenceParticleClock> systems = [];
+    private readonly List<object> visits = [];
+    internal List<object> Source { get; } = [];
+
+    internal NifParticleUpdates(NifScene scene)
+    {
+        var model = scene.TransformModel!;
+        foreach (var t in scene.Emitters)
+        {
+            var next = model.GetRef(model.Blocks[t.Controller], "Next Controller");
+            if (next?.Name != "NiPSysUpdateCtlr" || model.GetRef(next, "Next Controller") != null ||
+                model.GetRef(next, "Target") != model.Blocks[t.Object] || systems.ContainsKey(t.Object))
+                throw new NotSupportedException("Expected one emitter followed by a terminal particle update.");
+            var flags = (NifControllerFlags)model.GetUInt(next, "Flags");
+            if (flags != (NifControllerFlags.Active | NifControllerFlags.ComputeTime | NifControllerFlags.Clamp))
+                throw new NotSupportedException($"Unsupported update controller flags: {flags}.");
+            float Read(string key) => model.FindItem(next, key)?.Value.ToFloat()
+                ?? throw new InvalidDataException($"Missing NiPSysUpdateCtlr.{key}.");
+            int controller = model.IndexOf(next);
+            float frequency = Read("Frequency"), phase = Read("Phase");
+            var clock = new SequenceParticleClock(frequency, phase);
+            systems.Add(t.Object, clock);
+            updates.Add(controller, new(t, clock));
+            Source.Add(new { controller, t.Object, emitter = t.Controller, flags = (ushort)flags, frequency, phase });
+        }
+    }
+
+    internal float Time(int system) => systems[system].ScaledTime;
+
+    internal void Apply(int controller, float time, NifScalarWrites scalars)
+    {
+        if (!updates.TryGetValue(controller, out var slot)) return;
+        var (t, clock) = slot;
+        float? life = ((NifControllerFlags)t.Flags & NifControllerFlags.CycleMask) == NifControllerFlags.Loop
+            ? scalars.Current(t.Selected, SequenceScalarField.LifeSpan, t.LifeSpan) : null;
+        bool published = clock.Advance(time, life);
+        visits.Add(new { controller, clock.StartTime, clock.LastTime, clock.Accumulated, clock.ScaledTime, published });
+    }
+
+    internal object Finish(int frame)
+    {
+        var result = new { frame, visits = visits.ToArray() };
+        visits.Clear();
+        return result;
+    }
+}
+
 internal sealed class NifEmitterVisits(NifEmitter[] targets, Dictionary<int, SequenceFloat> sources,
-    Dictionary<int, SequenceBool> gateSources, NifVolumes? volumes)
+    Dictionary<int, SequenceBool> gateSources, NifVolumes? volumes, NifParticleUpdates? updates)
 {
     private readonly Dictionary<int, (NifEmitter Target, SequenceEmitter State)> byController =
         targets.ToDictionary(t => t.Controller, t => (t, t.Create()));
@@ -74,12 +125,13 @@ internal sealed class NifEmitterVisits(NifEmitter[] targets, Dictionary<int, Seq
     {
         if (!byController.TryGetValue(controller, out var slot)) return;
         var (t, state) = slot;
+        if (updates != null) system = system with { Time = updates.Time(t.Object) };
         float lifeSpan = scalars.Current(t.Selected, SequenceScalarField.LifeSpan, t.LifeSpan);
         List<SequenceEmission> requests = [];
         state.Update(time, ((NifControllerFlags)t.Flags & NifControllerFlags.Active) != 0, lifeSpan,
             system, rates[t.Rate], gates[t.Gate], requests.Add);
         var births = volumes?.Visit(t, scalars, requests);
-        visits.Add(new { controller, lifeSpan, births, state.LastTime, state.Accumulated, state.ScaledTime,
+        visits.Add(new { controller, lifeSpan, births, systemTime = system.Time, state.LastTime, state.Accumulated, state.ScaledTime,
             source = state.Source == null ? (int?)null : blocks[state.Source], state.Previous,
             fraction = BitConverter.SingleToInt32Bits(state.Fraction), state.Active, state.UsedScratch,
             requests = requests.Select(r => new { time = BitConverter.SingleToInt32Bits(r.Time),
