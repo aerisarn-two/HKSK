@@ -53,6 +53,8 @@ internal sealed class ModifierContext(Properties properties, bool cloneModifiers
     public List<RagdollControls> Drives { get; } = [];
     public List<InterpolationWrite> InterpolationWrites { get; } = [];
     public List<TimeStepWrite> TimeStepWrites { get; } = [];
+    public Func<hkbEventsFromRangeModifier, RangeInputs>? RangeCloneScratch { get; init; }
+    public List<RangeUpdate> RangeUpdates { get; } = [];
     private readonly Dictionary<BSIsActiveModifier, int> latchParents = new(ReferenceEqualityComparer.Instance);
     private readonly HashSet<BSIsActiveModifier> updatedLatches = new(ReferenceEqualityComparer.Instance);
     private readonly HashSet<BSIsActiveModifier> modifiedInPlace = new(ReferenceEqualityComparer.Instance);

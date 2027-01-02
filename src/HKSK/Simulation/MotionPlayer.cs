@@ -1743,9 +1743,9 @@ public sealed class MotionPlayer
     internal PoseFrame Step(double dt, bool machine, Span<float> effectSteps, List<ClipUpdate>? updates = null,
         GraphClock? sharedClock = null, bool suppressAll = false, Action? updateMachine = null,
         bool retiringBranch = false, float? frameTime = null, bool deferRetirement = false,
-        (MotionClip Clip, bool Muted)? overlaySuppressed = null, bool wrapper = false, RetainedPath? retained = null)
+        (MotionClip Clip, bool Muted)? overlaySuppressed = null, RetainedPath? retained = null)
     {
-        if (!double.IsFinite(dt) || dt < 0 || !wrapper && dt == 0) throw new ArgumentOutOfRangeException(nameof(dt));
+        if (!double.IsFinite(dt) || dt < 0) throw new ArgumentOutOfRangeException(nameof(dt));
         // 58383 walks the active list backwards: the outer effect supplies
         // different deltas to its destination and the entire previous stack.
         Span<float> clipSteps = stackalloc float[layers.Count];
@@ -1753,7 +1753,7 @@ public sealed class MotionPlayer
         // AD0F64 tests the original graph step for every record. A forced
         // zero update bypasses phase round trips, but a mapped zero during
         // a positive update still goes through the child clocks.
-        bool zeroGraphStep = wrapper && (frameTime ?? dt) == 0;
+        bool zeroGraphStep = (frameTime ?? dt) == 0;
         if (!zeroGraphStep && layers[^1].Sync is { } top) propagated = top.Parent.ChildStep(top.Parent, propagated);
         for (int i = layers.Count - 1; i > 0; i--)
         {
@@ -1889,7 +1889,7 @@ public sealed class MotionPlayer
                 bool leaving = !retiring && layer.Tree?.LeavingSelectedMachine() == true;
                 events.AddRange(child.Advance(childStep, frameTime ?? (float)dt, mutedChild, retiring || leaving,
                     updates, CueRaised, deferRetirement: layer.Tree != null, overlaySuppressed: overlayMute,
-                    wrapper: wrapper, retained: retainedChild));
+                    retained: retainedChild));
             }
             if (layer.Nested != null || layer.UnwrappedBy != null || layer.TransferredOut)
             {

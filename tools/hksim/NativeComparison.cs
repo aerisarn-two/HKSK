@@ -102,6 +102,34 @@ internal static class NativeComparison
                 }
             });
         }
+        if (spec.TryGetProperty("ranges", out var ranges))
+        {
+            var bindings = new hkbVariableBindingSet { m_indexOfBindingToEnable = -1, m_bindings = [] };
+            if (spec.GetProperty("input").GetBoolean())
+                bindings.m_bindings.Add(new() { m_memberPath = "inputValue", m_variableIndex = 0, m_bitIndex = -1 });
+            if (spec.GetProperty("lower").GetBoolean())
+                bindings.m_bindings.Add(new() { m_memberPath = "lowerBound", m_variableIndex = 1, m_bitIndex = -1 });
+            if (spec.GetProperty("enableLeaf").GetBoolean())
+            {
+                bindings.m_indexOfBindingToEnable = bindings.m_bindings.Count;
+                bindings.m_bindings.Add(new() { m_memberPath = "enable", m_variableIndex = 4, m_bitIndex = -1 });
+            }
+            var saved = spec.GetProperty("saved");
+            var data = ranges.EnumerateArray().Select((r, j) =>
+            {
+                int id = r[1].GetInt32();
+                var signal = new hkbEventProperty { m_id = id < 0 ? id : id + index * ranges.GetArrayLength() };
+                if (spec.GetProperty("strings")[index * ranges.GetArrayLength() + j].GetString() is string text)
+                    signal.m_payload = new hkbStringEventPayload { m_data = text };
+                return new hkbEventRangeData { m_upperBound = r[0].GetSingle(), m_event = signal, m_eventMode = r[2].GetSByte() };
+            }).ToArray();
+            return Wrapped(new hkbEventsFromRangeModifier
+            {
+                m_enable = true, m_name = index.ToString(), m_variableBindingSet = bindings,
+                m_inputValue = saved[0].GetSingle(), m_lowerBound = saved[1].GetSingle(),
+                m_eventRanges = new() { m_eventData = data }
+            });
+        }
         if (spec.TryGetProperty("timeStep", out var savedStep))
         {
             bool enabled = spec.GetProperty("enableLeaf").GetBoolean();
@@ -659,9 +687,10 @@ internal static class NativeComparison
             bool look = wrapped && spec.TryGetProperty("look", out _);
             bool interp = wrapped && spec.TryGetProperty("interp", out _);
             bool timeStep = wrapped && spec.TryGetProperty("timeStep", out _);
+            bool eventRanges = wrapped && spec.TryGetProperty("ranges", out _);
             bool speed = wrapped && spec.TryGetProperty("speed", out _);
             bool turn = wrapped && spec.TryGetProperty("turn", out _);
-            bool scalar = speed || damping || interp || turn || timeStep;
+            bool scalar = speed || damping || interp || turn || timeStep || eventRanges;
             bool stacked = wrapped && spec.TryGetProperty("depth", out _);
             float[] elapsed = new float[armModifiers ? spec.GetProperty("arms").GetArrayLength() :
                 stacked ? 4 * (spec.GetProperty("depth").GetInt32()-1) : 4];
@@ -1929,7 +1958,8 @@ internal static class NativeComparison
                     ? new SpeedProjectBlock() : speedBlock,
                 ragdollBoneCount: sharedDrives ? 3 : null,
                 ragdollBodyMap: contacts ? spec.GetProperty("bodyMap").Deserialize<int[]>() : null, links: links,
-                sequences: sequenceProbe?.Service);
+                sequences: sequenceProbe?.Service, rangeCloneScratch: eventRanges ?
+                    _ => new(spec.GetProperty("scratch")[0].GetSingle(), spec.GetProperty("scratch")[1].GetSingle()) : null);
             bool onceExpressions = evaluate && spec.TryGetProperty("once", out _);
             if (onceExpressions)
             {
@@ -1986,7 +2016,7 @@ internal static class NativeComparison
                 }
                 else if (referenceState || sequenceProbe != null || bound || trees && !scalar && !parallel)
                     for (int j = 0; j < variables.Count && j != armOutput; j++) variables.Set(j, frame[2][j].GetSingle());
-                else if (speed || interp || timeStep)
+                else if (speed || interp || timeStep || eventRanges)
                 {
                     if (speed) variables.Set(0, frame[2][0].GetInt32());
                     else variables.Set(0, frame[2][0].GetSingle());
@@ -2044,7 +2074,7 @@ internal static class NativeComparison
                             JsonSerializer.Serialize(new { delivered, result.PendingEvents }));
                     check(linkedNotifications ? "AF2940 linked payloads" : stanceCounter ? "BB71B8 counter and exit payloads" :
                         modifierStrings ? (look ? "BBEF36 look payloads" : contacts ? "BB2433 contact payloads" :
-                            edges ? "BB7A6E edge payloads" : "B1908D alarm payloads") :
+                            edges ? "BB7A6E edge payloads" : eventRanges ? "B0A277 range payloads" : "B1908D alarm payloads") :
                         "AF2940 notification payloads", delivered.Length,
                         observed[0].GetArrayLength(), 0);
                 }
@@ -2505,6 +2535,22 @@ internal static class NativeComparison
                     // the previous job. Only compare actual generated poses.
                     if (frame[2][3].GetSingle() >= 0)
                         check("58376 damping pose", result.Pose.Local[0].Translation.X, observed[5].GetSingle(), 0);
+                }
+                if (eventRanges)
+                {
+                    var observed = row[13][0];
+                    check("B0A110 range updates", result.RangeUpdates.Length, observed.GetArrayLength(), 0);
+                    for (int j = 0; j < result.RangeUpdates.Length; j++)
+                    {
+                        var sample = result.RangeUpdates[j];
+                        var expected = observed[j];
+                        if (sample.Modifier != expected[0].GetString() ||
+                            sample.Inputs != new RangeInputs(expected[1].GetSingle(), expected[2].GetSingle()) ||
+                            sample.Previous != expected[3].GetInt32())
+                            throw new InvalidDataException($"Range step {i}, {spec}, {frame}: native {expected}, managed {sample}.");
+                        check("B0A2B5 range history", sample.Active, expected[4].GetInt32(), 0);
+                    }
+                    continue;
                 }
                 if (timeStep)
                 {
@@ -15541,6 +15587,7 @@ internal static class NativeComparison
         Graphs(data.GetProperty("machineContacts"), rig, Check);
         Graphs(data.GetProperty("machineInterpolation"), rig, Check);
         Graphs(data.GetProperty("timeSteps"), rig, Check);
+        Graphs(data.GetProperty("eventRanges"), rig, Check);
         Graphs(data.GetProperty("machineProperties"), rig, Check);
         LinkedVectors(data.GetProperty("linkedVectors"), Check);
         Graphs(data.GetProperty("machineExpressions"), rig, Check);
@@ -16727,7 +16774,7 @@ internal static class NativeComparison
         Console.WriteLine($"PE {data.GetProperty("sha256")}");
         foreach (var (key, stat) in stats)
             Console.WriteLine($"{key}: {stat.Count} comparisons, peak error {stat.Peak:G6}");
-        return stats.Count == (stock ? 1345 : 1321) && stats.All(s => s.Value.Count > 0 &&
+        return stats.Count == (stock ? 1348 : 1324) && stats.All(s => s.Value.Count > 0 &&
             s.Value.Peak < (s.Key == "composed clocks" ? 1e-5 : 2e-6)) ? 0 : 1;
     }
 

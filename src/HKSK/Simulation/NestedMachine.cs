@@ -296,7 +296,7 @@ internal sealed class NestedMachine
     }
 
     public IReadOnlyList<Crossing> Advance(float dt, float frameTime, bool suppressed, bool retiringBranch, List<ClipUpdate>? clips,
-        Action<Crossing>? cue, bool deferRetirement, (MotionClip Clip, bool Muted)? overlaySuppressed = null, bool wrapper = false,
+        Action<Crossing>? cue, bool deferRetirement, (MotionClip Clip, bool Muted)? overlaySuppressed = null,
         MotionPlayer.RetainedPath? retained = null)
     {
         // When both levels retire together the old active list determines
@@ -308,7 +308,7 @@ internal sealed class NestedMachine
             // AF7CE0 starts the waiting edge during the machine update.
             // The old leaf already advanced. Leave activation to the
             // common rebuild before the second queue pass.
-            if (Runtime.Update(dt, steps, reenter, forcedState, wrapper) is { } started)
+            if (Runtime.Update(dt, steps, reenter, forcedState) is { } started)
             {
                 if (SharesDirectChild)
                     throw new NotSupportedException("An update-time edge cannot change common child ownership.");
@@ -330,7 +330,7 @@ internal sealed class NestedMachine
         if (Player.SharedGroup != null) UpdateMachine();
         else crossings = Player.Step(dt, true, steps, clips, sharedClock, suppressAll: suppressed,
             retiringBranch: retiringBranch, frameTime: frameTime, deferRetirement: deferRetirement,
-            overlaySuppressed: overlaySuppressed, wrapper: wrapper, updateMachine: UpdateMachine, retained: retained).Crossings;
+            overlaySuppressed: overlaySuppressed, updateMachine: UpdateMachine, retained: retained).Crossings;
         sharedClock = null;
         Runtime.Nested = NestedRuntime;
         return crossings;

@@ -144,7 +144,7 @@ internal sealed class SkyrimProject
         bool passThroughSpeed = false, RagdollInput? ragdoll = null, Func<FootRay, FootRayHit?>? castFootRay = null,
         int? isolateStateGenerator = null, GraphActivation activation = GraphActivation.Havok,
         float[]? footCloneScratch = null, LimbScene? limbScene = null, SequenceService? sequences = null,
-        TransitionEvents? defaultEvents = null)
+        TransitionEvents? defaultEvents = null, RangeInputs? rangeCloneScratch = null)
     {
         var machine = name == null ? graph.Graph.m_rootGenerator as hkbStateMachine ??
             throw new NotSupportedException("Expected a root state machine.") :
@@ -212,7 +212,8 @@ internal sealed class SkyrimProject
             castFootRay: castFootRay, footAxes: FootAxes.FromCharacter(character.Data), links: links,
             modelUp: new(upAxis.X, upAxis.Y, upAxis.Z), activation: activation,
             footCloneScratch: footCloneScratch == null ? null : _ => new(footCloneScratch), limbScene: limbScene,
-            characterRig: Rig, sequences: sequences), variables);
+            characterRig: Rig, sequences: sequences,
+            rangeCloneScratch: rangeCloneScratch is { } scratch ? _ => scratch : null), variables);
     }
 
     public Fade Effect(string name)

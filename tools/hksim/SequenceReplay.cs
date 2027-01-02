@@ -14,7 +14,8 @@ internal static class SequenceReplay
     }
     public sealed record Plan(int Frames, Dictionary<string, Controller>? Controllers = null, int Hz = 30,
         Dictionary<string, double>? Variables = null, Dictionary<int, Dictionary<string, double>>? VariableFrames = null,
-        Dictionary<int, string[]>? Events = null, uint RandomState = 0, TransitionEvents? DefaultEvents = null);
+        Dictionary<int, string[]>? Events = null, uint RandomState = 0, TransitionEvents? DefaultEvents = null,
+        RangeInputs? RangeCloneScratch = null);
     private enum Operation { Open, Missing, Sample, Stop }
     private sealed record Call(Operation Operation, string Sequence, float? Time = null, float? Weight = null,
         SequenceClock? Clock = null);
@@ -71,7 +72,8 @@ internal static class SequenceReplay
         Variables words;
         if (project != null)
             (player, words) = project.Machine(null, plan.Variables ?? [], [], plan.RandomState,
-                activation: GraphActivation.Skyrim, sequences: new(Open), defaultEvents: plan.DefaultEvents);
+                activation: GraphActivation.Skyrim, sequences: new(Open), defaultEvents: plan.DefaultEvents,
+                rangeCloneScratch: plan.RangeCloneScratch);
         else
         {
             words = Variables.Of(editor.Graph);
@@ -80,7 +82,8 @@ internal static class SequenceReplay
             player = new MachinePlayer(root, words,
                 clip => throw new NotSupportedException($"Supply the object project to bind {clip.m_name}."),
                 editor.EventIndex, plan.DefaultEvents ?? TransitionEvents.Default, activation: GraphActivation.Skyrim,
-                characterRig: rig, sequences: new(Open));
+                characterRig: rig, sequences: new(Open),
+                rangeCloneScratch: plan.RangeCloneScratch is { } scratch ? _ => scratch : null);
         }
         var initial = player.Sequences.ToArray();
         List<object> trace = [];
@@ -109,7 +112,7 @@ internal static class SequenceReplay
             }
             var state = player.Runtime.Current;
             trace.Add(new { frame = i, id = state.m_stateId, state = state.m_name, active = player.Sequences.ToArray(),
-                notifications, frame.NestedUpdates,
+                notifications, frame.NestedUpdates, frame.RangeUpdates,
                 clips = player.ActiveClocks.Select(c => new { c.Clip, c.Local }).ToArray(),
                 exports = frame.WrapperExports.Select(e => new { name = editor.Strings.m_eventNames[e.EventId], e.Payload }).ToArray(),
                 calls = calls.ToArray(), passes = frame.WrapperPasses.Select(batch => batch.Select(e => new

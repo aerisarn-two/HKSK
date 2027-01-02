@@ -326,6 +326,7 @@ class Native:
             ("BSOffsetAnimationGenerator", 0x1a038e8, 0xbb48a0, 0xbb4b70, 0xbb4940),
             ("hkbModifierList", 0x19e0e00, 0xad20d0, 0xad21e0, 0xad20e0),
             ("hkbTimerModifier", 0x19e1ef0, 0xb18f90, 0xb18fa0, 0xad20e0),
+            ("hkbEventsFromRangeModifier", 0x19e01d0, 0xb0a030, 0xb0a110, 0xad20e0),
             ("BSTimerModifier", 0x1a04df8, 0xbbbd20, 0xbbbd30, 0xad20e0),
             ("BSIsActiveModifier", 0x1a04618, 0xbb8550, 0xbb8590, 0xbb85a0),
             ("BSModifyOnceModifier", 0x1a04b10, 0xbbaeb0, 0xad21e0, 0xbbaf10),
@@ -369,7 +370,7 @@ class Native:
                                       (0x19de8b0, 6, 0xb048e0), (0x19de8b0, 7, 0xb04910),
                                       (0x19de8b0, 12, 0xb04b30), (0x19de8b0, 1, 0xb04320),
                                       (0x19df728, 12, 0xb07160), (0x19df728, 23, 0xb071b0),
-                                      (0x19e03e8, 12, 0xb0a6a0),
+                                      (0x19e03e8, 12, 0xb0a6a0), (0x19e01d0, 12, 0xb0a390),
                                       (0x19e21d8, 12, 0xb196a0), (0x19e21d8, 23, 0xb196f0),
                                       (0x19e1aa8, 12, 0xb172e0), (0x19e1aa8, 23, 0xb17330),
                                       (0x1a04548, 12, 0xbb82c0), (0x1a04548, 23, 0xae6ff0),
@@ -592,7 +593,7 @@ class Native:
                            (0xace12f, 0xadc520), (0xace143, 0xadc8d0),
                            (0xb1bad5, 0xb00220), (0xb002d0, 0xace230), (0xae92af, 0xaeb420),
                            (0xb03de6, 0xaeca70), (0xb03e71, 0xaeef80), (0xb137fe, 0xaeef80),
-                           (0xb0a955, 0xb27890), (0xb278f6, 0xb27910), (0xafee82, 0xad2300),
+                           (0xb0a1e2, 0xace660), (0xb0a955, 0xb27890), (0xb278f6, 0xb27910), (0xafee82, 0xad2300),
                            (0xb0a6f8, 0xb0a580), (0xb0a739, 0xb27910), (0xb0a77f, 0xb27910),
                            (0xb0ad08, 0xaa5f70), (0xb0c18c, 0xa9ddf0), (0xa9e720, 0xa9ec70),
                            (0xb0d574, 0xa9dd40), (0xa9e219, 0xaa0a10), (0xa9e2f4, 0x3fa250),
@@ -1203,7 +1204,7 @@ class Native:
                        (0xb28000, 0xb29000), (0x181f000, 0x1820000),
                        (0xb0f000, 0xb11000), (0x17ea000, 0x17eb000),
                        (0xab1000, 0xab2000), (0x19da000, 0x19db000), (0x19ca000, 0x19cd000),
-                       (0x19c5000, 0x19c6000), (0x19c7000, 0x19c9000), (0x19ce000, 0x19cf000),
+                       (0x19c5000, 0x19c6000), (0x19c7000, 0x19ca000), (0x19ce000, 0x19cf000),
                        (0x19fb000, 0x1a01000), (0x20c1000, 0x20c2000), (0x20c5000, 0x20c6000),
                        (0xbe5000, 0xbe6000),
                        (0xaf0000, 0xafa000), (0xad2000, 0xad4000), (0x19c0000, 0x19c2000),
@@ -1915,6 +1916,8 @@ def collect(native, args, output):
     result["machineContacts"] = list(contacts(native, args.stock))
     from native_interp import vectors as interpolation, time_steps
     result["timeSteps"] = list(time_steps(native))
+    from native_ranges import vectors as ranges
+    result["eventRanges"] = list(ranges(native))
     result["machineInterpolation"] = list(interpolation(native, args.stock))
     from native_properties import vectors as properties, linked_vectors
     result["machineProperties"] = list(properties(native, args.stock))

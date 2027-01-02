@@ -109,7 +109,8 @@ def allocator(native):
             collision |= origin == 0xc01ffd and length in (64,128,256,384)
             collision |= (length, origin) == (184, 0xb5ff58)
             collision |= (length, origin) == (320, 0xb61784)  # saved dynamic motion
-            if time_step or atom or collision or tag_listener or expression or mirror or trigger_array or pointer_map or listener or matching or pose or look or foot or prediction or length in (8, 16, 56, 96, 104, 128, 160, 192, 256, 304, 384, 512, 768, 1024, 1536):
+            range_clone = (length, origin) == (112, 0xb0a3ba)
+            if range_clone or time_step or atom or collision or tag_listener or expression or mirror or trigger_array or pointer_map or listener or matching or pose or look or foot or prediction or length in (8, 16, 56, 96, 104, 128, 160, 192, 256, 304, 384, 512, 768, 1024, 1536):
                 cursor, = struct.unpack("<Q", u.mem_read(STUB + 32, 8))
                 assert HEAP <= cursor <= HEAP + HEAP_SIZE - length
                 put(STUB + 32, "Q", cursor + ((length + 15) & ~15))
@@ -373,8 +374,10 @@ def graph_steps(native, cues, frames, starts=None, loop=True, rate=1, markers=()
         # all keys, world weights and graph-local REAL bindings.
         slots = [nodes[group]+384+128*slot+0x30 for group, slot in modifiers["arms"]]
         children = [struct.unpack("<Q", u.mem_read(p, 8))[0] for p in slots]
-    if modifiers and any(key in modifiers for key in ("speed", "damping", "interp", "timeStep", "look", "turn")):
-        if "timeStep" in modifiers:
+    if modifiers and any(key in modifiers for key in ("speed", "damping", "interp", "timeStep", "look", "turn", "ranges")):
+        if "ranges" in modifiers:
+            from native_ranges import RangeProbe as ScalarProbe
+        elif "timeStep" in modifiers:
             from native_interp import StepProbe as ScalarProbe
         elif "turn" in modifiers:
             from native_turn import TurnProbe as ScalarProbe
@@ -521,7 +524,9 @@ def graph_steps(native, cues, frames, starts=None, loop=True, rate=1, markers=()
     if modifiers and "strings" in modifiers:
         # Inspect the saved event properties before the scheduler clones any
         # modifier. Keep the fixture's IDs, including repeated slots.
-        if "alarm" in modifiers:
+        if "ranges" in modifiers:
+            slots = probe.event_slots
+        elif "alarm" in modifiers:
             slots = [node+88 for node in probe.timers]
         else:
             offsets = (88, 112, 136) if "edgeSlots" in modifiers else (168,) if "look" in modifiers else (88,)

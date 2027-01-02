@@ -7,6 +7,9 @@ namespace HKSK.Simulation;
 
 public readonly record struct TimerUpdate(string Modifier, float Delta, float Elapsed, bool Reset,
     int? Alarm, bool Suppressed);
+public readonly record struct RangeInputs(float InputValue, float LowerBound);
+public readonly record struct RangeUpdate(string Modifier, RangeInputs Inputs, int Previous, int Active,
+    int? Raised, bool Suppressed);
 public enum ModifierPass { Activate, Update, Deactivate, Generate }
 public readonly record struct ModifierWrite(string Modifier, ModifierPass Pass, string Variable, bool Value);
 public readonly record struct ModifierEvent(string Modifier, int EventId, bool WasActive, bool Active);
@@ -265,6 +268,54 @@ internal sealed class StateModifiers
             }
             switch (node)
             {
+                case hkbEventsFromRangeModifier range when context != null:
+                {
+                    int input = Binding("inputValue", VariableType.VARIABLE_TYPE_REAL);
+                    int lower = Binding("lowerBound", VariableType.VARIABLE_TYPE_REAL);
+                    var entries = range.m_eventRanges?.m_eventData;
+                    if (entries == null || entries.Count == 0) break;
+                    // B09FC0 shares the range table, but leaves +50 and +54
+                    // untouched. Only bound members get copied before update.
+                    RangeInputs? initial = context.Cloned ? null : new(range.m_inputValue, range.m_lowerBound);
+                    int active = -1;
+                    actions = (pass, _, suppressed, _) =>
+                    {
+                        if (pass == ModifierPass.Activate) active = -1;
+                        if (pass != ModifierPass.Update) return;
+                        if (input < 0 || lower < 0)
+                            initial ??= context.RangeCloneScratch?.Invoke(range) ??
+                                throw new NotSupportedException($"Supply range clone scratch for {range.m_name}.");
+                        float value = input < 0 ? initial!.Value.InputValue : words.Real(input);
+                        float floor = lower < 0 ? initial!.Value.LowerBound : words.Real(lower);
+                        int previous = active;
+                        active = -1;
+                        int? raised = null;
+                        // B0A14B SETBE accepts an unordered lower comparison;
+                        // B0A17F JB skips unordered upper comparisons. The
+                        // first matching slot wins even if its event is -1.
+                        if (!(floor > value))
+                            for (int j = 0; j < entries.Count; j++)
+                            {
+                                var entry = entries[j];
+                                if (!(entry.m_upperBound >= value)) continue;
+                                active = j;
+                                bool send = (EventRangeMode)entry.m_eventMode switch
+                                {
+                                    EventRangeMode.EVENT_MODE_SEND_ON_ENTER_RANGE => previous != j,
+                                    EventRangeMode.EVENT_MODE_SEND_WHEN_IN_RANGE => true,
+                                    _ => false
+                                };
+                                if (send && entry.m_event.m_id != -1)
+                                {
+                                    raised = entry.m_event.m_id;
+                                    if (!suppressed) events.Notify(entry.m_event);
+                                }
+                                break;
+                            }
+                        context.RangeUpdates.Add(new(node.m_name, new(value, floor), previous, active, raised, suppressed));
+                    };
+                    break;
+                }
                 case BSIStateManagerModifier manager when !bound && node.m_enable && context?.Cloned == true:
                     actions = new StateManager(manager, words, context, Binding).Run;
                     break;

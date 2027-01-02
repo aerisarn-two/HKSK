@@ -427,6 +427,8 @@ dotnet "$sim" --play-nif "$meshes" "$models/weapons/boundweapons/boundbow.nif" \
   < tools/hksim/cases/nif-bow.json > nif-bow.json
 dotnet "$sim" --play-nif "$meshes" "$models/clutter/eyeofmagnus/eyeofmagnus01.nif" \
   < tools/hksim/cases/nif-eye.json > nif-eye.json
+dotnet "$sim" --play-nif "$meshes" "$models/creationclub/bgssse001/effects/fishing/fishingeffectimperial01.nif" \
+  < tools/hksim/cases/nif-fishing.json > nif-fishing.json
 dotnet "$sim" --probe-nifs "$meshes" "$models" > scenes.json
 ```
 
@@ -449,6 +451,13 @@ The real Bound Bow `mBegin` key is at 2.9666667 s, just before its
 2.9666767 s end. At 30 Hz `BoundBowFXEnd` arrives on frame 89 and
 `mLoop` opens at 90. The independent skeletal `BowReleaseOut` still
 arrives at 93. Both Eye of Magnus controllers loop at 9.333334 s.
+
+The fishing plan supplies zeroed range clone storage. The NIF's `Cast`
+key moves the graph into `IdleCheck` at frame 89. The population range
+selects `IdleFull` at 90. `iFishBite` selects `FishMisses` at 140 and
+`Nibble` at 155. Re-entry raises `Nibble` again at 185. The input change
+at 195 reaches the next active check at 215 and raises `BiteFish`. The
+plan sends `CatchSuccess` at 230 and `Reset` at 265.
 
 `--probe-nifs` selects files containing both the behavior extra-data
 and manager type names. It uses saved inputs and 30 wrapper steps at
@@ -1518,7 +1527,7 @@ The state generator can be a chain of `hkbModifierGenerator` wrappers around
 a direct clip, a supported blender/selector tree or a child machine.
 Use a timer, `BSIsActiveModifier`,
 `hkbEvaluateExpressionModifier`, `BSModifyOnceModifier`, `BSEventEveryNEventsModifier`,
-`BSEventOnDeactivateModifier`, `BSEventOnFalseToTrueModifier`,
+`BSEventOnDeactivateModifier`, `BSEventOnFalseToTrueModifier`, `hkbEventsFromRangeModifier`,
 `BSSpeedSamplerModifier`, `BSInterpValueModifier`, `BSGetTimeStepModifier`, `hkbDampingModifier`, `hkbTwistModifier`,
 `hkbRotateCharacterModifier`, `BSLookAtModifier`, `BSLimbIKModifier`,
 `hkbKeyframeBonesModifier`, `hkbRigidBodyRagdollControlsModifier`, `hkbPoweredRagdollControlsModifier`,
@@ -1528,6 +1537,18 @@ across active branches except for fixed-enabled `BSIsActiveModifier` nodes
 owned by wrappers or their fixed latch lists, and fixed, enabled, unbound ragdoll drives
 and keyframe masks without target rows in cloned graphs. The replay rejects unsupported modifiers,
 event payloads, bit fields and property bindings other than BOOL `enable` and REAL foot control gains.
+
+`hkbEventsFromRangeModifier` tests the inclusive lower bound once and
+selects the first inclusive upper bound in storage order. Even a silent
+slot consumes the match. Activation (`B0A030`) clears history. `B0A110`
+updates it even when event delivery is suppressed. Both `MachinePlayer.Step`
+and `StepWrapper` can run a zero-delta update: the active records still run.
+`RangeUpdates` reports the two REAL inputs and previous/current slot
+(`-1` outside). `B0A390` → `B09FC0` leaves both inputs untouched on a
+fresh clone. If either is unbound, supply `rangeCloneScratch` to the
+player, or `{"rangeCloneScratch":{"inputValue":0,"lowerBound":0}}`
+in a sequence plan for a zeroed allocation. In-place playback uses the
+saved members. The actual live heap bytes are not inferred.
 
 `BSGetTimeStepModifier.timeStep` is a REAL output (`19FE708`, `AFFBEC`).
 `BB8110` copies its stored value on cloning. `BB80D0` writes the mapped
@@ -6207,6 +6228,7 @@ in memory for comparisons that use several groups together.
 | `ADAE70` → `AF2690`, `B29F40`; 65237 `C436B0` | 519 additional machine sequences with live blenders, 9,612 exact steps including 21,630 clip deltas, 4,410 effect deltas, 4,836 activations and 4,692 deactivations. 20,514 post-step playing entries at a 25 ms offset, times and rates exact, peak weight error 1.36e−7. |
 | 59259 `AE90A0`, target in `XMM1` | 977 ordered seeks in direct machine graphs and 4,632 in machine trees, exact including repeated seeks in one step. |
 | 59311 `AEF170`, 59899 `B18FA0`, 63314 `BBBD30` | [535 modifier sequences](native_modifiers.py), 8,919 exact graph steps, 10,632 timer updates, 914 leaf seeks. 3,858 post-step playing entries through wrapped states, peak weight error 1.27e−7. |
+| `B0A030`, `B0A110`, `B0A390` | [216 range schedules](native_ranges.py), 6,912 direct graph steps, 8,172 history samples and 2,930 range deliveries, including 1,118 on zero steps. Clones and in-place nodes, overlapping/duplicate bounds, both modes, disabled events, string payloads, gates, enables, cuts and fades. |
 | 59474 `AFFBEC`, 60022 `B1F750`, 63249 `BB8550`, 63251 `BB85A0` | 10,655 exact BOOL writes during the steps, all five output slots, inverted and ordinary values, both list orders. |
 | 59711–59713 `B09AC0`, `B09AD0`, `B09B60` | 276 of those sequences use event gates. 11,346 exact dispatches with 1,794 changes of the active bit. |
 | 60022 `B1F750`, 59310–59313 `AEF0F0`–`AEF420` | [Leaf enables](native_modifiers.py): 224 bound sequences plus 12 disabled controls, 4,248 exact steps. 11,810 BOOL input copies and 7,368 activation/deactivation calls, including the initial rebuild. |

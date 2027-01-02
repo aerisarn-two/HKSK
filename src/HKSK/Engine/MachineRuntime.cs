@@ -554,10 +554,9 @@ public sealed class MachineRuntime
         return Update(dt, []);
     }
 
-    internal Edge? Update(float dt, ReadOnlySpan<float> effectSteps, bool reenter = false, int? entryId = null,
-        bool wrapper = false)
+    internal Edge? Update(float dt, ReadOnlySpan<float> effectSteps, bool reenter = false, int? entryId = null)
     {
-        if (!float.IsFinite(dt) || dt < 0 || !wrapper && dt == 0) throw new ArgumentOutOfRangeException(nameof(dt));
+        if (!float.IsFinite(dt) || dt < 0) throw new ArgumentOutOfRangeException(nameof(dt));
         TimeInState += dt;
         Span<ActiveEffect> effects = stackalloc ActiveEffect[active.Count];
         for (int i = 0; i < active.Count; i++)

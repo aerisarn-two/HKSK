@@ -72,6 +72,7 @@ public sealed record MachineFrame(PoseFrame Pose, PlayingClip[] Entries, Dispatc
     public ContactUpdate[] Contacts { get; init; } = [];
     public InterpolationWrite[] InterpolationWrites { get; init; } = [];
     public TimeStepWrite[] TimeStepWrites { get; init; } = [];
+    public RangeUpdate[] RangeUpdates { get; init; } = [];
     public int DampingWritesBeforeGenerate { get; init; }
     public int VectorDampingWritesBeforeGenerate { get; init; }
     public ModifierEnable[] Enables { get; init; } = [];
@@ -187,7 +188,8 @@ public sealed class MachinePlayer
         GraphActivation activation = GraphActivation.Havok,
         Func<hkbFootIkControlsModifier, System.Numerics.Vector4>? footCloneScratch = null,
         LimbScene? limbScene = null, Func<hkbClipGenerator, OffsetBinding>? offsetBinding = null,
-        Skeleton? characterRig = null, SequenceService? sequences = null)
+        Skeleton? characterRig = null, SequenceService? sequences = null,
+        Func<hkbEventsFromRangeModifier, RangeInputs>? rangeCloneScratch = null)
     {
         this.links = links;
         events = new(queue, links?.Of(machine));
@@ -212,7 +214,8 @@ public sealed class MachinePlayer
         modifierContext = new(properties ?? Properties.Empty, cloneModifiers, speeds,
             ragdoll?.Mapper.TargetCount ?? ragdollBoneCount ?? ragdollBodyMap?.Count, ragdoll, ragdollBodyMap)
             { CastFootRay = castFootRay, FootAxes = footAxes, FootScratch = footScratch, FootCloneScratch = footCloneScratch,
-                ModelUp = modelUp ?? ragdoll?.Up ?? System.Numerics.Vector3.UnitZ, LimbScene = limbScene };
+                ModelUp = modelUp ?? ragdoll?.Up ?? System.Numerics.Vector3.UnitZ, LimbScene = limbScene,
+                RangeCloneScratch = rangeCloneScratch };
         this.defaultEvents = defaultEvents;
         states = machine.m_states.ToDictionary(s => s.m_stateId);
         RegisterGlobals(new(machine, null, -1), new(ReferenceEqualityComparer.Instance) { machine },
@@ -683,7 +686,7 @@ public sealed class MachinePlayer
         ReadOnlySpan<BoneTransform> characterPose, IReadOnlyList<LegFeedback>? footDriver, bool wrapper,
         bool suppressEvents = false, Action? beforePump = null)
     {
-        if (!float.IsFinite(dt) || dt < 0 || !wrapper && dt == 0) throw new ArgumentOutOfRangeException(nameof(dt));
+        if (!float.IsFinite(dt) || dt < 0) throw new ArgumentOutOfRangeException(nameof(dt));
         if (!characterPose.IsEmpty && characterPose.Length != player.Rig.Count)
             throw new ArgumentException("Expected a complete local animation pose.", nameof(characterPose));
         peak = Runtime.ActiveCount;
@@ -711,6 +714,7 @@ public sealed class MachinePlayer
         modifierContext.Contacts.Begin(contacts);
         modifierContext.InterpolationWrites.Clear();
         modifierContext.TimeStepWrites.Clear();
+        modifierContext.RangeUpdates.Clear();
         modifierContext.BeginUpdate();
         enables.Clear();
         expressions.Clear();
@@ -730,9 +734,9 @@ public sealed class MachinePlayer
         updating.UnionWith(live);
         var pose = player.Step(dt, machine: true, effectSteps, updates, sharedClock, updateMachine: () =>
         {
-            initiated = Runtime.Update(dt, effectSteps, wrapper: wrapper);
+            initiated = Runtime.Update(dt, effectSteps);
             EnqueueNotifications();
-        }, wrapper: wrapper);
+        });
         updating.Clear();
         sharedClock = null;
         bool childInitiated = player.PendingChildren;
@@ -803,6 +807,7 @@ public sealed class MachinePlayer
             Contacts = modifierContext.Contacts.Updates.ToArray(),
             InterpolationWrites = modifierContext.InterpolationWrites.ToArray(),
             TimeStepWrites = modifierContext.TimeStepWrites.ToArray(),
+            RangeUpdates = modifierContext.RangeUpdates.ToArray(),
             Enables = enables.ToArray(),
             NestedUpdates = nestedUpdates.ToArray(), NestedLifetimes = lifetimes.ToArray(),
             Activated = activated.ToArray(), Deactivated = deactivated.ToArray(),

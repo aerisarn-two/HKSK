@@ -1,0 +1,13 @@
+{
+  "frames": 280,
+  "rangeCloneScratch": { "inputValue": 0, "lowerBound": 0 },
+  "events": {
+    "4": ["Cast"],
+    "230": ["CatchSuccess"],
+    "265": ["Reset"]
+  },
+  "variableFrames": {
+    "155": { "iFishBite": 2 },
+    "195": { "iFishBite": 3 }
+  }
+}
