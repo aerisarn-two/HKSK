@@ -248,7 +248,7 @@ internal sealed class NestedMachine
         {
             if (entry == null && pendingBelow == null &&
                 (Player.RewrapMachine(saved, fade, pending.m_toStateId, root, () => activate(saved, Player)) ||
-                 Player.TakeMachine(nested, fade, pending.m_toStateId, () => activate(saved, Player)))) return;
+                 Player.TakeMachine(nested, fade, pending.m_toStateId, () => activate(saved, Player), saved == nested))) return;
             if (saved == nested && pendingBelow == null && state != Runtime.Current &&
                 Player.RepeatMachine(nested, fade, pending.m_toStateId, entry)) return;
             if (saved == nested && pendingBelow == null && Player.ReenterMachine(nested, fade, entry, root, create) is { } clock)

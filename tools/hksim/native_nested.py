@@ -43,6 +43,15 @@ def build_table(native, graph, deep, siblings, assign_ids=False, parallel=False,
     def ptr(addr):
         return struct.unpack("<Q", u.mem_read(addr, 8))[0]
     descriptors, count = struct.unpack("<QI", u.mem_read(ptr(graph + 0xb0) + 16, 12))
+    if isinstance(transfer, dict) and transfer.get("outer"):
+        order = [SM, GRAND, CHILD]
+        if transfer.get("deep"):
+            order.append(COMMON)
+            assert struct.unpack("<2i", u.mem_read(ptr(ptr(descriptors+96+32)), 8)) == (3, -1)
+        assert [ptr(descriptors+48*i) for i in range(count)] == order
+        assert struct.unpack("<4i", u.mem_read(ptr(ptr(descriptors+32)), 16)) == (-1, 1, 2, -1)
+        assert struct.unpack("<2i", u.mem_read(ptr(ptr(descriptors+48+32)), 8)) == (2, -1)
+        return
     if common == "machineSelector":
         assert [ptr(descriptors+48*i) for i in range(count)] == [SM, GRAND, COMMON, CHILD]
         assert struct.unpack("<4i", u.mem_read(ptr(ptr(descriptors+32)), 16)) == (-1, 3, -1, -1)
@@ -670,14 +679,17 @@ class ParallelJob(MachineWords):
             array, = struct.unpack("<Q", read(self.graph+0x98, 8))
             start, count = struct.unpack("<QI", read(array, 12))
             nodes = [struct.unpack("<Q", read(start+144*i+0x58, 8))[0] for i in range(count)]
-            assert nodes.count(CHILD) == int(struct.unpack("<i", read(SM+0x80, 4))[0] != 0)
+            expected = read(SM+0x80, 1)[0] != 0
+            if self.bridge.get("outer"):
+                expected |= read(SM+0xb8, 1)[0] != 0
+            assert nodes.count(CHILD) == int(expected)
             if CHILD in nodes:
                 record = start+144*nodes.index(CHILD)
                 refs, parent, muted = struct.unpack("<i8xi8xB", read(record+0x6c, 25))
                 assert refs in (1, 2)
                 if refs == 2:
                     assert nodes[parent] == (0x134d00 if self.timer else self.blend)
-                    to_pair = struct.unpack("<i", read(SM+0x80, 4))[0] == 2
+                    to_pair = not self.bridge.get("outer") and struct.unpack("<i", read(SM+0x80, 4))[0] == 2
                     assert muted == (read(0x13bd49, 1)[0] == (2 if self.timer or to_pair else 3))
                 result.append([refs, nodes[parent], muted])
             else:
@@ -1207,6 +1219,14 @@ def install(native, graph, states, spec, tracks):
         if bridge["reverse"]:
             put(descriptor+48, "Q", states[3] if mixed else GRAND)
             put(descriptor+128+48, "Q", CHILD)
+        if bridge.get("outer"):
+            machine(native, GRAND, [child, states[4]], 97, 16, 64, False)
+            if bridge.get("deep"):
+                machine(native, COMMON, [clip, states[5]], 96, 17, 68, False)
+                put(CHILD+0x258, "Q", COMMON)
+            put(0x138558+128, "Q", GRAND)
+            put(0x138558+256, "Q", CHILD)
+            put(0x139f20+52, "i", 0)
     if "deferState" in spec:
         # Delay the state ID, not the activation of the target generator.
         for at in ([0x139520, 0x139a20] if spec["deferState"] == "root" else
@@ -1259,7 +1279,7 @@ def install(native, graph, states, spec, tracks):
             put(graph+0x620, "QII", graph+0x580, 1, 1)
             put(graph+0x584, "B", 3)
             put(graph+0x410, "Qii", graph+0x500, 1, 1)
-    two = parallel and not mixed
+    two = parallel and (not mixed or bool(bridge and bridge.get("outer")))
     common = spec.get("parallel", {}).get("common", False)
     if spec.get("parallel", {}).get("machineSlots"):
         common, two = "machineSelector", True
@@ -1309,7 +1329,7 @@ def install(native, graph, states, spec, tracks):
             assert u.reg_read(x.UC_X86_REG_RAX) == GRAND
         at = native.base+0xaf58a6
         probe.hooks.append(native.u.hook_add(UC_HOOK_CODE, guarded_child, begin=at, end=at))
-    if triple or spec.get("parallel", {}).get("choices") == "nested":
+    if triple or spec.get("parallel", {}).get("choices") == "nested" or bridge and bridge.get("deep"):
         probe.nodes.append(COMMON)
     if "deferState" in spec:
         probe.deferred = (SM, CHILD) if spec["deferState"] == "root" else (CHILD, GRAND)
@@ -2606,7 +2626,7 @@ def machine_bridges(native):
         yield test
 
 
-def mixed_bridges(native):
+def mixed_bridges(native, outer=False, deep=False):
     """Direct machine -> fixed machine and clip in either order -> same machine."""
     for reverse, mode, dt, (seconds, duration, reentry), fade in itertools.product(
             (False, True), (1, 2, 3), (1/30, .0625), ((0, 0, 0), (.1875, 0, 3),
@@ -2615,6 +2635,10 @@ def mixed_bridges(native):
             continue
         tree = dict(groups=[[1, 3]], states=[0, -1, 2, 3, 4, 5], blendFlags=0, initial=[0])
         bridge = dict(timer=False, reverse=reverse, bound=False, mixed=True, duration=duration, reentry=reentry)
+        if outer:
+            bridge["outer"] = True
+            if deep:
+                bridge["deep"] = True
         config = dict(master=-1, event=16, fade=False, masks=[.25, .75], bridge=bridge, mixed=True, world=1)
         spec = dict(target=-1, guard=-1, event=4, seconds=seconds, childFade=fade,
                     wrapper=None, timers=None, arm=True, parallel=config,
@@ -2622,10 +2646,22 @@ def mixed_bridges(native):
         shapes = [(d, r, [(0, .125), (1, d*.675)]) for d, r in (
             (1, 1), (1.2, .75), (1.375, 1.3), (2, 1), (.875, 1.1), (1.5, .9))]
         events = {1: [1], 9: [2], 11: [4], 13: [2], 24: [3], 25: [2]}
+        if deep:
+            events = {1: [1], 8: [17], 11: [4], 13: [17], 19: [2], 24: [3]}
         frames = [(events.get(i, []), dt, []) for i in range(36)]
         yield graph_steps(native, [(.35, 40), (.5, 50), (.625, 85)], frames, [0, .125, .2, .25, .3, 0],
                           seconds=seconds, mode=mode, flags=[0]*4, sync=shapes, nested=spec, tree=tree,
                           trace_modes=True)
+
+
+def outer_bridges(native):
+    """Exit an independent pair through its parent into the already active machine."""
+    native.u.mem_map(COMMON-16, 4096)
+    try:
+        yield from mixed_bridges(native, outer=True)
+        yield from mixed_bridges(native, outer=True, deep=True)
+    finally:
+        native.u.mem_unmap(COMMON-16, 4096)
 
 
 def transferred_arms(native):

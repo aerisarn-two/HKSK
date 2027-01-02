@@ -237,6 +237,13 @@ reaches `H2H_Equip` through a shared selector on frame 62. `weapUnequip`
 on frame 78 precedes the transition to `Combat_Idle` on frame 92 and
 selects no edge. The plan completes 44 of 47 runs, 39 with both immediate
 transitions (6,755 frames, 10,119 clocks and 408 queued deliveries).
+Three additional 215-frame SphereCenturion schedules request unequip
+on frame 105. Default and switched hands reach `H2H_Equip`; keeping
+7/7 reaches `Bow_Equip`. All three select both immediate transitions,
+enter `Fold_Blend` on frame 109, restart the retained `MT_Idle` at
+zero on frame 169 and reach a single control on frame 172. The expanded
+plan completes 47 of 50 runs, 42 with both transitions (7,400 frames,
+11,172 clocks and 461 queued deliveries).
 
 | Scope | Evidence | What a pass does not establish |
 |---|---|---|
@@ -724,6 +731,16 @@ to the direct machine uses a cut or default re-entry. Across 76 schedules
 the fixture checks 2,736 generated frames, 4,522 clocks and movement
 entries, 4,740 clip updates, 6,580 deliveries and 10,944 ordered machine
 writes. Native records show two references in 420 overlapping frames.
+
+`outerBridges` leaves that pair through an enclosing machine and returns
+directly to the live arm. `AF8107` finds the arm through the old parent
+for cascading entry. A cut retains the current clocks. A Blend re-entry
+restarts descendant controls even when the effect lasts zero seconds.
+The outgoing pair keeps sampling the arm without a second update. Tests
+include another machine below the transferred arm, both descriptor
+orders and all three event masks. Across 152 schedules there are 5,472
+generated frames, 8,732 clocks and visitor entries, 9,274 clip updates,
+18,326 deliveries, 24,448 machine writes and 336 overlapping frames.
 
 `machineWrappers` follows a machine across a direct path and a path
 through an enabled or disabled `BSIsActiveModifier`. `AF14B1` retains

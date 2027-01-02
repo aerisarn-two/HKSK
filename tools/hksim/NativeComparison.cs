@@ -485,6 +485,8 @@ internal static class NativeComparison
             bool mixedBlend = parallel && !selectedMachine && !switchMachines &&
                 hierarchy.GetProperty("parallel").TryGetProperty("mixed", out _);
             bool mixedBridge = mixedBlend && machineBridge;
+            bool outerBridge = mixedBridge && bridge.TryGetProperty("outer", out _);
+            bool deepBridge = outerBridge && bridge.TryGetProperty("deep", out _);
             bool blendLatch = mixedBlend && hierarchy.GetProperty("parallel").TryGetProperty("latch", out _);
             bool wrapperAlias = blendLatch && hierarchy.GetProperty("parallel").TryGetProperty("alias", out _);
             bool splitMachine = mixedBlend && hierarchy.GetProperty("parallel").TryGetProperty("split", out _);
@@ -957,6 +959,7 @@ internal static class NativeComparison
                 };
                 var child = Inner("child", 98, 60, 2, hierarchy.GetProperty("childFade").GetBoolean(),
                     trees && !hierarchy.TryGetProperty("arm", out _) ? states[1] : nodes[1], trees ? states[2] : nodes[2]);
+                hkbStateMachine? outerParent = null;
                 if (hierarchy.TryGetProperty("repeatClip", out var wildcardClip))
                 {
                     var first = child.m_states[0];
@@ -1058,6 +1061,7 @@ internal static class NativeComparison
                         var other = Inner("sibling", 97, 64, config.GetProperty("event").GetInt32(),
                             config.GetProperty("fade").GetBoolean(), nodes[3], nodes[4]);
                         other.m_variableBindingSet = Outputs(4, ["isActive", "currentStateId"]);
+                        if (outerBridge) outerParent = other;
                         if (directDefault) child.m_states[0].m_generator = other;
                         else if (config.TryGetProperty("clipSibling", out var pathKind))
                         {
@@ -1506,6 +1510,14 @@ internal static class NativeComparison
                                     m_alarmEvent = new() { m_id = bridge.GetProperty("signal").GetInt32() }
                                 }
                             } : child;
+                        if (outerBridge)
+                        {
+                            if (deepBridge)
+                                child.m_states[0].m_generator = Inner("common", 96, 68, 17, false, nodes[1], nodes[5]);
+                            outerParent!.m_states[0].m_generator = owner;
+                            graph.m_states[1].m_generator = outerParent;
+                            graph.m_states[2].m_generator = child;
+                        }
                     }
                     if (transfer != null)
                     {
@@ -1576,7 +1588,7 @@ internal static class NativeComparison
                 var back = graph.m_states[2].m_transitions!.m_transitions[0];
                 back.m_eventId = 3;
                 bool deepWrapper = machineWrapper && hierarchy.TryGetProperty("grand", out _);
-                back.m_toStateId = machineBridge || machineWrapper && !deepWrapper ||
+                back.m_toStateId = machineBridge && !outerBridge || machineWrapper && !deepWrapper ||
                     reparentTree && reparentConfig.GetProperty("returning").GetBoolean() ? 1 : 0;
                 if (machineWrapper)
                 {
@@ -2107,7 +2119,10 @@ internal static class NativeComparison
                     }
                     bool multiple = wrappedGlobals || directional || triple || machineSlots || choices == "nested";
                     var first = siblings && child?.Machine == "sibling" ? child.Sibling : child;
+                    if (outerBridge && child?.Machine == "sibling")
+                        (first, second) = (child.Child, child);
                     if ((multiple ? !MatchSiblings() : !Matches(first, observed[0][0])) ||
+                        (deepBridge && !Matches(first?.Child, observed[0][2])) ||
                         (!multiple && observed[0].GetArrayLength() > 1 && !Matches(second, observed[0][1])) ||
                         (commonPair ? !MatchPair() : commonChild && (!Matches(child?.Child, observed[0][2]) || second?.Child != null)) ||
                         !deliveries.SequenceEqual(observed[1].EnumerateArray().Select(v => (v[0].GetInt32(), v[1].GetInt32()))) ||
@@ -2132,6 +2147,7 @@ internal static class NativeComparison
                         reparent ? "58510 reparent" :
                         syncedPair ? "58510 synchronized machine pair" :
                         triple ? "58510 fixed machine triples" :
+                        outerBridge ? "58510 nested machine transfer" :
                         mixedBridge ? "58510 mixed machine transfer" :
                         machineBridge ? "58510 direct machine transfer" : directional ? "58510 directional machines" :
                         unwrap ? "58510 unwrapped machine" :
@@ -15249,6 +15265,7 @@ internal static class NativeComparison
         Graphs(data.GetProperty("transferredArms"), rig, Check);
         Graphs(data.GetProperty("machineBridges"), rig, Check);
         Graphs(data.GetProperty("mixedBridges"), rig, Check);
+        Graphs(data.GetProperty("outerBridges"), rig, Check);
         Graphs(data.GetProperty("machineWrappers"), rig, Check);
         Graphs(data.GetProperty("reparents"), rig, Check);
         Graphs(data.GetProperty("reparentEntries"), rig, Check);
@@ -16482,7 +16499,7 @@ internal static class NativeComparison
         Console.WriteLine($"PE {data.GetProperty("sha256")}");
         foreach (var (key, stat) in stats)
             Console.WriteLine($"{key}: {stat.Count} comparisons, peak error {stat.Peak:G6}");
-        return stats.Count == (stock ? 1316 : 1294) && stats.All(s => s.Value.Count > 0 &&
+        return stats.Count == (stock ? 1317 : 1295) && stats.All(s => s.Value.Count > 0 &&
             s.Value.Peak < (s.Key == "composed clocks" ? 1e-5 : 2e-6)) ? 0 : 1;
     }
 

@@ -306,9 +306,18 @@ public sealed class MotionPlayer
         }
     }
     internal NestedMachine? DestinationMachine => layers[^1].Machine;
-    internal MachineRuntime? ResolveArm(hkbStateMachine saved) =>
-        DestinationTree is { IndependentMachinePair: true, Machines: [var first, _] } &&
-        first.Saved == saved ? first.Runtime : null;
+    internal MachineRuntime? ResolveArm(hkbStateMachine saved)
+    {
+        if (DestinationTree is { IndependentMachinePair: true, Machines: [var first, _] } &&
+            first.Saved == saved) return first.Runtime;
+        if (NestedMixedTree is { Machines: [var arm] } && arm.Saved == saved) return arm.Runtime;
+        return null;
+    }
+
+    private BlenderPlayer? NestedMixedTree =>
+        layers is [{ Modifiers: null, Borrowed: false, Nested: { Referenced: false, ChangingState: false } parent }] &&
+        parent.Player.layers is [{ Modifiers: null, Tree: { } tree }] &&
+        ActiveGenerators.MixedMachinePair(tree.SavedRoot) ? tree : null;
     internal bool Borrowed => layers[^1].Borrowed;
     internal BlenderPlayer.Node? SharedGroup => layers[^1].SharedGroup;
     private ClipClock? SingleControl(MotionClip clip)
@@ -1007,11 +1016,23 @@ public sealed class MotionPlayer
         fade is { Timing: Timing.Independent, StartFraction: 0, Reentry: Reentry.Default,
             Live: null or { UsesClock: false, BindsFraction: false } };
 
-    internal bool TakeMachine(hkbStateMachine saved, Fade? fade, int target, Func<StateModifiers?> activate)
+    internal bool TakeMachine(hkbStateMachine saved, Fade? fade, int target, Func<StateModifiers?> activate, bool bare)
     {
-        if (layers is not [{ Tree: { } tree, Modifiers: null }] || PendingChildren ||
-            !CanTransfer(fade) ||
-            tree.ReleaseMachine(saved) is not { } child) return false;
+        if (PendingChildren) return false;
+        var tree = layers is [{ Tree: { } direct, Modifiers: null }] ? direct : null;
+        bool throughParent = tree == null;
+        if (throughParent)
+        {
+            if (!bare || fade is not (null or { Timing: Timing.Independent, StartFraction: 0, Live: null,
+                    Reentry: Reentry.Default or Reentry.Blend })) return false;
+            tree = NestedMixedTree;
+        }
+        else if (!CanTransfer(fade)) return false;
+        if (tree?.ReleaseMachine(saved) is not { } child) return false;
+        // The retiring parent still samples the machine through its pair.
+        // Only the bare destination can restart the descendant controls.
+        if (throughParent && fade != null && (fade.Reentry == Reentry.Blend || !child.PublishedClock.Loop))
+            child.Reenter(fade with { Reentry = Reentry.Blend }, null);
         var next = new Layer(null, 0, nested: child) { Fade = fade, TargetState = target, Modifiers = activate(),
             TransferredFromTree = fade != null };
         if (fade == null)

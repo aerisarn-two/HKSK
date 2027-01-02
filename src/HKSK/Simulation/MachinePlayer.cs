@@ -418,7 +418,7 @@ public sealed class MachinePlayer
             bool direct = saved == nested && below == null;
             if (entry == null && below == null &&
                 (player.RewrapMachine(saved, fade, edge.m_toStateId, player, () => Activate(saved)) ||
-                 player.TakeMachine(nested, fade, edge.m_toStateId, () => Activate(saved))))
+                 player.TakeMachine(nested, fade, edge.m_toStateId, () => Activate(saved), direct)))
             {
                 peak = Math.Max(peak, Runtime.ActiveCount);
                 return;

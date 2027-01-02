@@ -59,6 +59,21 @@
       "variables": { "iRightHandType": 7, "iLeftHandType": 7 },
       "variableFrames": { "36": { "iRightHandType": 0, "iLeftHandType": 0 } },
       "events": { "3": ["weapEquip"], "78": ["weapUnequip"] }
+    },
+    {
+      "name": "fold", "frames": 215, "projects": ["SphereCenturion"],
+      "events": { "3": ["weapEquip"], "105": ["weapUnequip"] }
+    },
+    {
+      "name": "fold-switch-hands", "frames": 215, "projects": ["SphereCenturion"],
+      "variables": { "iRightHandType": 7, "iLeftHandType": 7 },
+      "variableFrames": { "36": { "iRightHandType": 0, "iLeftHandType": 0 } },
+      "events": { "3": ["weapEquip"], "105": ["weapUnequip"] }
+    },
+    {
+      "name": "fold-crossbow", "frames": 215, "projects": ["SphereCenturion"],
+      "variables": { "iRightHandType": 7, "iLeftHandType": 7 },
+      "events": { "3": ["weapEquip"], "105": ["weapUnequip"] }
     }
   ]
 }
