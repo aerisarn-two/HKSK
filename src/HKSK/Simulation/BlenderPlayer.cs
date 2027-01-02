@@ -59,7 +59,6 @@ public sealed partial class BlenderPlayer
         public ModifierTracks Controls;
         public GraphClock[]? Sought;
         public GraphClock Published => Sought?[0] ?? Sync;
-        public hkbStateMachine? CachedMachine => (this as Branch)?.CachedArm?.Saved;
         public abstract void Copy(List<BlenderOperation> order);
 
         public void ValidateDeltaModifiers()
@@ -266,7 +265,6 @@ public sealed partial class BlenderPlayer
         public GamebryoSequence? Sequence;
         public hkbGenerator? SharedKey;
         public hkbManualSelectorGenerator? Selector;
-        public MachineArm? CachedArm;
         public Func<OffsetAnimation>? CreateOffset;
         public OffsetAnimation? Offset;
         public bool Switch;
@@ -772,7 +770,6 @@ public sealed partial class BlenderPlayer
                     arms.Add(child!, result);
                     return result;
                 }).ToArray();
-                manual.CachedArm = manual.Children.OfType<MachineArm>().FirstOrDefault();
                 controls.Add(selector, manual);
                 return manual;
             }
@@ -924,7 +921,7 @@ public sealed partial class BlenderPlayer
             var children = b.Cyclic == null ? b.Children : b.Children[..1];
             foreach (var child in children)
             {
-                if (child is MachineArm) timedArm |= needsSync;
+                if (child is MachineArm) timedArm |= needsSync || b.Selector != null;
                 else if (child is Branch group) Validate(group, needsSync, independent);
                 else if (child is Leaf c)
                 {
@@ -935,8 +932,7 @@ public sealed partial class BlenderPlayer
         }
         Validate(root);
         leaves = controls.OrderBy(l => l.Index).ToArray();
-        PublishesMachineClock = MachinePair || Directional || timedArm || arms.Length > 0 &&
-            (root.Selector != null || root.Children.Any(c => c.CachedMachine != null));
+        PublishesMachineClock = MachinePair || Directional || timedArm || arms.Length > 0 && root.Selector != null;
         HasCyclicTransition = hasCyclic;
         VariableIndices = indices.Distinct().ToArray();
         // Only a live edge may activate a machine, draw its start state or
@@ -1288,10 +1284,7 @@ public sealed partial class BlenderPlayer
                          machine.Wrapper == null && b.Wrapper == null && ReferenceEquals(b.Selector, saved) &&
                          b.Children.All(c => c is Leaf { Independent: true } or MachineArm))) is not Branch group) return null;
                     group.SharedPath = true;
-                    // A reused selector gets the cached first descriptor
-                    // (AD04EE), not the last choice or the active slot.
-                    var target = group.Selector == null ? group.Children.OfType<MachineArm>().LastOrDefault()?.Live : null;
-                    return new(rig, group, target, machine.Saved.m_maxSimultaneousTransitions);
+                    return new(this, group, machine.Saved.m_maxSimultaneousTransitions);
                 }
                 // A switch's default may already own the override directly
                 // or under a turn wrapper. Keep that path's active position.
@@ -1315,10 +1308,17 @@ public sealed partial class BlenderPlayer
             c.Sync = GraphClock.From(c.Clip, c.Clock.Local, rate: c.Rate, start: c.Start, returning: c.Clock.Returning);
         else if (node is MachineArm live)
         {
-            if (live.Live!.Player.SharedGroup is { } group && !next.Contains(group))
-                throw new NotSupportedException($"Changing the owner of shared group {group.Name}.");
-            if (live.Live.Player.SharedGroup is Branch { CachedArm: { } first })
-                live.Live.Runtime.Nested = next.Contains(first) ? first.Live!.Runtime : null;
+            if (live.Live!.Player.SharedGroup is { } group)
+            {
+                if (!next.Contains(group))
+                    throw new NotSupportedException($"Changing the owner of shared group {group.Name}.");
+                // AD04EE may have selected a dormant descriptor. Only the
+                // current descent can supply its live cascade target.
+                var runtime = live.Live.Runtime;
+                var target = runtime.Target(runtime.PlaybackState);
+                runtime.Nested = (next.Find(n => n is MachineArm a && ReferenceEquals(a.Saved, target))
+                    as MachineArm)?.Live?.Runtime;
+            }
             if (live.Borrowed && root.Switch && arms[0].Live!.Player.DestinationMachine != live.Live)
                 throw new NotSupportedException($"Changing the default owner of a shared bone switch arm: {live.Name}.");
             if (!live.Borrowed) live.RetireSources = live.Live!.Player.RetainArm();

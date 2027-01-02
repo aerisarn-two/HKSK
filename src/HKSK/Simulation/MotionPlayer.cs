@@ -204,6 +204,7 @@ public sealed class MotionPlayer
         public Layer? ClipPeer;
         public BlenderPlayer? ControlSource;
         public BlenderPlayer.Node? SharedGroup;
+        public BlenderPlayer? GroupOwner;
         public bool Borrowed => borrowed || ClipOwner != null;
         public bool TransferredOut { get; private set; }
         public bool TransferredFromTree;
@@ -312,7 +313,7 @@ public sealed class MotionPlayer
     }
     internal NestedMachine? DestinationMachine => layers[^1].Machine;
     internal MachineRuntime? NestedRuntime(hkbStateMachine? target) =>
-        DestinationTree is { } tree && target != null
+        (DestinationTree ?? layers[^1].GroupOwner) is { } tree && target != null
             ? tree.ResolveArm(target)
             : DestinationMachine?.Runtime;
     internal MachineRuntime? ResolveArm(hkbStateMachine saved)
@@ -695,12 +696,12 @@ public sealed class MotionPlayer
         layers.Add(new(null, 0, nested: initial, borrowed: borrowed));
     }
 
-    internal MotionPlayer(Skeleton rig, BlenderPlayer.Node shared, NestedMachine? target, int capacity)
+    internal MotionPlayer(BlenderPlayer owner, BlenderPlayer.Node shared, int capacity)
     {
-        Rig = rig;
+        Rig = owner.Rig;
         limit = capacity;
         nativeClocks = true;
-        layers.Add(new(null, 0, nested: target, borrowed: true) { SharedGroup = shared });
+        layers.Add(new(null, 0, borrowed: true) { SharedGroup = shared, GroupOwner = owner });
     }
 
     private Layer Create(MotionClip clip, double? start, BlenderBindings? inputs = null, ClipRates? rates = null)

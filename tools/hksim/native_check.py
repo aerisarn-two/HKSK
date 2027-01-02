@@ -1952,7 +1952,8 @@ def collect(native, args, output):
     result["siblingAssignments"] = list(sibling_assignments(native))
     result["machineOnce"] = list(once_vectors(native))
     from native_nested import (vectors as nested, parallel_arms, zero_arms, switch_clips, selected_machines, common_child, common_pairs, clip_handoffs, linked_arms,
-                               deep_globals, shared_overlays, split_machines, directional_machines, weighted_machines, changing_arms,
+                               deep_globals, shared_overlays, split_machines, directional_machines, weighted_machines,
+                               changing_arms, arm_entries,
                                selector_choices, fixed_triples, shared_selectors, shared_machine_selectors, synced_pairs)
     result["deepGlobals"] = list(deep_globals(native))
     from native_nested import (guarded_globals, competing_globals, bound_globals, nested_targets,
@@ -1987,6 +1988,7 @@ def collect(native, args, output):
     result["splitMachines"] = list(split_machines(native))
     result["weightedMachines"] = list(weighted_machines(native))
     result["changingArms"] = list(changing_arms(native))
+    result["armEntries"] = list(arm_entries(native))
     result["unwrapMachines"] = list(split_machines(native, unwrap=True))
     result["directionMachines"] = list(directional_machines(native))
     result["blendLatches"] = list(parallel_arms(native, mixed=True, latch=True))

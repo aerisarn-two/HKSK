@@ -705,6 +705,7 @@ internal static class NativeComparison
             bool splitMachine = mixedBlend && hierarchy.GetProperty("parallel").TryGetProperty("split", out _);
             bool weightedMachine = parallel && hierarchy.GetProperty("parallel").TryGetProperty("machineKey", out _);
             bool changingArms = weightedMachine && !mixedBlend;
+            bool armEntries = changingArms && hierarchy.GetProperty("parallel").TryGetProperty("seed", out _);
             bool unwrap = splitMachine && hierarchy.GetProperty("parallel").TryGetProperty("unwrap", out _);
             bool directional = parallel && hierarchy.GetProperty("parallel").TryGetProperty("directions", out _);
             string? transfer = blendLatch && hierarchy.GetProperty("parallel").TryGetProperty("transfer", out var path)
@@ -1506,6 +1507,16 @@ internal static class NativeComparison
                             blend.m_variableBindingSet!.m_bindings[0].m_variableIndex = 6;
                             blend.m_maxCyclicBlendParameter = 1;
                             blend.m_indexOfSyncMasterChild = config.GetProperty("master").GetInt16();
+                            if (armEntries)
+                            {
+                                variables.Space.RandomState = config.GetProperty("seed").GetUInt32();
+                                foreach (var arm in new[] { child, other })
+                                {
+                                    arm.m_startStateMode = (sbyte)StartStateMode.START_STATE_MODE_RANDOM;
+                                    arm.m_states[0].m_probability = 1;
+                                    arm.m_states[1].m_probability = config.GetProperty("probability").GetSingle();
+                                }
+                            }
                             for (int j = 0; j < 2; j++)
                             {
                                 blend.m_children[j].m_weight = j * .5f;
@@ -2270,8 +2281,9 @@ internal static class NativeComparison
                             throw new InvalidDataException($"Machine outputs step {i}, {machineWords}: native {copies}, " +
                                 $"managed {JsonSerializer.Serialize(result.MachineWrites)}.");
                         check("ADBA30 machine outputs", result.MachineWrites.Length, machineCopies.Count(), 0);
-                        if (directional && variables.Space.RandomState != copies[5].GetUInt32())
-                            throw new InvalidDataException($"Directional RNG step {i}: native {copies[5]}, managed {variables.Space.RandomState}.");
+                        if ((directional || armEntries) && variables.Space.RandomState != copies[5].GetUInt32())
+                            throw new InvalidDataException($"Machine RNG step {i}: native {copies[5]}, managed {variables.Space.RandomState}.");
+                        if (armEntries) check("AF9070 arm entries", variables.Space.RandomState!.Value, copies[5].GetUInt32(), 0);
                         if (machineBridge && copies[6].ValueKind != JsonValueKind.Null)
                         {
                             var timer = copies[6];
@@ -15583,6 +15595,7 @@ internal static class NativeComparison
         Graphs(data.GetProperty("splitMachines"), rig, Check);
         Graphs(data.GetProperty("weightedMachines"), rig, Check);
         Graphs(data.GetProperty("changingArms"), rig, Check);
+        Graphs(data.GetProperty("armEntries"), rig, Check);
         Graphs(data.GetProperty("unwrapMachines"), rig, Check);
         Graphs(data.GetProperty("directionMachines"), rig, Check);
         Graphs(data.GetProperty("blendLatches"), rig, Check);
@@ -16853,7 +16866,7 @@ internal static class NativeComparison
         Console.WriteLine($"PE {data.GetProperty("sha256")}");
         foreach (var (key, stat) in stats)
             Console.WriteLine($"{key}: {stat.Count} comparisons, peak error {stat.Peak:G6}");
-        return stats.Count == (stock ? 1360 : 1336) && stats.All(s => s.Value.Count > 0 &&
+        return stats.Count == (stock ? 1361 : 1337) && stats.All(s => s.Value.Count > 0 &&
             (s.Key.StartsWith("65237 ", StringComparison.Ordinal) ? s.Value.Peak == 0 :
                 s.Value.Peak < (s.Key == "composed clocks" ? 1e-5 : 2e-6))) ? 0 : 1;
     }

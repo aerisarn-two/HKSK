@@ -584,6 +584,7 @@ class ParallelJob(MachineWords):
         self.split = config.get("split")
         self.unwrap = "unwrap" in config
         self.directional = "directions" in config
+        self.random_state = "seed" in config
         put = native.movement.put
         inputs = [blend] if config.get("selector") or self.split or "machineKey" in config else []
         if self.selector_owner:
@@ -768,7 +769,7 @@ class ParallelJob(MachineWords):
             else:
                 result.append(None)
             result.append(self.timer.snapshot() if self.timer else None)
-        if self.directional:
+        if self.random_state:
             result.append(struct.unpack("<I", self.native.u.mem_read(0x131564, 4))[0])
         if self.latch:
             assert all(slot == 4 for slot, _ in self.writes[before:])
@@ -1060,6 +1061,15 @@ def install(native, graph, states, spec, tracks):
                         put(0x13ac20+384+128*j+48, "Q8xff", node, config["directions"][j], 1)
                 elif "machineKey" in config:
                     put(child+0x50, "ff", 0, 1)
+                    if "seed" in config:
+                        put(graph+0x78, "Q", graph+0x560)
+                        put(graph+0x560, "II", config["seed"], config["seed"])
+                        for node in (CHILD, GRAND):
+                            # Match the saved +80 of all 3,643 installed
+                            # machines, not machine()'s synthetic -1.
+                            put(node+0x80, "i", 0)
+                            put(node+0x86, "B", 2)
+                            put(node+0x46c, "f", config["probability"])
                     for j, generator in enumerate((CHILD, other)):
                         slot = j ^ config["machineKey"]
                         put(descriptor+128*slot+48, "Q8xff", generator, slot*.5, 1)
@@ -1429,6 +1439,12 @@ def install(native, graph, states, spec, tracks):
         modifier.install(CHILD)
     probe = Probe(native, modifier, deep or bool(sibling) or two)
     probe.visit_order = two and "machineKey" in spec.get("parallel", {})
+    if probe.visit_order and "seed" in spec["parallel"]:
+        target = (GRAND, CHILD)[spec["parallel"]["machineKey"]]
+        def guarded_arm(u, address, size, data):
+            assert u.reg_read(x.UC_X86_REG_RAX) == target
+        at = native.base+0xaf58a6
+        probe.hooks.append(native.u.hook_add(UC_HOOK_CODE, guarded_arm, begin=at, end=at))
     if "slotGuard" in spec.get("parallel", {}):
         def guarded_child(u, address, size, data):
             assert u.reg_read(x.UC_X86_REG_RAX) == GRAND
@@ -2378,6 +2394,26 @@ def changing_arms(native):
                           seconds=duration, mode=mode, flags=[0]*4, sync=shapes, nested=spec, tree=tree)
 
 
+def arm_entries(native):
+    """Slot one owns the nested target even when it has not activated."""
+    for slot, flags, seed, first, target, guard in itertools.product(
+            (0, 1), (16, 17), (0, 1973, 0x92afd603), (0, .25, .5), (-1, 32), (0, 22, 32)):
+        tree = dict(groups=[[1, 3]], states=[0, -1, 2, 3, 4, 5], blendFlags=flags, initial=[0])
+        config = dict(master=-1, event=16, fade=False, machineKey=slot, masks=[.25, .75],
+                      seed=seed, probability=.75)
+        spec = dict(target=target, guard=guard, event=4, seconds=0, childFade=False,
+                    wrapper=None, timers=None, arm=True, parallel=config,
+                    machineWords=dict(fields=["isActive", "currentStateId"], mode=0))
+        shapes = [(d, r, []) for d, r in (
+            (1, 1), (1.2, .75), (1.375, 1.3), (2, 1), (.875, 1.1), (1.5, .9))]
+        events = {1: [1], 2: [4], 3: [3], 4: [1], 7: [4], 8: [3], 9: [1],
+                  12: [2, 16], 14: [4], 15: [3], 16: [1], 18: [4]}
+        keys = [0, first, first, 0, 0, .25, 0, 0, .25, .5, 0, .25, .25, 0, 0, 0, first, .25, .25, 0]
+        frames = [(events.get(i, []), .0625, [key]) for i, key in enumerate(keys)]
+        yield graph_steps(native, [], frames, [0, .125, .2, .25, .3, 0],
+                          seconds=0, mode=1, flags=[0]*4, sync=shapes, nested=spec, tree=tree)
+
+
 def split_machines(native, unwrap=False):
     """Keep the live machine when its direct synchronized edge drops out."""
     for dt, markers, seconds, mode, fade, target, phase in itertools.product(
@@ -3154,8 +3190,9 @@ if __name__ == "__main__":
     from native_check import Native
     from native_machine import allocator
 
-    if not __debug__ or len(sys.argv) != 3 or sys.argv[2] != "--changing-arms":
-        raise SystemExit("python3 native_nested.py SkyrimSE.exe.unpacked.exe --changing-arms")
+    suites = {"--changing-arms": changing_arms, "--arm-entries": arm_entries}
+    if not __debug__ or len(sys.argv) != 3 or sys.argv[2] not in suites:
+        raise SystemExit("python3 native_nested.py SkyrimSE.exe.unpacked.exe --changing-arms|--arm-entries")
     engine = Native(Path(sys.argv[1]))
     allocator(engine)
-    json.dump(list(changing_arms(engine)), sys.stdout, separators=(",", ":"), allow_nan=False)
+    json.dump(list(suites[sys.argv[2]](engine)), sys.stdout, separators=(",", ":"), allow_nan=False)

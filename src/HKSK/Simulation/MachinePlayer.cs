@@ -226,7 +226,8 @@ public sealed class MachinePlayer
         Descriptors = new(machine, links);
         RegisterGlobals();
         Runtime = new(machine, variables, graphClocks: true, allowNested: true, writes: modifierContext.MachineWrites,
-            links: links, onEntry: modifierContext.EnterState, descriptors: Descriptors);
+            links: links, onEntry: modifierContext.EnterState, descriptors: Descriptors)
+            { InactiveNestedId = modifierContext.SavedState };
         EnqueueNotifications();
         var first = MachineRuntime.Playback(Runtime.Current) ?? throw new NotSupportedException("Missing initial generator.");
         InitialGenerator = first.m_name;

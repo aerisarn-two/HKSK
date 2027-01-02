@@ -85,7 +85,7 @@ public sealed class MachineRuntime
     private bool changed;
     private bool entered;
     internal MachineRuntime? Nested { get; set; }
-    internal Func<int?>? InactiveNestedId { get; set; }
+    internal Func<hkbStateMachine, int>? InactiveNestedId { get; init; }
     internal Func<hkbStateMachine, MachineRuntime?>? ResolveArm { get; set; }
 
     // AF2950 retires unfinished effects through AF7730. Its write at
@@ -134,7 +134,9 @@ public sealed class MachineRuntime
         descriptor = descriptors?[machine];
         // AF7C0F only consults selfTransitionMode after AF3790 marks a
         // machine for generator re-entry. Ordinary edges never set that byte.
-        if (machine.m_startStateMode is not (0 or 1 or 2) || machine.m_selfTransitionMode is < 0 or > 2 ||
+        if ((StartStateMode)machine.m_startStateMode is not (StartStateMode.START_STATE_MODE_DEFAULT or
+                StartStateMode.START_STATE_MODE_SYNC or StartStateMode.START_STATE_MODE_RANDOM) ||
+            machine.m_selfTransitionMode is < 0 or > 2 ||
             machine.m_maxSimultaneousTransitions is < 1 or > 32 ||
             machine.m_randomTransitionEventId < -1 || machine.m_transitionToNextHigherStateEventId != -1 ||
             machine.m_transitionToNextLowerStateEventId != -1)
@@ -183,7 +185,7 @@ public sealed class MachineRuntime
 
     private State StartState(int? entryId)
     {
-        int? start = entryId ?? (machine.m_startStateMode == 2
+        int? start = entryId ?? ((StartStateMode)machine.m_startStateMode == StartStateMode.START_STATE_MODE_RANDOM
             ? RandomStart() : ActiveGenerators.StateIdOf(machine, variables));
         return start is int id && states.TryGetValue(id, out var first) && first.m_enable ? first :
             throw new NotSupportedException("Missing or disabled initial state.");
@@ -389,9 +391,13 @@ public sealed class MachineRuntime
             if (!states[e.m_toStateId].m_enable || !c.Triggered || Has(e, FLAG_DISABLED)) continue;
             // AF5AD4 -> ACE3B0 falls back to the saved object on a clone
             // miss. AF58AC reads +80 without checking the active byte.
-            if (Has(e, FLAG_FROM_NESTED_STATE_ID_IS_VALID) &&
-                (Nested?.Current.m_stateId ?? InactiveNestedId?.Invoke()) != e.m_fromNestedStateId)
-                continue;
+            if (Has(e, FLAG_FROM_NESTED_STATE_ID_IS_VALID))
+            {
+                int? idInChild = Nested?.Current.m_stateId;
+                if (idInChild == null && Target(Current) is { } saved)
+                    idInChild = InactiveNestedId?.Invoke(saved);
+                if (idInChild != e.m_fromNestedStateId) continue;
+            }
             if (wildcard && (!Has(e, FLAG_IS_LOCAL_WILDCARD) || (Current.m_stateId == e.m_toStateId &&
                 !Has(e, FLAG_ALLOW_SELF_TRANSITION_BY_TRANSITION_FROM_ANY_STATE)))) continue;
             if (e.m_eventId != id && !Returning(e, id) && (!random || Has(e, FLAG_DISALLOW_RANDOM_TRANSITION)))

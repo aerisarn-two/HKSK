@@ -2406,6 +2406,26 @@ one-bone masked pose has peak translation error 4.77e−7. These machines
 have disjoint clip controls; shared ownership across changing arms is
 a separate case.
 
+```sh
+python3 tools/hksim/native_nested.py "$exe" --arm-entries | dotnet "$sim" --verify-graphs
+```
+
+`armEntries` gives both machines random start states and checks the graph
+RNG word after each step. `AF8D6A` consumes a pending forced entry instead
+of drawing a random state. The target is the static descriptor, even
+when its slot has not yet contributed. `AF58A6` reads that machine's
+`+80` for the parent's exit guard; the fixture checks the pointer in both
+descriptor orders. In-place playback starts at the serialized zero and
+retains the last state ID on retirement. Guard lookup does not activate
+the machine or include it in event dispatch.
+
+Across 216 schedules, 4,320 frames and 1,612 activations there are 1,376
+random draws and 236 forced entries, 76 consumed on a later update. The
+guard permits 196 exits with an inactive target: 24 using the initial zero
+and 172 using a retired ID. The comparison covers 24,652 deliveries,
+24,440 output writes, 5,652 clocks and 806 seeks. The RNG, entry indices
+and clocks match exactly. These fixtures use in-place nodes.
+
 A direct machine, optionally under a timer, can move into either slot
 of an independent pair and back. The destination owns the active record
 and movement entry. `AF175D` prefers the timer wrapper as delta parent,

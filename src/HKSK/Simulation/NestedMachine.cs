@@ -104,7 +104,8 @@ internal sealed class NestedMachine
         this.updates = updates;
         this.activate = activate;
         Runtime = new(machine, scope?.Words ?? words, graphClocks: true, entryId: entry, allowNested: true,
-            writes: context.MachineWrites, links: links, onEntry: context.EnterState, descriptors: descriptors);
+            writes: context.MachineWrites, links: links, onEntry: context.EnterState, descriptors: descriptors)
+            { InactiveNestedId = context.SavedState };
         if (pendingChanges?.Remove(machine) == true) Runtime.RestoreChange();
         // AF7339 stores the array index; AF8D6A consumes it once to recover the ID.
         lifetimes.Add(new(machine.m_name, true, entry == null ? null :
@@ -116,8 +117,6 @@ internal sealed class NestedMachine
             Player = existing;
             Player.ActivationChanged = activation;
             Runtime.ResolveArm = Player.ResolveArm;
-            if (Player.SharedGroup?.CachedMachine is { } descriptor)
-                Runtime.InactiveNestedId = () => Player.SharedGroup != null ? context.SavedState(descriptor) : null;
             Runtime.Nested = NestedRuntime;
             return;
         }
