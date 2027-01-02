@@ -9,6 +9,16 @@ var json = new JsonSerializerOptions(JsonSerializerDefaults.Web)
     Converters = { new JsonStringEnumConverter() }
 };
 if (args is ["--verify-native"]) return NativeComparison.Run();
+if (args is ["--sample-sync-graphs"])
+{
+    foreach (var row in SynchronizedProbe.Graphs()) Console.WriteLine(JsonSerializer.Serialize(row, json));
+    return 0;
+}
+if (args is ["--probe-sync-states", var stateMeshes])
+{
+    foreach (var row in SynchronizedProbe.States(stateMeshes)) Console.WriteLine(JsonSerializer.Serialize(row, json));
+    return 0;
+}
 if (args is ["--sample-sync-slots", var slotMeshes])
 {
     foreach (var row in SynchronizedProbe.Slots(slotMeshes)) Console.WriteLine(JsonSerializer.Serialize(row, json));
@@ -83,6 +93,8 @@ if (args.Length != 3 && args is not ["--measure-skin" or "--check-bank" or "--pr
     Console.Error.WriteLine("hksim --sample-sync-bindings <extracted meshes> > sync-bindings.jsonl");
     Console.Error.WriteLine("hksim --sample-sync-players > sync-players.jsonl");
     Console.Error.WriteLine("hksim --sample-sync-slots <extracted meshes> > sync-slots.jsonl");
+    Console.Error.WriteLine("hksim --sample-sync-graphs > sync-graphs.jsonl");
+    Console.Error.WriteLine("hksim --probe-sync-states <extracted meshes> > sync-states.jsonl");
     Console.Error.WriteLine("hksim --probe-events <extracted meshes> <plan.json> > events.json");
     Console.Error.WriteLine("hksim --play-sequences <behavior.hkx | object-project.hkx> <plan.json> > sequences.json");
     Console.Error.WriteLine("hksim --play-nif <extracted meshes> <model.nif> < plan.json > sequences.json");
@@ -224,6 +236,8 @@ try
         throw new InvalidDataException("Specify initial and changes (use [] for event replay).");
     if (plan.IsolateStateGenerator != null && (plan.Machine == null || plan.Events == null || plan.Subtree))
         throw new InvalidDataException("isolateStateGenerator requires machine event replay.");
+    if (plan.SynchronizedSymbols.HasValue && plan.Events == null)
+        throw new InvalidDataException("synchronizedSymbols requires machine event replay.");
     if (plan.InitialTime.HasValue && (plan.Phases != 1 || plan.Events != null || plan.Blend != null ||
         plan.Mix != null || plan.Subtree))
         throw new InvalidDataException("initialTime requires a single directed source phase.");
@@ -317,7 +331,7 @@ try
         }
         (machine, words) = project.Machine(plan.Machine, plan.Variables, clips, plan.RandomState,
             plan.SpeedCache, plan.PassThroughSpeed, ragdoll, plan.FootPlaneZ.HasValue ? Plane : null, plan.IsolateStateGenerator,
-            footCloneScratch: plan.FootCloneScratch);
+            footCloneScratch: plan.FootCloneScratch, synchronizedSymbols: plan.SynchronizedSymbols);
         if (plan.VectorFrames != null)
             foreach (var values in plan.VectorFrames.Values)
                 foreach (var (name, value) in values)
@@ -452,6 +466,8 @@ try
     {
         if (plan.IsolateStateGenerator is int id)
             coverage.assumptions.Add($"Synthetic one-state host for {plan.Machine}/{id}; saved parent transitions, notifications, listeners and bindings excluded");
+        if (plan.SynchronizedSymbols is bool mapped)
+            coverage.assumptions.Add($"Synchronized participants use immediate acquisition, ready fallback scene and symbol mapper present={mapped}");
         coverage.assumptions.Add("AE 58510 two queue passes, isolated machine subtree with direct clips or blender/selector trees");
         coverage.assumptions.Add("State-local timers, expressions, counters, rising edges, exit events and BSIsActive modifiers; cloned lists and gates; graph bindings and character BOOL enables");
         coverage.assumptions.Add("Scalar interpolation at update; one current-pose generation after both event passes for damping, twists, character turns and Bethesda look-at");
@@ -601,6 +617,8 @@ try
                         remaining = machine.Runtime.ActiveRemaining.ToArray(),
                         startFractions = machine.Runtime.ActiveStartFractions.ToArray(),
                         controls = machine.ActiveControls.ToArray(),
+                        participants = machine.Participants.Select(p => new { name = p.Node.m_name, p.Local, p.Fraction,
+                            p.AtMark, p.AllAtMarks, p.AllInScene }).ToArray(),
                         clipUpdates = step?.ClipUpdates, effectSteps = step?.EffectSteps, seeks = step?.Seeks,
                         activated = step?.Activated, deactivated = step?.Deactivated,
                         timers = step?.Timers, writes = step?.Writes ?? machine.InitialWrites,
@@ -805,6 +823,7 @@ internal sealed record Scenario(string Initial, int Frames, Change[] Changes, in
     public MixPlan? Mix { get; init; }
     public bool Subtree { get; init; }
     public int? IsolateStateGenerator { get; init; }
+    public bool? SynchronizedSymbols { get; init; }
     public Dictionary<int, string[]>? Events { get; init; }
     public Dictionary<int, BodyInput>? Ragdoll { get; init; }
     public Dictionary<int, ContactInput[]>? Contacts { get; init; }

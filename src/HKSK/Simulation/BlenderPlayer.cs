@@ -245,7 +245,11 @@ public sealed partial class BlenderPlayer
     {
         public readonly BlenderBindings? Bindings = bindings;
         public hkbGenerator? Saved;
-        public bool Terminal => Saved is hkbReferencePoseGenerator or BGSGamebryoSequenceGenerator;
+        public bool Terminal => Saved is hkbReferencePoseGenerator or BGSGamebryoSequenceGenerator or BSSynchronizedClipGenerator;
+        public SynchronizedService? Service;
+        public Queue<GraphEvent>? Queue;
+        public SynchronizedClipPlayer? Participant;
+        public GeneratorPose? PrivatePose;
         public Func<GamebryoSequence>? CreateSequence;
         public GamebryoSequence? Sequence;
         public hkbGenerator? SharedKey;
@@ -414,6 +418,9 @@ public sealed partial class BlenderPlayer
     public IEnumerable<SequenceState> Sequences => active.OfType<Branch>()
         .Where(b => b.Sequence != null && b.Mirror == null).Select(b => b.Sequence!.State)
         .Concat(Machines.SelectMany(m => m.Player.Sequences));
+    public IEnumerable<SynchronizedClipPlayer> Participants => active.OfType<Branch>()
+        .Where(b => b.Mirror == null).Select(b => b.Participant).OfType<SynchronizedClipPlayer>()
+        .Concat(Machines.SelectMany(m => m.Player.Participants));
     public IEnumerable<MatchState> Matches => Machines.SelectMany(m => m.Player.Matches)
         .Concat(active.OfType<Branch>().Select(b => b.State).OfType<MatchState>());
     internal Skeleton Rig => rig;
@@ -566,7 +573,8 @@ public sealed partial class BlenderPlayer
 
     internal static bool IsTree(hkbGenerator? node) =>
         node is hkbManualSelectorGenerator or hkbBlenderGenerator or BSCyclicBlendTransitionGenerator or
-            BSBoneSwitchGenerator or BSOffsetAnimationGenerator or hkbReferencePoseGenerator or BGSGamebryoSequenceGenerator;
+            BSBoneSwitchGenerator or BSOffsetAnimationGenerator or hkbReferencePoseGenerator or BGSGamebryoSequenceGenerator
+            or BSSynchronizedClipGenerator;
 
     internal static bool TransfersMachine(BlenderPlayer old, hkbGenerator next) =>
         !ReferenceEquals(old.SavedRoot, next) && next is hkbBlenderGenerator to && ActiveGenerators.FixedSlots(to) &&
@@ -615,7 +623,8 @@ public sealed partial class BlenderPlayer
         NestedMachine.Factory? create, int? entry,
         Func<hkbModifierGenerator, Skeleton, StateModifiers>? modifiers = null, MotionPlayer? owner = null,
         Properties? properties = null, BehaviorLinks? links = null, Func<hkbClipGenerator, OffsetBinding>? offsetBinding = null,
-        Skeleton? characterRig = null, SequenceService? sequences = null, ClipRates? rates = null)
+        Skeleton? characterRig = null, SequenceService? sequences = null, ClipRates? rates = null,
+        SynchronizedService? synchronized = null, Queue<GraphEvent>? queue = null)
     {
         if (!IsTree(root))
             throw new NotSupportedException($"Unsupported live tree root: {root.m_name}.");
@@ -656,10 +665,15 @@ public sealed partial class BlenderPlayer
             // file. The child machine takes its own scope on activation.
             if (node is hkbBehaviorReferenceGenerator reference && create != null)
                 return Visit(BehaviorLinks.Generator(reference, links), parent, slot);
-            if (node is hkbReferencePoseGenerator)
+            if (node is hkbReferencePoseGenerator or BSSynchronizedClipGenerator)
             {
                 var pose = new Branch(--group, node.m_name, BlenderFlags.None, -1, 0, 0, new(0, 0, [], []), null)
                     { Saved = node };
+                if (node is BSSynchronizedClipGenerator)
+                {
+                    pose.Service = synchronized;
+                    pose.Queue = queue;
+                }
                 controls?.Add(node, pose);
                 return pose;
             }
@@ -1056,6 +1070,7 @@ public sealed partial class BlenderPlayer
         void Visit(Branch b, float pose, float motion)
         {
             if (b.SharedPath && !(visited ??= []).Add(b)) return;
+            if (b.Participant != null) playing.Add(b.Participant.Collect(cache, offset, pose, motion));
             foreach (int i in b.Slots)
             {
                 // C438EE checks for the exact blender class. A pose matcher
@@ -1217,6 +1232,8 @@ public sealed partial class BlenderPlayer
         if (node is Leaf leaf) leaf.Inherit((Leaf)source, sameGroup: true);
         else if (node is Branch { Matching: null } branch && source is Branch group)
         {
+            if (group.Participant != null)
+                throw new NotSupportedException($"Transferring a live synchronized participant: {group.Name}.");
             branch.Inputs = group.Inputs;
             branch.Selection = group.Selection;
             branch.Weights = group.Weights;
@@ -1279,6 +1296,12 @@ public sealed partial class BlenderPlayer
             {
                 group.Offset = null;
                 group.Sequence = group.CreateSequence?.Invoke();
+                if (group.Saved is BSSynchronizedClipGenerator sync)
+                {
+                    if (group.Service == null || group.Queue == null)
+                        throw new NotSupportedException($"Supply a synchronized scene service and event queue for {sync.m_name}.");
+                    group.Participant = group.Service.Activate(sync, rig);
+                }
                 group.UpdateMatch(entering: true);
                 group.Resolve();
             }
@@ -1446,15 +1469,19 @@ public sealed partial class BlenderPlayer
     // Rebuild only track 0, with the single-slot bypass in GeneratorBlend.Generate.
     internal (BoneTransform World, BoneTransform Extracted) WrapperRoot(BoneTransform character)
     {
-        if (root.Terminal) return (character, BoneTransform.Identity);
+        BoneTransform TerminalWorld(Branch b) => b.Participant == null ? character :
+            b.Participant.AbsoluteWorld ? b.PrivatePose!.World : GeneratorBlend.Compose(character, b.PrivatePose!.Extracted);
+        if (root.Terminal) return (TerminalWorld(root), Current.Pose.Extracted!.Value);
         GeneratorBlend.Sum sum = default;
         var extracted = Current.Pose.Extracted!.Value;
         foreach (int i in root.Slots)
         {
-            if (root.Children[i] is Branch { Terminal: true })
+            if (root.Children[i] is Branch { Terminal: true } terminal)
             {
-                if (root.Slots.Length == 1) return (character, extracted);
-                if (root.Weights[i] > 1.1920929e-7f) sum.Add(character, root.Weights[i] * root.Inputs.WorldWeights[i]);
+                var absolute = TerminalWorld(terminal);
+                if (root.Slots.Length == 1) return (root.Selector == null && root.Inputs.WorldWeights[i] == 0
+                    ? character : absolute, extracted);
+                if (root.Weights[i] > 1.1920929e-7f) sum.Add(absolute, root.Weights[i] * root.Inputs.WorldWeights[i]);
                 continue;
             }
             if (root.Children[i] is not Leaf leaf || leaf.Clip.Additive)
@@ -1499,6 +1526,18 @@ public sealed partial class BlenderPlayer
             return (new(frame.WorldFromIdentity!.Value, frame.Extracted!.Value, frame.Local, Valid: frame.Valid), player.LastDelta);
         }
         var b = (Branch)node;
+        if (b.Participant is { } participant)
+        {
+            // Snapshots and modifier recomposition must not call the
+            // prediction service again or edit its cached private output.
+            b.PrivatePose ??= participant.Generate(BoneTransform.Identity,
+                participant.Local == null ? b.Service!.PendingOutput?.Invoke(participant.Node) : null,
+                b.Service!.PredictionOffset);
+            var pose = b.PrivatePose;
+            if (pose.Local.Length != rig.Count || pose.Valid != null && pose.Valid.Length != rig.Count)
+                throw new InvalidDataException($"Invalid synchronized output width for {b.Name}.");
+            return (pose with { Local = pose.Local.ToArray(), Valid = pose.Valid?.ToArray() }, BoneTransform.Identity);
+        }
         // B05310 copies every local and sets all validity bits, including
         // the dense bit. Modifiers must never edit the rig's reference array.
         if (b.Terminal)
@@ -1645,6 +1684,9 @@ public sealed partial class BlenderPlayer
         branch.Offset?.Deactivate();
         branch.Sequence?.Deactivate();
         branch.Sequence = null;
+        branch.Participant?.Deactivate();
+        branch.Participant = null;
+        branch.PrivatePose = null;
     }
 
     private BlenderFrame Evaluate(float dt)
@@ -1703,7 +1745,14 @@ public sealed partial class BlenderPlayer
             node.Copy(order);
             if (node is Branch b)
             {
-                if (b.Sequence is { } sequence)
+                if (b.Participant is { } participant)
+                {
+                    // BB1750 operates on the graph's actual FIFO. Keep
+                    // the private crossing trace out of the ordinary sink.
+                    participant.Update(b.Step, b.Service!.Character, b.Queue!, node.Suppressed, events);
+                    b.PrivatePose = null;
+                }
+                else if (b.Sequence is { } sequence)
                 {
                     int start = events.Count;
                     sequence.Update(b.Step, b.Inputs.Parameter, events);

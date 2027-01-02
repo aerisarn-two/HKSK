@@ -7,7 +7,8 @@ using System.Text.Json.Serialization;
 internal static class EventProbe
 {
     public sealed record Plan(Schedule[] Schedules, string[]? Projects = null, bool Ground = true,
-        [property:JsonIgnore(Condition = JsonIgnoreCondition.WhenWritingDefault)] bool TracePump = false);
+        [property:JsonIgnore(Condition = JsonIgnoreCondition.WhenWritingDefault)] bool TracePump = false,
+        [property:JsonIgnore(Condition = JsonIgnoreCondition.WhenWritingNull)] bool? SynchronizedSymbols = null);
     public sealed record Schedule(string Name, int Frames, Dictionary<int,string[]> Events,
         [property:JsonIgnore(Condition = JsonIgnoreCondition.WhenWritingNull)] string[]? Projects = null,
         [property:JsonIgnore(Condition = JsonIgnoreCondition.WhenWritingNull)] Dictionary<string,double>? Variables = null,
@@ -33,6 +34,8 @@ internal static class EventProbe
         public int Clips { get; set; }
         public int ClockSamples { get; set; }
         public int PumpDeliveries { get; set; }
+        [JsonIgnore(Condition = JsonIgnoreCondition.WhenWritingNull)]
+        public Dictionary<string, int>? ParticipantFrames { get; init; }
         [JsonIgnore(Condition = JsonIgnoreCondition.WhenWritingNull)]
         public List<Pump>? Passes { get; } = tracePump ? [] : null;
         public List<Delivery> Notifications { get; } = [];
@@ -80,7 +83,8 @@ internal static class EventProbe
 
         Result Probe(string name, Schedule schedule)
         {
-            var result = new Result(name,schedule.Name,plan.Ground,plan.TracePump);
+            var result = new Result(name,schedule.Name,plan.Ground,plan.TracePump)
+                { ParticipantFrames = plan.SynchronizedSymbols.HasValue ? [] : null };
             Dictionary<string,MotionClip> clips = [];
             try
             {
@@ -90,7 +94,8 @@ internal static class EventProbe
                 result.Stage = Stage.Activate;
                 var (player,words) = project.Machine(null,schedule.Variables ?? [],clips,RootProbe.Seed,speeds,activation: GraphActivation.Skyrim,
                     footCloneScratch: RootProbe.FootCloneScratch,castFootRay: result.Scene?.FootQuery(),
-                    limbScene: result.Scene == null ? null : result.Scene.Batch);
+                    limbScene: result.Scene == null ? null : result.Scene.Batch,
+                    synchronizedSymbols: plan.SynchronizedSymbols);
                 Delivery Describe(int frame, string name, DispatchResult d)
                 {
                     List<Visit> visits = [];
@@ -134,6 +139,14 @@ internal static class EventProbe
                     if (result.Scene != null) result.Scene.LimbWrites += frame.Limbs.Count(l => l.WrotePose);
                     result.Stage = Stage.Validate;
                     RootProbe.Validate(frame.Pose,project.Rig.Count);
+                    if (result.ParticipantFrames is { } counts)
+                        foreach (var actorClip in player.Participants)
+                        {
+                            if (actorClip.Local is not float time || !float.IsFinite(time))
+                                throw new InvalidDataException("Expected a ready synchronized control.");
+                            string key = actorClip.Node.m_name;
+                            counts[key] = counts.GetValueOrDefault(key) + 1;
+                        }
                     var runtime = player.Runtime;
                     List<State> states = [new(root.m_name,runtime.Current.m_stateId,runtime.Current.m_name,
                         string.Join(',',runtime.ActiveTargets),string.Join(',',runtime.PendingTargets))];

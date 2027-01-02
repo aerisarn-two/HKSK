@@ -37,6 +37,7 @@ public sealed class BehaviorLinks
             }
             foreach (var step in HavokVisitor.Visit(file))
             {
+                if (step.Node is BSRagdollContactListenerModifier) HasContactListeners = true;
                 if (step.Node is not hkbGenerator node) continue;
                 if (!owners.TryAdd(node, scope))
                     throw new InvalidDataException($"Multiple behavior owners for {node.m_name}.");
@@ -50,8 +51,10 @@ public sealed class BehaviorLinks
     }
 
     public Variables Words { get; }
+    public bool HasContactListeners { get; private set; }
     public int EventId(string name) => ids.GetValueOrDefault(name, -1);
     public string EventName(int id) => names[id];
+    public IReadOnlyList<string> EventNames => names.AsReadOnly();
     public hkbBehaviorGraph Owner(hkbGenerator node) => Of(node).File;
     internal hkbStateMachine? ReferencedMachine(hkbBehaviorReferenceGenerator reference) =>
         targets.GetValueOrDefault(reference)?.m_rootGenerator as hkbStateMachine;

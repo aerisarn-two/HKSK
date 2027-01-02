@@ -443,6 +443,46 @@ interruptions. Provider decisions, character transforms, readiness, queue
 input, prediction exchange and destination marks are fixture inputs.
 This tests participant behavior, not Skyrim's scene ownership policy.
 
+### Synchronized states in temporal graphs
+
+```sh
+dotnet "$sim" --sample-sync-graphs |
+  python3 tools/hksim/native_sync.py "$exe" --graphs
+dotnet "$sim" --probe-sync-states "$meshes" > sync-states.jsonl
+dotnet "$sim" --probe-events "$meshes" tools/hksim/cases/stock-synchronized.json > sync-roots.json
+```
+
+In machine event replay and `--probe-events`, set `synchronizedSymbols`
+to `true` for a mapped queue or `false` for an absent mapper. Omitting it
+leaves the service unavailable. The project loader resolves each private
+spline on first use, caches the binding and model mark by saved node,
+and supplies immediate acquisition and a ready fallback scene. Linked
+graphs share the FIFO name space. Listener discovery includes linked
+files (the Sabre Cat paired state needs the ragdoll body map).
+
+`MachinePlayer.Participants` exposes the wrappers. Their private controls
+do not appear in active clocks or `BE03D0` deadlines. `C43A77` explicitly
+visits the child for movement: `BE1C00` publishes zero time while pending,
+otherwise control time plus visitor offset. Track 0 may be an absolute
+mark instead of character-relative motion. Repeated pose reads reuse the
+private output. Live participant ownership transfer is unsupported.
+
+The direct native graph replay runs `ADAE70`, the movement visitor and
+generation on 288 schedules (4,176 frames), checking 6,464 visits, 3,920
+ordinary clocks, 6,548 machine deliveries, 24 string payloads, 288 retries
+and 96 interruptions. Cases include selectors, independent blenders,
+cuts, suppressed fade arms, simultaneous authored and `BBD0A0` annotation
+triggers, zero steps and early retirement. Pending destinations start
+initialized; scene readiness and provider responses are supplied.
+
+The installed-state probe runs 30 forced manager steps per isolated state.
+Of 769 project/node uses, 673 complete (20,190 updates, 2,962 raw crossings
+and 2,873 subscriber deliveries); 15 lack an asset and 81 encounter native
+nonfinite mapped transforms. The separate root plan completes 14 runs
+across 13 projects, with 1,494 participant frames and 133 queued deliveries.
+Rider and horse runs are independent. These are managed integration checks,
+not native recordings of the installed actors or a shared scene.
+
 ### Object graphs and Gamebryo sequences
 
 ```sh

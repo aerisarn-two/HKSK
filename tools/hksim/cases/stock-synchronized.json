@@ -1,0 +1,18 @@
+{
+  "tracePump": true,
+  "synchronizedSymbols": true,
+  "schedules": [
+    { "name": "bear", "projects": ["BearProject"], "frames": 150, "events": { "5": ["KillMoveBearA"] } },
+    { "name": "sabrecat", "projects": ["SabreCatProject"], "frames": 150, "events": { "5": ["KillMoveSabreCatShortA"] } },
+    { "name": "draugr", "projects": ["DraugrProject", "DraugrSkeletonProject"], "frames": 150, "events": { "5": ["KillMoveDraugrB"] } },
+    { "name": "centurion", "projects": ["SteamProject"], "frames": 150, "events": { "5": ["KillMove1HMSteamCenturionB"] } },
+    { "name": "falmer", "projects": ["FalmerProject"], "frames": 150, "events": { "5": ["KillMove1HMFalmerB"] } },
+    { "name": "spider", "projects": ["FrostbiteSpiderProject"], "frames": 150, "events": { "5": ["KillMove1HMSpiderSmashA"] } },
+    { "name": "spriggan", "projects": ["Spriggan"], "frames": 150, "events": { "5": ["KillMove1HMSprigganB"] } },
+    { "name": "troll", "projects": ["TrollProject"], "frames": 150, "events": { "5": ["KillMove1HMTrollB"] } },
+    { "name": "feeding", "projects": ["WerewolfBeastProject"], "frames": 150, "events": { "5": ["pa_KillWerewolfPairedFeedingWithHuman"] } },
+    { "name": "mount", "projects": ["HorseProject"], "frames": 150, "events": { "5": ["pa_HorseEnter"], "65": ["PairEnd"], "81": ["pa_HorseExit"], "141": ["PairEnd"] } },
+    { "name": "mount-swimming", "projects": ["HorseProject"], "frames": 150, "events": { "5": ["pa_HorseEnterSwim"], "65": ["PairEnd"], "81": ["pa_HorseExitSwim"], "141": ["PairEnd"] } },
+    { "name": "rider", "projects": ["DefaultMale", "DefaultFemale"], "frames": 150, "events": { "5": ["HorseEnter"], "81": ["HorseExit"] } }
+  ]
+}

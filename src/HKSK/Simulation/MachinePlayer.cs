@@ -101,6 +101,8 @@ public sealed class MachinePlayer
     private readonly Func<hkbClipGenerator, OffsetBinding>? offsetBinding;
     private readonly Skeleton? characterRig;
     private readonly SequenceService? sequences;
+    public SynchronizedService? Synchronized { get; }
+    public IEnumerable<SynchronizedClipPlayer> Participants => player.Participants;
     private readonly Variables variables;
     private readonly RagdollInput? ragdoll;
     public IEnumerable<MatchState> Matches => player.Matches;
@@ -189,7 +191,8 @@ public sealed class MachinePlayer
         Func<hkbFootIkControlsModifier, System.Numerics.Vector4>? footCloneScratch = null,
         LimbScene? limbScene = null, Func<hkbClipGenerator, OffsetBinding>? offsetBinding = null,
         Skeleton? characterRig = null, SequenceService? sequences = null,
-        Func<hkbEventsFromRangeModifier, RangeInputs>? rangeCloneScratch = null)
+        Func<hkbEventsFromRangeModifier, RangeInputs>? rangeCloneScratch = null,
+        SynchronizedService? synchronized = null)
     {
         this.links = links;
         events = new(queue, links?.Of(machine));
@@ -201,6 +204,7 @@ public sealed class MachinePlayer
         this.offsetBinding = offsetBinding;
         this.characterRig = characterRig;
         this.sequences = sequences;
+        Synchronized = synchronized;
         this.variables = variables;
         // AF1C20 clears the change byte in a new clone.
         if (!cloneModifiers)
@@ -403,7 +407,7 @@ public sealed class MachinePlayer
                     throw new NotSupportedException($"Shared active modifiers on {wrapper.m_name}.");
                 return modifiers;
             }, owner, modifierContext.Cloned ? modifierContext.Properties : null, links, offsetBinding,
-            characterRig ?? player?.Rig, sequences, inPlaceRates);
+            characterRig ?? player?.Rig, sequences, inPlaceRates, Synchronized, queue);
     }
 
     private MotionClip Resolve(hkbClipGenerator clip, Func<hkbClipGenerator, MotionClip> read)

@@ -291,10 +291,10 @@ def graph_steps(native, cues, frames, starts=None, loop=True, rate=1, markers=()
                 seconds=0, mode=0, fraction=0, sync=None, flags=None, capacity=3, reentry=0, tree=None,
                 modifiers=None, nested=None, direct=None, trims=None, enforced=None, ping_pong=None, overlays=None,
                 trace_modes=False, cycle=4, payloads=None, foot_writers=None, horizons=False, powered=None,
-                reference=None, sequence=None):
+                reference=None, sequence=None, participant=None):
     """65200 -> 58510. Direct clips or trees with up to six leaves."""
     edges = [(i, (i+1) % cycle, 1, 0, 0, -1, -1, -1, -1, -1) for i in range(4)]
-    if not seconds and not reference and not sequence and not (tree and tree.get("stayOnEntry")):
+    if not seconds and not reference and not sequence and not participant and not (tree and tree.get("stayOnEntry")):
         edges += [(1, 3, 21, 0, 0, -1, -1, -1, -1, -1)]
     tracks = Tracks(native, [IDENTITY]*(4 if overlays else 1))
     probe = None
@@ -484,10 +484,14 @@ def graph_steps(native, cues, frames, starts=None, loop=True, rate=1, markers=()
         states[1] = 0x13b710
         words, _ = bind_reals(put, graph, [states[1]], [[0x54]], 0x13f300)
         probe = SequenceJob(native, graph, tracks, states[1], sequence)
+    graph_nodes(native, graph, [states[0], SM], clips, starts, loop, sync or
+                [(duration, rate, list(enumerate(markers)))]*len(clips), cues, bool(seconds) and not participant)
+    if participant:
+        states = clips.copy()
+        probe = participant(graph, clips, tracks)
+        states[1] = probe.root
     for i, node in enumerate(states):
         put(0x138558 + 128*i, "Q", node)
-    graph_nodes(native, graph, [states[0], SM], clips, starts, loop, sync or
-                [(duration, rate, list(enumerate(markers)))]*len(clips), cues, bool(seconds))
     for index in (modifiers or {}).get("deltaClips", []):
         put(0x13e100+index*128+64, "B", 1)
     if trims:

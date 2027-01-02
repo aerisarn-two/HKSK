@@ -7,9 +7,153 @@ import sys
 
 from unicorn import UC_HOOK_CODE, UC_PROT_EXEC, UC_PROT_READ, x86_const as x
 from native_check import Native, PE, STACK, TLS
-from native_machine import HEAP, STUB, QUEUE, allocator, graph_nodes, effect_registry
+from native_machine import HEAP, STUB, QUEUE, allocator, graph_nodes, graph_steps, IndexedPoseJob, effect_registry
 from native_spline import relocate, spline_scope
 from native_tracks import Tracks, IDENTITY, CONTEXT, CHARACTER, REFERENCE, OUTPUT
+
+
+class ParticipantJob(IndexedPoseJob):
+    """Run the actual child generators and C41730 over the rebuilt graph."""
+    collect = clockless = True
+    methods = ["acquire", "retry", "release", "present", "marks", "prediction",
+               "setOffset", "leave", "enter", "interrupt"]
+
+    def __init__(self, fixture, row, graph, clips, tracks):
+        from native_tree import blender_node, selector_node
+        n, node, put = fixture.n, fixture.node, fixture.put
+        super().__init__(n, graph, tracks)
+        self.f = fixture
+        self.clips = clips
+        self.visits = []
+        at = n.base+0xbe1c00
+        self.visit_hook = n.u.hook_add(UC_HOOK_CODE, self.visit, begin=at, end=at)
+        self.clip = clips[1]
+        self.live = False
+        self.delay = row["delay"]
+        self.payloads = []
+        self.hooks = [n.u.hook_add(UC_HOOK_CODE, method, begin=n.base+rva, end=n.base+rva)
+                      for rva, method in ((0xaf2940, self.delivery), (0xbb11f0, self.destination))]
+        self.calls = []
+        self.stub = node+2048
+        scene, provider, data = node+512, node+1024, node+4096
+        self.root = group = node+0x2000 if row["layout"] else node
+        if row["layout"] == 1:
+            selector_node(n, group, [node, clips[3]])
+        elif row["layout"] == 2:
+            blender_node(n, group, [node, clips[3]], 0, [1, 1])
+            put(group+384+64, "f", .375)
+        put(graph+0x678, "Q", fixture.strings)
+        put(CHARACTER+0x22, "h", -1)
+        put(CHARACTER+0x140, "Q", node+0x3000)
+        put(node+0x30a8, "f", 1)
+        put(CHARACTER+0x180, "I", 1)
+        put(CHARACTER+0x158, "QI", data+512, 1)
+        put(data+512, "h", -1)
+        for i in range(len(clips)):
+            put(0x13e500+128*i+56, "QII", data+96*i, 2, 2)
+            for j in range(2):
+                put(data+96*i+48*j, "12f", i+j, *IDENTITY[1:])
+        put(node+0x28, "B", 1)
+        put(node+0x42, "B", 2)
+        put(node+0x50, "Q", self.clip)
+        put(node+0x64, "ffxBB", .125, .125, 1, row["root"])
+        put(node+0x128, "h", 1)
+        put(node+0x70, "Q", scene)
+        put(scene, "Q", scene+64)
+        put(provider, "Q", provider+64)
+        put(n.base+0x325bb90, "Q", provider)
+        n.u.mem_write(self.stub, b"\xc3"*len(self.methods))
+        for i in range(len(self.methods)):
+            obj, slot = (provider, i+1) if i < 3 else (scene, i)
+            put(obj+64+slot*8, "Q", self.stub+i)
+        self.service_hook = n.u.hook_add(UC_HOOK_CODE, self.service, begin=self.stub,
+                                        end=self.stub+len(self.methods)-1)
+        if row["mapped"]:
+            put(graph+0xb8, "Q", fixture.symbols(len(row["names"]), shift=0))
+        if row["annotations"]:
+            self.annotations(row, 0x13e580, 0x13e100-384+64)
+
+    def annotations(self, row, animation, slot):
+        f = self.f
+        n, put, track = f.n, f.put, f.node+0x4000
+        symbols = track+0x800
+        put(n.base+0x20bce00, "Q", STUB+64)
+        put(n.base+0x325a808, "Q", f.node+0x8000)
+        put(animation+40, "QII", track, 1, 1)
+        count = len(row["annotations"])
+        put(track, "QQII", track+32, track+64, count, count)
+        n.u.mem_write(track+32, b"root\0")
+        for i, tag in enumerate(row["annotations"]):
+            text = track+256+i*64
+            n.u.mem_write(text, tag["text"].encode("ascii")+b"\0")
+            put(track+64+i*16, "f4xQ", tag["time"], text)
+        ids = {s: i for i,s in enumerate(row["names"])}
+
+        def lookup(u, pc, length, unused):
+            text = bytes(u.mem_read(u.reg_read(x.UC_X86_REG_RDX), 128)).split(b"\0", 1)[0].decode("ascii")
+            u.reg_write(x.UC_X86_REG_EAX, ids.get(text, -1))
+
+        put(symbols, "Q", symbols+64)
+        put(symbols+72, "Q", symbols+128)
+        put(symbols+128, "B", 0xc3)
+        hook = n.u.hook_add(UC_HOOK_CODE, lookup, begin=symbols+128, end=symbols+128)
+        n.call(0xbbd0a0, slot, f.get(f.node+0x58, "Q")[0], symbols)
+        n.u.hook_del(hook)
+
+    def delivery(self, u, address, size, data):
+        payload, = self.f.get(u.reg_read(x.UC_X86_REG_R8)+8, "Q")
+        text = self.f.get(payload+16, "Q")[0] & ~1 if payload else None
+        self.payloads.append(bytes(u.mem_read(text, 64)).split(b"\0")[0].decode("ascii") if text else None)
+
+    def destination(self, u, address, size, data):
+        if self.delay:
+            output, = self.f.get(u.reg_read(x.UC_X86_REG_R9), "Q")
+            self.f.put(output+64, "36fQ", *IDENTITY*3, 3)
+
+    def service(self, u, pc, length, unused):
+        op = self.methods[pc-self.stub]
+        if op in ("acquire", "retry", "release") and not u.reg_read(x.UC_X86_REG_R9):
+            assert u.reg_read(x.UC_X86_REG_R8) != self.clip
+            u.reg_write(x.UC_X86_REG_EAX, 1)
+            return
+        if op != "setOffset":
+            self.calls.append(op)
+        if op in ("acquire", "retry"):
+            self.delay -= op == "retry"
+            self.f.put(self.clip+0x30, "Q", 8 if self.delay else 1)
+            u.reg_write(x.UC_X86_REG_EAX, int(not self.delay))
+            self.live = True
+        elif op == "release":
+            self.live = False
+        elif op in ("marks", "present"):
+            u.reg_write(x.UC_X86_REG_EAX, int(self.ready if op == "marks" else self.present))
+        elif op == "prediction":
+            u.reg_write(x.UC_X86_REG_XMM0, 0)
+
+    def leaf(self, u, address, size, data):
+        pass  # allow AE87D0 to sample each interleaved binding
+
+    def visit(self, u, address, size, data):
+        self.visits.append("clip"+str(self.clips.index(u.reg_read(x.UC_X86_REG_R9))))
+
+    def begin(self, ready, present):
+        self.ready, self.present = ready, present
+        self.calls.clear()
+        self.visits.clear()
+        self.payloads.clear()
+
+    def snapshot(self):
+        self.generate()
+        return dict(entries=self.visits.copy(), calls=self.calls.copy(), payloads=self.payloads.copy(),
+                    local=self.f.get(self.clip+0xf0, "f")[0] if self.live and not self.delay else None,
+                    output=list(self.f.get(self.output+80, "3i4x7i")), bone=list(self.f.get(self.output+176, "3i4x7i")))
+
+    def close(self):
+        self.native.u.hook_del(self.service_hook)
+        self.native.u.hook_del(self.visit_hook)
+        for hook in self.hooks:
+            self.native.u.hook_del(hook)
+        super().close()
 
 
 class Fixture:
@@ -264,6 +408,35 @@ class Fixture:
         assert counts["slots"]
         return counts
 
+    def graphs(self, rows):
+        counts = Counter()
+        for row in map(json.loads, rows):
+            self.reset(row["names"], row["prefix"])
+            frames = [(s["input"], s["delta"], s["ready"], s["present"]) for s in row["frames"]]
+            result = graph_steps(self.n, list(zip(row["times"], row["ids"], strict=True)), frames,
+                                 starts=[0]*4, loop=False, seconds=row["seconds"], mode=row["mode"], horizons=True,
+                                 participant=lambda *args: ParticipantJob(self, row, *args))
+            for i, (actual, step) in enumerate(zip(result["rows"], row["frames"], strict=True)):
+                deadline, controls = result["horizons"][i+1]
+                assert struct.pack("<f", deadline) == struct.pack("<f", step["deadline"]), (row["seed"], i, deadline, step["deadline"])
+                assert all(k != 1 for k, _, _ in controls)
+                observed = dict(state=actual[0], clocks=[dict(clip=f"clip{k}", local=v) for k,v in actual[2]],
+                                queued=actual[3], before=actual[4], after=actual[5], **actual[14])
+                observed["entries"] = [dict(clip=name, words=list(struct.unpack("<4i", struct.pack("<4f", *values))))
+                                       for name, values in zip(observed["entries"], actual[13], strict=True)]
+                for field, value in observed.items():
+                    assert value == step[field], (row["seed"], i, field, value, step[field])
+                counts["frames"] += 1
+                counts["live"] += observed["local"] is not None
+                counts["visits"] += len(actual[13])
+                counts["clocks"] += len(actual[2])
+                counts["events"] += len(actual[4])+len(actual[5])
+                counts["payloads"] += sum(p is not None for p in observed["payloads"])
+                counts.update(observed["calls"])
+            counts["schedules"] += 1
+        assert counts["schedules"]
+        return counts
+
     def players(self, rows):
         counts = Counter()
         n, node, put = self.n, self.node, self.put
@@ -463,5 +636,5 @@ class Fixture:
 if __name__ == "__main__":
     fixture = Fixture(Path(sys.argv[1]))
     run = {"--bindings": fixture.bindings, "--events": fixture.events, "--players": fixture.players,
-           "--slots": fixture.slots}
+           "--slots": fixture.slots, "--graphs": fixture.graphs}
     print(json.dumps(run[sys.argv[2] if len(sys.argv) > 2 else "--events"](sys.stdin)))

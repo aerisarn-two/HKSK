@@ -3,6 +3,7 @@ using HKFBX.Model;
 using HKSK.Model;
 using System.Numerics;
 using HKSK.Simulation;
+using HKSK.Engine;
 using HKX2;
 
 internal static class SynchronizedProbe
@@ -19,6 +20,153 @@ internal static class SynchronizedProbe
         public override float Prediction(float offset) { calls.Add("prediction"); return offset * .5f; }
         public override void Interrupted(SynchronizedClipPlayer actor) => calls.Add("interrupt");
         public override void Leave(SynchronizedClipPlayer actor) => calls.Add("leave");
+    }
+
+    internal static IEnumerable<object> Graphs()
+    {
+        var rig = new Skeleton { Name = "scene", Bones = [new Bone("root", -1, BoneTransform.Identity)] };
+        var names = Enumerable.Range(0, 100).Select(i => $"event{i}").ToArray();
+        names[5] = "NPCStart";
+        names[6] = "2_Start";
+        names[7] = "Start";
+        names[8] = "PairEnd";
+        names[9] = "NPCPairEnd";
+        names[10] = "2_PairEnd";
+        names[21] = "NPCNotice";
+        names[22] = "Notice";
+        int[] ids = [5, 6, 7, 8, 9, 10];
+        float[] times = [0, .0625f, .125f, .25f, .375f, .5f];
+        for (int seed = 0; seed < 288; seed++)
+        {
+            string? prefix = seed % 2 == 0 ? null : "2_";
+            bool mapped = (seed & 2) != 0, root = (seed & 4) != 0;
+            int layout = seed / 8 % 3, mode = seed / 24 % 3;
+            float seconds = mode == 0 ? 0 : .25f;
+            int exit = seed % 144 < 72 ? 12 : 3;
+            int delay = seed < 144 ? 0 : 2;
+            var annotations = (seed < 144 ? Array.Empty<string>() :
+                new[] { "NPCStart", "2_Start", "NPCPairEnd", "2_PairEnd", "NPCNPCStart.Sound", "2_2_Start.Sound" })
+                .Select((text, i) => new { time = times[i], text }).ToArray();
+            var clips = Enumerable.Range(0, 4).Select(i => new hkbClipGenerator { m_name = $"clip{i}" }).ToArray();
+            var node = new BSSynchronizedClipGenerator { m_name = "participant", m_pClipGenerator = clips[1],
+                m_SyncAnimPrefix = prefix!, m_fMarkErrorThreshold = .125f, m_bReorientSupportChar = true,
+                m_bApplyMotionFromRoot = root, m_fGetToMarkTime = .125f };
+            hkbGenerator group = layout switch
+            {
+                0 => node,
+                1 => new hkbManualSelectorGenerator { m_name = "select", m_generators = [node, clips[3]] },
+                _ => new hkbBlenderGenerator { m_name = "blend", m_indexOfSyncMasterChild = -1,
+                    m_children = [new() { m_generator = node, m_weight = .375f, m_worldFromModelWeight = 1 },
+                        new() { m_generator = clips[3], m_weight = 1, m_worldFromModelWeight = 1 }] }
+            };
+            var machine = new hkbStateMachine
+            {
+                m_syncVariableIndex = -1, m_returnToPreviousStateEventId = 11, m_randomTransitionEventId = -1,
+                m_transitionToNextHigherStateEventId = -1, m_transitionToNextLowerStateEventId = -1,
+                m_eventToSendWhenStateOrTransitionChanges = new() { m_id = 99 }, m_maxSimultaneousTransitions = 3,
+                m_states = Enumerable.Range(0, 4).Select(i => new hkbStateMachineStateInfo
+                {
+                    m_stateId = i, m_enable = true, m_generator = i == 1 ? group : clips[i],
+                    m_enterNotifyEvents = new() { m_events = [new() { m_id = 20+i }, new() { m_id = 40+i }] },
+                    m_exitNotifyEvents = new() { m_events = [new() { m_id = 30+i }, new() { m_id = 50+i }] },
+                    m_transitions = new() { m_transitions = [new() { m_toStateId = (i+1)%4, m_eventId = 1,
+                        m_transition = seconds == 0 ? null : new hkbBlendingTransitionEffect
+                            { m_duration = seconds, m_eventMode = (sbyte)(mode == 1 ? 2 : 3) } }] }
+                }).ToArray()
+            };
+            MotionClip Resolve(hkbClipGenerator saved)
+            {
+                int index = Array.IndexOf(clips, saved);
+                var key = BoneTransform.Identity with { Translation = new(index, 0, 0) };
+                var cues = ids.Select((id,i) => new Cue(names[id], times[i]));
+                if (index == 1) cues = cues.Concat(annotations.Select(a =>
+                    SynchronizedSlot.Resolve(a.time, a.text, prefix, name => Array.IndexOf(names, name)))
+                    .Where(t => t.EventId >= 0).Select(t => t.Cue(names[t.EventId]))).OrderBy(c => c.Time);
+                return new(saved.m_name, rig, new SampledAnimation { FrameCount = 2, FrameDuration = 1, Duration = 1,
+                    TrackCount = 1, Transforms = [key, key with { Translation = new(index+1, 0, 0) }] }, false,
+                    cues: cues);
+            }
+            List<string> calls = [];
+            var scene = new Scene(calls);
+            int retries = 0;
+            var service = new SynchronizedService(names, mapped, _ => new(Resolve(clips[1]), BoneTransform.Identity,
+                scene, new(() => { calls.Add("acquire"); return delay == 0; }, () => { calls.Add("retry"); return ++retries >= delay; },
+                    () => calls.Add("release"))))
+                { PendingOutput = _ => new(BoneTransform.Identity, BoneTransform.Identity, [BoneTransform.Identity]) };
+            var player = new MachinePlayer(machine, Variables.Empty, Resolve, s => Array.IndexOf(names, s),
+                characterRig: rig, synchronized: service);
+            List<object> frames = [];
+            for (int i = 0; i < exit+7; i++)
+            {
+                calls.Clear();
+                scene.Ready = i != 2 && i != 5;
+                scene.Present = i != 4;
+                int[] input = i == 1 || i == exit ? [1] : [];
+                float delta = i == 4 ? 0 : .0625f;
+                var step = player.Step(delta, input);
+                var participant = player.Participants.SingleOrDefault();
+                frames.Add(new { input, delta, scene.Ready, scene.Present, calls = calls.ToArray(),
+                    state = player.Runtime.Current.m_stateId, before = step.Before.Select(e => e.EventId),
+                    after = step.After.Select(e => e.EventId), payloads = step.Before.Concat(step.After).Select(e => e.Payload),
+                    step.Queued, local = participant?.Local,
+                    deadline = player.Deadline(),
+                    clocks = player.ActiveClocks.Select(c => new { c.Clip, c.Local }).ToArray(),
+                    entries = player.Collect(.025f).Select(c => new { c.Clip, words = ParticleProbe.Words(
+                        c.Motion.Rate, c.PoseWeight, c.Motion.Weight, c.Motion.LocalTime) }).ToArray(),
+                    bone = Raw(step.Pose.Local[0]), output = Raw(step.Pose.WorldFromIdentity!.Value) });
+            }
+            yield return new { seed, layout, seconds, mode = mode == 1 ? 2 : 3, names, ids, times, prefix, mapped, root,
+                delay, annotations, frames };
+        }
+    }
+
+    internal static IEnumerable<object> States(string meshes)
+    {
+        var cache = SkyrimCache.Load(meshes);
+        foreach (var entry in cache.AnimationData.Projects.Where(p => p.Block.HasAnimationCache))
+        {
+            var actor = cache.OpenActor(entry.Stem)!;
+            foreach (var file in actor.Graph.Files)
+            {
+                if (!file.File.All<BSSynchronizedClipGenerator>().Any()) continue;
+                string behavior = Path.GetFileName(file.File.Path);
+                var project = new SkyrimProject(actor, behavior);
+                foreach (var machine in file.File.All<hkbStateMachine>())
+                foreach (var state in machine.m_states)
+                {
+                    var generator = state.m_generator;
+                    while (generator is hkbModifierGenerator wrapper) generator = wrapper.m_generator;
+                    if (generator is not BSSynchronizedClipGenerator sync) continue;
+                    int steps = 0, crossings = 0, deliveries = 0;
+                    int? cacheIndex = null;
+                    string? error = null;
+                    try
+                    {
+                        var (player, _) = project.Machine(machine.m_name, [], [], 0, isolateStateGenerator: state.m_stateId,
+                            synchronizedSymbols: true, activation: GraphActivation.Skyrim);
+                        var manager = new GraphManager(new GraphBinding(player, project.Editor.Strings.m_eventNames.ToArray()));
+                        for (; steps < 30; steps++)
+                        {
+                            var frame = manager.Step(0, new GraphInput(new(1f/30, null, 0, Force: true)));
+                            var update = frame.Updates[0]!;
+                            var visit = player.Collect(.025f).Single();
+                            cacheIndex = project.Sources[visit.Clip].Binding.CacheIndex;
+                            if (player.Participants.Single().Node != sync || player.ActiveControls.Any() ||
+                                visit.Motion.LocalTime != player.Participants.Single().Local + .025f || update.Pose.Clocks.Length != 0)
+                                throw new InvalidDataException("Unexpected synchronized membership.");
+                            crossings += update.Pose.Crossings.Count;
+                            deliveries += frame.Deliveries.Length;
+                        }
+                    }
+                    catch (Exception ex) when (ex is NotSupportedException or InvalidDataException or FileNotFoundException)
+                    {
+                        error = ex.Message;
+                    }
+                    yield return new { project = actor.Name, behavior, machine = machine.m_name, id = state.m_stateId,
+                        generator = state.m_generator!.m_name, steps, crossings, deliveries, cacheIndex, error };
+                }
+            }
+        }
     }
 
     internal static IEnumerable<object> Players()

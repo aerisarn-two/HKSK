@@ -21,6 +21,28 @@ public class SynchronizedScene
 /// pending child state (user data 8); retry precedes the scene queries.</summary>
 public sealed record SynchronizedResource(Func<bool> Acquire, Func<bool> Retry, Action Release);
 
+public sealed record SynchronizedSource(MotionClip Clip, BoneTransform ModelMark,
+    SynchronizedScene? Scene = null, SynchronizedResource? Resource = null, float Scale = 1);
+
+/// <summary>One character's scene inputs. The event names use the machine
+/// FIFO namespace. Resolve is called on activation, not on graph discovery.</summary>
+public sealed class SynchronizedService(IReadOnlyList<string> names, bool hasSymbolMap,
+    Func<BSSynchronizedClipGenerator, SynchronizedSource> resolve)
+{
+    public BoneTransform Character { get; set; } = BoneTransform.Identity;
+    public float PredictionOffset { get; set; }
+    public Func<BSSynchronizedClipGenerator, GeneratorPose>? PendingOutput { get; init; }
+
+    internal SynchronizedClipPlayer Activate(BSSynchronizedClipGenerator node, Skeleton rig)
+    {
+        var source = resolve(node);
+        if (source.Clip.Rig != rig || source.Clip.Additive)
+            throw new NotSupportedException($"Expected a normal synchronized clip on {rig.Name}.");
+        return new(node, source.Clip, Character, source.ModelMark, names, hasSymbolMap,
+            source.Scene, source.Resource, source.Scale);
+    }
+}
+
 /// <summary>One activation of a BSSynchronizedClipGenerator, using a
 /// resolved private clip and the participant's character event table.</summary>
 public sealed class SynchronizedClipPlayer
@@ -44,6 +66,11 @@ public sealed class SynchronizedClipPlayer
     public bool AllInScene { get; private set; }
     public bool AllAtMarks { get; private set; }
     public float? Local => clock?.Local;
+
+    // C43A77 visits the private child directly, even though it doesn't
+    // have an active descriptor. BE1C31 adds the offset only with a control.
+    internal PlayingClip Collect(Func<MotionClip, CacheSampler?> cache, float offset, float pose, float motion) =>
+        new(clip.Name, pose, new(cache(clip), clock == null ? 0 : clock.Local + offset, rate, motion, clip.Mirrored));
 
     public SynchronizedClipPlayer(BSSynchronizedClipGenerator node, MotionClip child, BoneTransform character,
         BoneTransform startModel, IReadOnlyList<string> names, bool hasSymbolMap,
@@ -70,7 +97,11 @@ public sealed class SynchronizedClipPlayer
 
     // BB0C80: scene flags are queried independently even on refusal.
     // The local latch is evaluated last and never cleared during update.
-    public void Update(float delta, BoneTransform character, Queue<GraphEvent> queue)
+    public void Update(float delta, BoneTransform character, Queue<GraphEvent> queue) =>
+        Update(delta, character, queue, false, null);
+
+    internal void Update(float delta, BoneTransform character, Queue<GraphEvent> queue,
+        bool suppressed, List<Crossing>? trace)
     {
         if (retired) throw new InvalidOperationException("Retired synchronized participant.");
         if (!(delta >= 0 && float.IsFinite(delta))) throw new ArgumentOutOfRangeException(nameof(delta));
@@ -84,8 +115,13 @@ public sealed class SynchronizedClipPlayer
             rate = ClipClock.UpdateRate(rate);
             clock.Advance(delta, rate, crossings, scale);
             foreach (var cue in crossings)
-                if (events.Index(cue.Event) is int id && id >= 0)
-                    queue.Enqueue(new(id, cue.Payload) { PayloadSource = cue.PayloadSource });
+            {
+                trace?.Add(cue with { Suppressed = suppressed });
+                if (suppressed) continue;
+                int id = events.Index(cue.Event);
+                if (id < 0) throw new InvalidDataException($"Missing synchronized clip event: {cue.Event}");
+                queue.Enqueue(new(id, cue.Payload) { PayloadSource = cue.PayloadSource });
+            }
             events.Filter(queue, previous, hasSymbolMap);
         }
         if (Fraction < 1)
@@ -138,12 +174,18 @@ public sealed class SynchronizedClipPlayer
         for (int i = 0; i < clip.Rig.Count; i++)
         {
             if (clip.Rig.Bones[i].ParentIndex != -1) continue;
+            if (i >= pose.Local.Length || !pose.Has(i) && clock != null)
+                throw new NotSupportedException("Synchronized root motion requires an initialized root local.");
             var world = RagdollMapper.Compose(End, pose.Local[i]);
             pose.Local[i] = BoneTransform.Identity;
             return pose with { World = world };
         }
         return pose;
     }
+
+    // A normal child publishes character * extracted motion. Approach,
+    // applied root and pending tracks already have an absolute world.
+    internal bool AbsoluteWorld => clock == null || AllInScene && !AtMark || Node.m_bApplyMotionFromRoot;
 
     private BoneTransform Interpolate()
     {

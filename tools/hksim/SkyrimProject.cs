@@ -144,7 +144,9 @@ internal sealed class SkyrimProject
         bool passThroughSpeed = false, RagdollInput? ragdoll = null, Func<FootRay, FootRayHit?>? castFootRay = null,
         int? isolateStateGenerator = null, GraphActivation activation = GraphActivation.Havok,
         float[]? footCloneScratch = null, LimbScene? limbScene = null, SequenceService? sequences = null,
-        TransitionEvents? defaultEvents = null, RangeInputs? rangeCloneScratch = null)
+        TransitionEvents? defaultEvents = null, RangeInputs? rangeCloneScratch = null,
+        bool? synchronizedSymbols = null, Func<BSSynchronizedClipGenerator, SynchronizedScene?>? scene = null,
+        BoneTransform? characterWorld = null)
     {
         var machine = name == null ? graph.Graph.m_rootGenerator as hkbStateMachine ??
             throw new NotSupportedException("Expected a root state machine.") :
@@ -178,7 +180,7 @@ internal sealed class SkyrimProject
             : passThroughSpeed ? new() : null;
         int? bones = ragdoll?.Mapper.TargetCount;
         int[]? bodyMap = null;
-        bool listeners = nodes.Any(n => n is BSRagdollContactListenerModifier);
+        bool listeners = links?.HasContactListeners ?? nodes.Any(n => n is BSRagdollContactListenerModifier);
         if (listeners || bones == null && nodes.Any(n => n is hkbKeyframeBonesModifier or hkbRigidBodyRagdollControlsModifier
                 or hkbPoweredRagdollControlsModifier))
         {
@@ -212,7 +214,8 @@ internal sealed class SkyrimProject
             castFootRay: castFootRay, footAxes: FootAxes.FromCharacter(character.Data), links: links,
             modelUp: new(upAxis.X, upAxis.Y, upAxis.Z), activation: activation,
             footCloneScratch: footCloneScratch == null ? null : _ => new(footCloneScratch), limbScene: limbScene,
-            characterRig: Rig, sequences: sequences,
+            characterRig: Rig, sequences: sequences, synchronized: synchronizedSymbols is bool mapped ?
+                Synchronize(mapped, clips, scene, characterWorld) : null,
             rangeCloneScratch: rangeCloneScratch is { } scratch ? _ => scratch : null), variables);
     }
 
@@ -310,7 +313,31 @@ internal sealed class SkyrimProject
     public MotionClip Read(string name, bool liveInputs = false) =>
         Read(nodes.OfType<hkbClipGenerator>().Single(c => c.m_name == name), liveInputs);
 
-    private MotionClip Read(hkbClipGenerator g, bool liveInputs)
+    private SynchronizedService Synchronize(bool mapped, Dictionary<string, MotionClip> clips,
+        Func<BSSynchronizedClipGenerator, SynchronizedScene?>? scene = null,
+        BoneTransform? characterWorld = null)
+    {
+        Dictionary<BSSynchronizedClipGenerator, (MotionClip Clip, BoneTransform Mark)> bindings =
+            new(ReferenceEqualityComparer.Instance);
+        SynchronizedSource ResolvePrivate(BSSynchronizedClipGenerator node)
+        {
+            if (!bindings.TryGetValue(node, out var saved))
+            {
+                if (node.m_pClipGenerator is not hkbClipGenerator child || node.m_sAnimationBindingIndex != -1)
+                    throw new NotSupportedException($"Expected an unlinked synchronized node: {node.m_name}.");
+                var slot = new SynchronizedSlot(Rig, node.m_SyncAnimPrefix);
+                var clip = Read(child, false, slot);
+                saved = (clip, slot.Binding!.StartMark(clip.Spline!));
+                clips.Add(clip.Name, clip);
+                bindings.Add(node, saved);
+            }
+            return new(saved.Clip, saved.Mark, scene?.Invoke(node));
+        }
+        return new(links?.EventNames ?? graph.Strings.m_eventNames.ToArray(), mapped, ResolvePrivate)
+            { Character = characterWorld ?? BoneTransform.Identity };
+    }
+
+    private MotionClip Read(hkbClipGenerator g, bool liveInputs, SynchronizedSlot? slot = null)
     {
         var owner = links?.Owner(g) ?? graph.Graph;
         var data = owner.m_data ?? throw new InvalidDataException($"Missing graph data on {g.m_name}.");
@@ -346,6 +373,11 @@ internal sealed class SkyrimProject
         if (hint == 1) Additive.Add(name);
         else if (hint != 0) throw new NotSupportedException($"Unsupported blend hint {hint} on {name}.");
         MovementBinding binding = new(-1, -1, null);
+        if (slot != null)
+        {
+            if (spline == null) throw new NotSupportedException($"Expected a synchronized spline on {name}.");
+            slot.Attach(spline, events.IndexOf);
+        }
         if (animationData != null)
         {
             // The agent looks up the clip name, even if the animation path points elsewhere.
@@ -360,7 +392,7 @@ internal sealed class SkyrimProject
         var annotations = animation != null ? animation.Annotations.SelectMany(a => a.Events) :
             spline!.m_animation!.m_annotationTracks.SelectMany(a => a.m_annotations)
                 .Select(a => new AnimationEvent(a.m_time, a.m_text ?? ""));
-        foreach (var (t, syncTime) in ClipTriggers.ResolveAnnotations(g, duration,
+        foreach (var (t, syncTime) in slot?.Triggers(g) ?? ClipTriggers.ResolveAnnotations(g, duration,
                      annotations.Select(a => (a.Time, a.Text)), events.IndexOf))
         {
             string tag = events[t.EventId];
@@ -374,7 +406,8 @@ internal sealed class SkyrimProject
         var markers = points.OrderBy(p => p.Time);
         var clip = spline != null
             ? MotionClip.FromSpline(name, Rig, spline, g.m_mode == 1, cropped ? 0 : start, speed, markers, cues,
-                cache, reference, movement.ToFbx(), fillMissing: (g.m_flags & 8) != 0, enforcedDuration: g.m_enforcedDuration)
+                cache, reference, movement.ToFbx(), fillMissing: (g.m_flags & 8) != 0, enforcedDuration: g.m_enforcedDuration,
+                synchronized: slot?.Binding)
             : new MotionClip(name, Rig, animation! with { RootMotion = movement.ToFbx() }, g.m_mode == 1,
                 cropped ? 0 : start, speed, markers, cues, cache, reference, g.m_enforcedDuration,
                 fillMissing: (g.m_flags & 8) != 0, additive: hint == 1);

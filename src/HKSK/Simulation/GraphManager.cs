@@ -63,7 +63,8 @@ public sealed class GraphManager
         if (drivers.Distinct().Count() != drivers.Length)
             throw new ArgumentException("Each character needs its own foot driver.");
         this.graphs = graphs.ToArray();
-        cadence = graphs.Select(g => new GraphCadence(BoneTransform.Identity, g.Player.BoneCount, [.. g.BoneLevels])).ToArray();
+        cadence = graphs.Select(g => new GraphCadence(g.Player.Synchronized?.Character ?? BoneTransform.Identity,
+            g.Player.BoneCount, [.. g.BoneLevels])).ToArray();
         ragdolls = cadence.Select((clock, i) => new RagdollGraph(i, clock)).ToArray();
     }
 
@@ -181,6 +182,9 @@ public sealed class GraphManager
         for (int i = 0; i < graphs.Length; i++)
             if (graphs[i].SceneFeet != null && inputs[i].Frame.SceneFootEnabled == null)
                 throw new ArgumentException("Supply the global foot switch for each attached scene driver.");
+        for (int i = 0; i < graphs.Length; i++)
+            if (graphs[i].Player.Synchronized is { } service)
+                service.Character = inputs[i].Character ?? cadence[i].Character;
         foreach (var binding in graphs)
         {
             var words = binding.Player.GraphWords;
@@ -231,6 +235,7 @@ public sealed class GraphManager
             }
             publications[i] = cadence[i].Publish(plans[i], generated, character,
                 updates[i]?.FinalFootTrack, graphs[i].SceneFeet, updates[i]?.FinalDrives);
+            if (graphs[i].Player.Synchronized is { } service) service.Character = cadence[i].Character;
             if (publications[i].Output is { } output) inputs[i].TransformSink?.Invoke(output.World);
         }
         return new(updates, deliveries.ToArray(), publications) { MovementVisits = visits.ToArray() };
