@@ -1457,6 +1457,34 @@ equal to or longer than the pending range on 167, 118 and 54 admissions
 respectively, with 2,540 rows admitted from the tail. Another 143 gaps
 persisted across a held update.
 
+### Mesh particles with linked scene children
+
+```sh
+dotnet "$sim" --sample-particle-children | python3 tools/hksim/native_particles.py "$exe" --children
+```
+
+`NiMeshPSysData` assigns a scene child to each row, independently
+of the choice of emitter. `SequenceMeshParticles.Reveal` clears the
+pending children's cull bit (`FA3690`). `Update` writes position,
+absolute size times radius and, only with both arrays present, an
+axis-angle rotation using the supplied axis as-is. `FA1BE0` invokes
+each child's downward pass immediately with particle **age**, controller
+flag 1 and no inherited cull.
+
+`FA8580` seeds its sphere from child zero, then merges child world
+bounds in the selected residue class, with stride limited by groups
+of twenty. A zero result falls back to the signed size-radius product.
+It writes the child **node** sphere. `FA84B3` still copies the separate
+data sphere into the particle system. An empty pass clears the data
+sphere and resets the cursor without clearing the node sphere.
+
+Twenty supplied child schedules matched 300 passes (40 empty) and
+10,280 actual BSTriShape downward calls, including 2,570 axis-angle
+updates. The node and system spheres differed in all 300 passes.
+Slots, active rows, parent transforms and model bounds were supplied.
+This tests linked children separately from cloning, pool management
+and removal of mesh instances.
+
 ### Sequence linking and object examples
 
 The manager links sequences in storage order (`F4F46B`). `F501F0`

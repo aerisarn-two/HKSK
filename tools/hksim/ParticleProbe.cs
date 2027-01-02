@@ -7,6 +7,48 @@ internal static class ParticleProbe
 {
     internal static int[] Words(params float[] values) => Array.ConvertAll(values, BitConverter.SingleToInt32Bits);
 
+    internal static IEnumerable<object> MeshChildren()
+    {
+        const ushort capacity = 83;
+        SceneLocal initial = new(Matrix4x4.CreateRotationX(.17f), 1);
+        SequenceBound node = new(new(1, -3, 5), 4), data = new(new(4, 1, 0), 2);
+        foreach (short skip in new short[] { -1, 0, 1, 3, 7 })
+        for (int mode = 0; mode < 4; mode++)
+        {
+            bool angles = (mode & 1) != 0, axes = (mode & 2) != 0;
+            var mesh = new SequenceMeshParticles(capacity, skip, node, data);
+            var children = Enumerable.Range(0, capacity).Select(_ => new SequenceMeshParticleChild(initial,
+                new(SequenceObjectFlags.AppCulled | SequenceObjectFlags.UpdateTransform))).ToArray();
+            List<object> frames = [];
+            foreach (int count in new[] { 1, 19, 20, 40, 60, 83, 80, 83, 21, 2, 0, 1, 41, 63, 0 })
+            {
+                int frame = frames.Count;
+                SceneLocal parent = new(Matrix4x4.CreateRotationY(frame * .31f), .71f + .01f * frame);
+                var active = new SequenceParticle[count];
+                SequenceBound model = new(new(.3f, -.2f, .8f), count == 1 ? 0 : .28f);
+                for (int j = 0; j < count; j++)
+                    active[j] = new(j, new(j * .17f, frame * -.5f, (j+frame)%9), default, .02f * (j-frame),
+                        2, 0, null, j % 3 == 0 ? -.8f : .52f, .9f + j * .01f, null,
+                        angles ? new(.41f * (j-frame), 0) : null, axes ? new(.29f, -.34f, j * .021f) : null);
+                SequenceMeshParticles.Reveal(new ReadOnlySpan<SequenceMeshParticleChild?>(children, 0, count));
+                List<object> outputs = [];
+                SequenceMeshParticles.Update(active, children, (child, age, flags) =>
+                {
+                    var world = SequenceWorld.Compose(parent, child.Local);
+                    child.WorldBound = child.WorldBound.Geometry(world, model, child.Visibility);
+                    outputs.Add(new { local = Raw(child.Local), world = Raw(world), age, flags = (uint)flags,
+                        visible = child.Visibility.Visible, sphere = NifBounds.Raw(child.WorldBound) });
+                });
+                var system = mesh.UpdateBound(active, children);
+                frames.Add(new { parent = Raw(parent), model = NifBounds.Raw(model), rows = active.Select(Record), outputs,
+                    mesh.Cursor, mesh.UpdateSkip, history = mesh.History.ToArray().Select(NifBounds.Raw),
+                    system = NifBounds.Raw(system), data = NifBounds.Raw(mesh.DataBound), node = NifBounds.Raw(mesh.NodeBound) });
+            }
+            yield return new { capacity, skip, angles, axes, initial = Raw(initial), node = NifBounds.Raw(node),
+                data = NifBounds.Raw(data), frames };
+        }
+    }
+
     internal static IEnumerable<object> MeshSamples()
     {
         var rng = new Random(0x3920);

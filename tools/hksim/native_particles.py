@@ -973,6 +973,104 @@ class Life:
         counts["shortCircuits"] += step["published"] and len(self.calls) < len(self.nodes)
 
 
+def mesh_children(exe, rows):
+    """Linked NiMeshPSysData slots, with real BSTriShape downward passes."""
+    from native_nif_float import fixture, prepare
+    pe = PE(exe)
+    n, _ = fixture(exe, True, True)
+    prepare(n, pe)
+    map_particles(n, pe)
+    map_life(n, pe)
+    base, u, put = n.base, n.u, n.movement.put
+    table = pe.rtti_vftables("NiMeshPSysData")[0]
+    update = pe.rtti_vftables("NiPSysMeshUpdateModifier")[0]
+    shape = pe.rtti_vftables("BSTriShape")[0]
+    assert pe.qword(table+42*8) == base+0xfa3690 and pe.qword(table+16) == base+0xfa4070
+    assert pe.qword(update+37*8) == base+0xfa1be0
+    assert pe.qword(shape+44*8) == base+0xefc6e0
+    page = base+0xfa4000
+    if not any(a <= page <= b for a, b, _ in u.mem_regions()):
+        u.mem_map(page, 4096, UC_PROT_READ | UC_PROT_EXEC)
+        off = pe.va2off(page)
+        u.mem_write(page, pe.d[off:off+4096])
+    arena = 0x1900000
+    u.mem_map(arena, 0x20000)
+    obj, node, data, bound, mod = (arena+i*512 for i in range(5))
+    links, pos, info, radius, size, angles, axes, children = (arena+i*4096 for i in range(1, 9))
+    put(base+0xcde6a0, "B", 0xc3)
+    counts = Counter()
+    calls = []
+
+    def visit(uc, pc, length, unused):
+        context = uc.reg_read(x.UC_X86_REG_RDX)
+        assert uc.reg_read(x.UC_X86_REG_R8D) == 0
+        calls.append((uc.reg_read(x.UC_X86_REG_RCX), bytes(uc.mem_read(context, 8))))
+
+    u.hook_add(UC_HOOK_CODE, visit, begin=base+0xefc6e0, end=base+0xefc6e0)
+    for row in map(json.loads, rows):
+        counts["schedules"] += 1
+        capacity = row["capacity"]
+        assert capacity <= 128
+        u.mem_write(arena, bytes(0x20000))
+        put(data, "Q10xH4i", table, capacity, *row["data"])
+        put(data+0x30, "Q8x4Q", pos, radius, size, angles if row["angles"] else 0, axes if row["axes"] else 0)
+        put(data+0x90, "Q16xQ", info, node)
+        put(node+0xe4, "4i", *row["node"])
+        put(node+0x118, "Q", links)
+        put(bound, "Q24xQ", base+MODIFIERS["BoundUpdate"][1], obj)
+        put(mod, "Q24xQ", update, obj)
+        n.call(0xfa8f20, bound, row["skip"] & 0xffff)
+        for i in range(capacity):
+            child = children+512*i
+            put(links+8*i, "Q", child)
+            put(child, "Q", shape)
+            put(child+48, "Q", node)
+            put(child+0x48, "13i", *row["initial"])
+            put(child+0xf4, "I", 3)
+        for frame, step in enumerate(row["frames"]):
+            key = row["skip"], row["angles"], row["axes"], frame
+            count = len(step["rows"])
+            put(node+0x7c, "13i", *step["parent"])
+            put(data+0x7c, "H", 0)
+            put(data+0xa0, "HH", count, 0)
+            for i, p in enumerate(step["rows"]):
+                put(children+512*i+0x110, "4i", *step["model"])
+                put(pos+12*i, "3i", *p["position"])
+                put(info+32*i, "6i", *p["info"])
+                put(size+4*i, "f", p["size"])
+                put(radius+4*i, "i", p["radius"])
+                if row["angles"]:
+                    put(angles+4*i, "i", p["spin"][0])
+                if row["axes"]:
+                    put(axes+12*i, "3i", *p["axis"])
+            n.call(0xfa3690, data)
+            calls.clear()
+            n.call(0xfa1be0, mod, r8=data, r9=pos, limit=500000)
+            assert len(calls) == count == len(step["outputs"])
+            for i, output in enumerate(step["outputs"]):
+                child = children+i*512
+                assert calls[i] == (child, struct.pack("<fI", output["age"], output["flags"])), (key, i)
+                assert bool(u.mem_read(child+0xf4, 1)[0] & 1) != output["visible"]
+                for field, offset in (("local", 0x48), ("world", 0x7c), ("sphere", 0xe4)):
+                    words = output[field]
+                    actual = list(struct.unpack(f"<{len(words)}i", u.mem_read(child+offset, len(words)*4)))
+                    assert actual == words, (key, i, field, actual, words)
+                counts["children"] += 1
+                counts["axisAngle"] += row["angles"] and row["axes"]
+            n.call(0xfa80d0, bound, r8=data, r9=pos, limit=200000)
+            skip, cursor, cache = struct.unpack("<hH4xQ", u.mem_read(bound+48, 16))
+            assert (skip, cursor) == (step["updateSkip"], step["cursor"]), key
+            for i, sphere in enumerate(step["history"]):
+                assert u.mem_read(cache+16*i, 16) == struct.pack("<4i", *sphere), (key, "cache", i)
+            for ptr, field in ((obj+0x110, "system"), (data+0x14, "data"), (node+0xe4, "node")):
+                assert u.mem_read(ptr, 16) == struct.pack("<4i", *step[field]), (key, field)
+            counts["frames"] += 1
+            counts["differentSpheres"] += step["system"] != step["node"]
+            counts["empty"] += count == 0
+    assert counts["children"]
+    print(json.dumps(counts))
+
+
 def mesh_samples(exe, rows):
     from native_nif_float import fixture, prepare
     pe = PE(exe)
@@ -1149,6 +1247,8 @@ if __name__ == "__main__":
         appearance(Path(sys.argv[1]), sys.stdin)
     elif sys.argv[2:] == ["--mesh"]:
         mesh_samples(Path(sys.argv[1]), sys.stdin)
+    elif sys.argv[2:] == ["--children"]:
+        mesh_children(Path(sys.argv[1]), sys.stdin)
     elif sys.argv[2:] == ["--scene-random"]:
         scene_random(Path(sys.argv[1]), sys.stdin)
     else:
