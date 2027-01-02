@@ -598,14 +598,15 @@ public sealed partial class BlenderPlayer
     }
 
     public static BlenderPlayer FromGenerator(hkbGenerator root, Variables variables,
-        Func<hkbClipGenerator, MotionClip> resolve, RagdollInput? ragdoll = null, Properties? properties = null) =>
-        FromState(root, variables, resolve, ragdoll, null, null, properties: properties);
+        Func<hkbClipGenerator, MotionClip> resolve, RagdollInput? ragdoll = null, Properties? properties = null,
+        Func<hkbClipGenerator, OffsetBinding>? offsetBinding = null) =>
+        FromState(root, variables, resolve, ragdoll, null, null, properties: properties, offsetBinding: offsetBinding);
 
     internal static BlenderPlayer FromState(hkbGenerator root, Variables variables,
         Func<hkbClipGenerator, MotionClip> resolve, RagdollInput? ragdoll,
         NestedMachine.Factory? create, int? entry,
         Func<hkbModifierGenerator, Skeleton, StateModifiers>? modifiers = null, MotionPlayer? owner = null,
-        Properties? properties = null, BehaviorLinks? links = null)
+        Properties? properties = null, BehaviorLinks? links = null, Func<hkbClipGenerator, OffsetBinding>? offsetBinding = null)
     {
         if (!IsTree(root))
             throw new NotSupportedException($"Unsupported live tree root: {root.m_name}.");
@@ -681,7 +682,9 @@ public sealed partial class BlenderPlayer
                 var adjustment = new Branch(--group, offset.m_name, 0, 0, 0, 0,
                     new(0, offset.m_fOffsetVariable, [1], [1]), inputs)
                 {
-                    CreateOffset = () => new(resolve(asset), offset.m_fOffsetRangeStart, offset.m_fOffsetRangeEnd),
+                    CreateOffset = () => offsetBinding == null
+                        ? new(resolve(asset), offset.m_fOffsetRangeStart, offset.m_fOffsetRangeEnd)
+                        : new(offsetBinding(asset), offset.m_fOffsetRangeStart, offset.m_fOffsetRangeEnd),
                     Children = [Visit(offset.m_pDefaultGenerator, inputs, 0, controls)]
                 };
                 controls.Add(offset, adjustment);
@@ -1514,6 +1517,7 @@ public sealed partial class BlenderPlayer
         foreach (var node in active)
         {
             shared.Reset(node, activation);
+            if (node is Branch { Mirror: null } branch) branch.Offset?.Deactivate();
             node.Active = false;
         }
         var old = active;
@@ -1566,6 +1570,7 @@ public sealed partial class BlenderPlayer
     private void Retire(Node node, List<BlenderOperation> order, SharedLeaves? shared)
     {
         node.Copy(order);
+        if (node is Branch { Mirror: null } branch) branch.Offset?.Deactivate();
         if (node.Modifiers is { } group)
         {
             if (node.Mirror == null)

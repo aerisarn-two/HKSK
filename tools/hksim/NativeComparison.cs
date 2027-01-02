@@ -16261,6 +16261,7 @@ internal static class NativeComparison
         if (stock) VerifySpeed(speed.GetProperty("stock"), "63823 stock speed");
         if (stock)
         {
+            StockOffsets(data.GetProperty("stockOffsets"), Check);
             var cache = HKSK.Cache.AnimationDataFile.Parse(archive.GetProperty("cache").Deserialize<string[]>()!);
             foreach (var table in archive.GetProperty("projects").EnumerateArray())
             {
@@ -16562,8 +16563,62 @@ internal static class NativeComparison
         Console.WriteLine($"PE {data.GetProperty("sha256")}");
         foreach (var (key, stat) in stats)
             Console.WriteLine($"{key}: {stat.Count} comparisons, peak error {stat.Peak:G6}");
-        return stats.Count == (stock ? 1321 : 1299) && stats.All(s => s.Value.Count > 0 &&
+        return stats.Count == (stock ? 1322 : 1299) && stats.All(s => s.Value.Count > 0 &&
             s.Value.Peak < (s.Key == "composed clocks" ? 1e-5 : 2e-6)) ? 0 : 1;
+    }
+
+    private static void StockOffsets(JsonElement cases, Action<string, double, double, double> check)
+    {
+        var rig = new Skeleton { Name = "offsets", Bones = Enumerable.Range(0, 80)
+            .Select(i => new Bone(i.ToString(), i-1, BoneTransform.Identity)).ToArray() };
+        foreach (var test in cases.EnumerateArray())
+        {
+            var root = (hkRootLevelContainer)Util.ReadHKX(test.GetProperty("asset").GetBytesFromBase64());
+            var binding = root.m_namedVariants.Select(v => v.m_variant).OfType<hkaAnimationContainer>()
+                .SelectMany(c => c.m_bindings).Single();
+            var clip = MotionClip.FromSpline(test.GetProperty("name").GetString()!, rig, binding);
+            var source = test.GetProperty("source").EnumerateArray().Select(Read).ToArray();
+            var basis = Enumerable.Repeat(BoneTransform.Identity, rig.Count).ToArray();
+            var bones = test.GetProperty("bones").Deserialize<int[]>()!;
+            for (int i = 0; i < bones.Length; i++) basis[bones[i]] = source[i+2];
+            var bounds = test.GetProperty("bounds");
+            List<string> calls = [];
+            bool available = false, admitted = false;
+            var service = new OffsetBinding(() => { calls.Add("lookup"); return available ? clip : null; },
+                () => { calls.Add("acquire"); return admitted; },
+                () => calls.Add("release"), () => calls.Add("warning"));
+            var offset = new OffsetAnimation(service, bounds[0].GetSingle(), bounds[1].GetSingle());
+            foreach (var row in test.GetProperty("rows").EnumerateArray())
+            {
+                calls.Clear();
+                available = row.GetProperty("available").GetBoolean();
+                admitted = row.GetProperty("admitted").GetBoolean();
+                offset.Update(row.GetProperty("value").GetSingle());
+                if ((int)offset.State != row.GetProperty("state").GetInt32() ||
+                    offset.Percentage != row.GetProperty("percentage").GetSingle() ||
+                    offset.Frame != row.GetProperty("frame").GetInt32() ||
+                    offset.Ready != (row.GetProperty("ready").GetInt32() != 0) ||
+                    offset.Empty != (row.GetProperty("empty").GetInt32() != 0) ||
+                    !offset.BoneIndices.SequenceEqual(row.GetProperty("indices").Deserialize<int[]>()!))
+                    throw new InvalidDataException($"Offset cache on {clip.Name} at {offset.Percentage}, frame {offset.Frame}: {row}");
+                int invalid = row.GetProperty("invalid").GetInt32();
+                var valid = Enumerable.Range(0, rig.Count).Select(i => i != invalid).ToArray();
+                var pose = offset.Generate(new(source[0], source[1], basis.ToArray(), Valid: valid.ToArray()));
+                if (pose.World != source[0] || pose.Extracted != source[1] || !valid.SequenceEqual(pose.Valid!))
+                    throw new InvalidDataException($"Changed default tracks on {clip.Name}.");
+                var expected = basis.ToArray();
+                foreach (var entry in row.GetProperty("changed").EnumerateArray()) expected[entry[0].GetInt32()] = Read(entry[1]);
+                for (int i = 0; i < expected.Length; i++)
+                {
+                    if (pose.Local[i] != expected[i])
+                        throw new InvalidDataException($"{clip.Name} frame {offset.Frame}, bone {i}: {pose.Local[i]} vs {expected[i]}.");
+                    check("BB4C80 stock offset", pose.Local[i].Translation.X, expected[i].Translation.X, 0);
+                }
+                if (row.GetProperty("last").GetBoolean()) offset.Deactivate();
+                if (!calls.SequenceEqual(row.GetProperty("calls").Deserialize<string[]>()!))
+                    throw new InvalidDataException($"Offset calls on {clip.Name}: {string.Join(',', calls)} vs {row.GetProperty("calls")}.");
+            }
+        }
     }
 
     private static LegFeedback Leg(JsonElement a) => new(new(a[0].GetSingle(), a[1].GetSingle(),

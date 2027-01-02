@@ -1,5 +1,6 @@
 """AE sampleTracks against the original spline blocks, including float tracks."""
 import base64
+from contextlib import contextmanager
 import json
 import struct
 
@@ -168,9 +169,10 @@ def wolf(native, assets, stream):
                             allow_nan=False).encode()+b"\n")
 
 
-def samples(native, archive, stream):
+@contextmanager
+def spline_scope(native):
     u, base = native.u, native.base
-    arena, out, floats, data = 0x1000000, 0x1004000, 0x1008000, 0x1010000
+    arena = 0x1000000
     gs = u.reg_read(x.UC_X86_REG_GS_BASE)
     u.mem_map(arena, 0x110000)
     u.mem_map(base + 0x3272000, 4096)
@@ -179,10 +181,22 @@ def samples(native, archive, stream):
     u.reg_write(x.UC_X86_REG_GS_BASE, arena)
     u.mem_write(arena + 0x58, struct.pack("<QQ", arena + 0x60, arena))
     u.mem_write(base + 0x3272f84, bytes(u.mem_read(base + 0x1a162c8, 4)))
+    try:
+        yield
+    finally:
+        u.reg_write(x.UC_X86_REG_GS_BASE, gs)
+        u.mem_unmap(base + 0x369a000, 4096)
+        u.mem_unmap(base + 0x3272000, 4096)
+        u.mem_unmap(arena, 0x110000)
+
+
+def samples(native, archive, stream):
+    u, base = native.u, native.base
+    out, floats, data = 0x1004000, 0x1008000, 0x1010000
     count = 0
     assets = {"flight": {}, "staff": {}, "sabrecat": {}, "twohand": {}, "right": {}, "attack": {}, "goat": {}, "switch": {}}
     human_masks, spider_mask = {}, {}
-    try:
+    with spline_scope(native):
         with archive.open("rb") as source:
             for name, entry in list(members(source)):
                 if not name.endswith(".hkx"):
@@ -299,8 +313,3 @@ def samples(native, archive, stream):
         native_attack.samples(native, assets["attack"], stream)
         import native_goat
         native_goat.samples(native, assets["goat"], stream)
-    finally:
-        u.reg_write(x.UC_X86_REG_GS_BASE, gs)
-        u.mem_unmap(base + 0x369a000, 4096)
-        u.mem_unmap(base + 0x3272000, 4096)
-        u.mem_unmap(arena, 0x110000)

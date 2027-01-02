@@ -276,6 +276,26 @@ transitions in **48 runs covering all 43 projects** (8,333 frames,
 12,817 clocks, 534 queued deliveries). These are graph inputs with
 supplied equipment variables, not actor inventory or action selection.
 
+[Stock offset probes](cases/stock-offsets.json) deliberately select the
+third-person path in all three character graphs. `weapAdj` (word 59)
+feeds `WeaponAdjustment_OffsetAnimationGen.fOffsetVariable`. The male
+and female assets are additive; the first-person file is normal. In
+the latter case `BB513A` marks the output empty and `BB5146` reports
+the binding. The base pose still plays. The private asset never adds
+an active clock or a movement request.
+
+`MachinePlayer` and `BlenderPlayer.FromGenerator` accept an optional
+`offsetBinding` factory. `OffsetBinding.Acquire` can refuse on activation;
+the generator passes through the base pose and retries on update. Once
+accepted, `Lookup` may still return null. `Release` runs on retirement
+only after acquisition. `NonAdditive` exposes the diagnostic branch.
+With no factory the normal clip resolver supplies a resident asset.
+`BB4940` clears both array sizes and readiness but keeps the cached
+frame. An in-place `OffsetAnimation` reactivated in the same interval
+therefore waits for a new lower key, even if the old sample was nonempty.
+A fresh graph clone starts at −1 (`BB53D9`). Zero, negative and
+one-epsilon ranges select zero percent.
+
 | Scope | Evidence | What a pass does not establish |
 |---|---|---|
 | Assets and caches | Packfile round trips, stock spline and movement sampling | Activation of a reachable branch |
@@ -5733,6 +5753,7 @@ in memory for comparisons that use several groups together.
 | 59952 `B1B9C0` → 60076 `B29C00` → 58448 `AD7280` | Pose fade: smooth `3t²−2t³`, linear `t`, linear-to-smooth `t+t²−t³`, smooth-to-linear `2t²−t³`. |
 | `B29D68`, `C444EE` | [Transition flags](native_tracks.py): all eight bit combinations, four curves and four prediction offsets. 128 generated outputs with exact track 0 and 256 playing entries, using supplied sampled clocks. |
 | `BB48A0`, `BB4B70`, `BB4C80`, `BB4940` | [Resident offsets](native_tracks.py): 36 schedules, 432 exact cache states, 864 root tracks and 1,728 valid locals. Includes implicit and nonidentity track maps, sparse output, clamping, same-key holds and one-epsilon ranges. `BB4A30` checks the child list for eight traversal settings. |
+| `BB4900`, `BB4C12`, `BB4EDC`, `BB5146`, `BBD9D0`, `BB49A7` | [Stock offsets](native_offset.py): 72 schedules on three `weaponadjustment.hkx` bindings, 1,080 cache states, 86,400 exact locals including 1,031 changes. Checks 552 acquisition attempts, 468 lookups, 176 diagnostic branches and 96 releases. Supplied provider decisions, availability and 80-bone poses; skips diagnostic formatting. |
 | `AF2940`, `B01210`, `B00F90`, `B00F6F` | [String and rejected guards](native_machine.py): 88 schedules, 440 snapshots of state, time, effects, notifications and sync word. Six strings with a null game callback and five rejected expressions, including the Troll stagger condition. Local and wildcard priority fallback, condition bypass, cuts and fades. |
 | 59954 `B1BA30` → 59960 `B1BAB0`; 59530 `B01E50` | Effect and blender call 60046 `B26820`. The effect supplies linear progress for synchronization. |
 | 60047 `B26DE0` → 60045 `B264A0`, 58545 `ADC6B0`, 58546 `ADC8D0` | Shared IDs, phase extraction and mapping. Unit-speed cyclic pairs including no common markers, extras and rotations up to eight markers. |

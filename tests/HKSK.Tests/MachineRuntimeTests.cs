@@ -666,6 +666,53 @@ public sealed class MachineRuntimeTests
     }
 
     [Fact]
+    public void OffsetProviderRetriesOnlyOnUpdateAndReleasesAcquiredSlotsOnExit()
+    {
+        var rig = new Skeleton { Name = "test", Bones = [new Bone("root", -1, BoneTransform.Identity)] };
+        MotionClip Clip(string name, bool additive) => new(name, rig, new()
+        {
+            Duration = 1, FrameDuration = 1, FrameCount = 2, TrackCount = 1,
+            Transforms = [BoneTransform.Identity, new(Vector3.UnitX, Quaternion.Identity, Vector3.One)]
+        }, additive: additive);
+        var adjustment = Clip("private", true);
+        var root = Machine();
+        var words = Variables.Of(("slot", 0f));
+        var basis = new hkbClipGenerator { m_name = "basis" };
+        var asset = new hkbClipGenerator { m_name = "private" };
+        root.m_states[0].m_generator = new hkbManualSelectorGenerator
+        {
+            m_variableBindingSet = new() { m_indexOfBindingToEnable = -1,
+                m_bindings = [new() { m_memberPath = "selectedGeneratorIndex", m_bitIndex = -1 }] },
+            m_generators = [new BSOffsetAnimationGenerator { m_pDefaultGenerator = basis,
+                m_pOffsetClipGenerator = asset, m_fOffsetRangeEnd = 1 }, basis]
+        };
+        int requests = 0, releases = 0, lookups = 0;
+        var player = new MachinePlayer(root, words, c =>
+        {
+            Assert.Same(basis, c);
+            return Clip("basis", false);
+        }, int.Parse, offsetBinding: c =>
+        {
+            Assert.Same(asset, c);
+            return new(() => ++lookups == 1 ? null : adjustment, () => ++requests == 2, () => releases++);
+        });
+        Assert.Equal(0, player.Snapshot().Local[0].Translation.X);
+        Assert.Equal((1, 0, 0), (requests, lookups, releases));
+        Assert.Equal(.125f, player.StepWrapper(.125f).Pose.Local[0].Translation.X);
+        Assert.Equal(1.25f, player.StepWrapper(.125f).Pose.Local[0].Translation.X);
+        Assert.Equal(1.25f, player.Snapshot().Local[0].Translation.X);
+        words.Set(0, 1f);
+        Assert.Equal(.375f, player.StepWrapper(.125f).Pose.Local[0].Translation.X);
+        Assert.Equal((2, 2, 1), (requests, lookups, releases));
+        words.Set(0, 0f);
+        player.StepWrapper(.125f);
+        words.Set(0, 1f);
+        player.StepWrapper(.125f);
+        Assert.Equal((4, 2, 1), (requests, lookups, releases));
+        Assert.Equal("basis", Assert.Single(player.ActiveClocks).Clip);
+    }
+
+    [Fact]
     public void OffsetSelectorRetainsOneMachineAndResamplesOnReactivation()
     {
         var words = Variables.Of(("slot", 0f), ("adjust", 0f));

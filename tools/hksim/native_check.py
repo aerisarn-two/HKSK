@@ -1445,7 +1445,7 @@ def collect(native, args, output):
     result["footRays"] = list(native_foot.vectors(native))
     if args.stock:
         from native_stock import stock
-        import native_spline
+        import native_offset, native_spline
         with tempfile.TemporaryFile(dir=args.scratch) as stream:
             # Keep temporary matcher allocations and Win64 TLS isolated from the cache packer.
             from native_machine import allocator
@@ -1453,6 +1453,7 @@ def collect(native, args, output):
             spline = Native(args.exe)
             allocator(spline)
             spline.machine_scratch = guards(spline)
+            result["stockOffsets"] = list(native_offset.vectors(spline, args.stock))
             native_spline.samples(spline, args.stock, stream)
             stream.seek(0)
             subprocess.run(["dotnet", str(args.dll), "--verify-splines"], check=True, stdin=stream)

@@ -1,0 +1,16 @@
+{
+  "tracePump": true,
+  "schedules": [
+    {
+      "name": "weapon-adjustment", "frames": 151,
+      "projects": ["DefaultMale", "DefaultFemale", "FirstPerson"],
+      "variables": { "i1stPerson": 0, "IsFirstPerson": 0 },
+      "variableFrames": {
+        "3": { "iRightHandType": 1, "iLeftHandType": 0 },
+        "58": { "weapAdj": 0.375 },
+        "70": { "weapAdj": 0.8 }
+      },
+      "events": { "3": ["WeapEquip"], "78": ["Unequip"] }
+    }
+  ]
+}
