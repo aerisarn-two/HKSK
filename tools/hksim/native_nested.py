@@ -64,6 +64,12 @@ def build_table(native, graph, deep, siblings, assign_ids=False, parallel=False,
         assert struct.unpack("<4i", u.mem_read(ptr(ptr(descriptors+32)), 16)) == (-1, 3, -1, -1)
         assert struct.unpack("<2i", u.mem_read(ptr(ptr(descriptors+48*3+32)), 8)) == (1, -1)
         return
+    if common == "switchClip":
+        assert [ptr(descriptors+48*i) for i in range(count)] == [SM, CHILD, COMMON, GRAND, COMMON+4096]
+        assert struct.unpack("<4i", u.mem_read(ptr(ptr(descriptors+32)), 16)) == (-1, 3, -1, -1)
+        for index, target in ((1, 2), (3, 4)):
+            assert struct.unpack("<2i", u.mem_read(ptr(ptr(descriptors+48*index+32)), 8)) == (target, -1)
+        return
     if common == "directArm":
         assert [ptr(descriptors+48*i) for i in range(count)] == [SM, CHILD, COMMON]
         assert struct.unpack("<4i", u.mem_read(ptr(ptr(descriptors+32)), 16)) == (-1, 1, 2, -1)
@@ -543,6 +549,7 @@ class ParallelJob(MachineWords):
         self.selector_owner = config.get("selectorOwner")
         self.direct_sibling = config.get("directSibling", False)
         self.clip_sibling = config.get("clipSibling")
+        self.switch_clip = config.get("switchClip")
         self.ladder_exit = config.get("ladderExit")
         self.common_pair = config.get("common") == "pair"
         self.transfer = config.get("transfer")
@@ -607,7 +614,7 @@ class ParallelJob(MachineWords):
                 put(desc+16, "Q", table+256)
                 put(table+272, "QIIiB", table+320, 1, 1, -1, 0)
                 put(table+336, "iiiibBBBB", 0x41, 0, 0, 7, -1, 0, 11, 4, 0)
-        self.pose = (BridgePoseJob if self.bridge or self.selector_owner else IndexedPoseJob)(native, graph, tracks)
+        self.pose = (BridgePoseJob if self.bridge or self.selector_owner or self.switch_clip else IndexedPoseJob)(native, graph, tracks)
         if self.split:
             blend = 0x13b800
         if self.transfer:
@@ -638,7 +645,7 @@ class ParallelJob(MachineWords):
         self.turns.clear()
         before = len(self.writes)
         self.pose.generate()
-        if self.turns or self.direct_sibling or self.clip_sibling or self.common_pair or self.ladder_exit or self.selector_owner:
+        if self.turns or self.direct_sibling or self.clip_sibling or self.common_pair or self.ladder_exit or self.selector_owner or self.switch_clip:
             # AF175D chooses a single delta parent even when two paths
             # consume the machine. Check the actual record, not just its dt.
             read = self.native.u.mem_read
@@ -647,7 +654,15 @@ class ParallelJob(MachineWords):
             start, count = struct.unpack("<QI", read(ptr(self.graph+0x98), 12))
             records = [start+i*0x90 for i in range(count)]
             nodes = [ptr(r+0x58) for r in records]
-            if self.selector_owner:
+            if self.switch_clip:
+                shared = ptr(COMMON+0x258)
+                assert nodes.count(shared) == int(self.blend in nodes)
+                if self.blend in nodes:
+                    record = records[nodes.index(shared)]
+                    refs, parent, muted = struct.unpack("<i8xi8xB", read(record+0x6c, 25))
+                    assert refs == 2 and nodes[parent] == COMMON, (refs, hex(nodes[parent]))
+                    assert muted == read(records[nodes.index(GRAND)]+0x84, 1)[0]
+            elif self.selector_owner:
                 assert nodes.count(0x13b800) == int(self.blend in nodes)
                 if self.blend in nodes:
                     record = records[nodes.index(0x13b800)]
@@ -1185,6 +1200,16 @@ def install(native, graph, states, spec, tracks):
                 put(wrap+168, "B", 1)
                 put(wrap+200, "B", 1)
                 put(wrap+208, "8f", 90, 1, 0, 0, 0, 0, 1, 0)
+    if switch_clip := spec.get("parallel", {}).get("switchClip"):
+        from native_tree import selector_node
+        top, bottom = COMMON+8192, COMMON+8704
+        native.u.mem_write(top, bytes(1024))
+        machine(native, COMMON, [clip, states[2]], 96, 17, 68, False)
+        selector_node(native, bottom, [clip, states[3], clip])
+        machine(native, COMMON+4096, [bottom, states[4]], 95, 18, 72, False)
+        selector_node(native, top, [COMMON+4096, states[3], COMMON+4096])
+        put(CHILD+0x258, "Q", COMMON)
+        put(GRAND+0x258, "Q", top if switch_clip == "selector" else COMMON+4096)
     if spec["wrapper"] and "sharedDrives" in spec["wrapper"]:
         from native_shared_drives import DriveProbe
         if "arm" in spec:
@@ -1339,6 +1364,8 @@ def install(native, graph, states, spec, tracks):
             put(graph+0x410, "Qii", graph+0x500, 1, 1)
     two = parallel and (not mixed or bool(bridge and bridge.get("outer")))
     common = spec.get("parallel", {}).get("common", False)
+    if switch_clip:
+        common = "switchClip"
     if spec.get("parallel", {}).get("machineSlots"):
         common, two = "machineSelector", True
     third = "latches" in spec.get("wild", {})
@@ -1409,7 +1436,7 @@ def install(native, graph, states, spec, tracks):
         probe.hooks.append(native.u.hook_add(UC_HOOK_CODE, decision, begin=at, end=at))
     if common or third or extra_arm:
         probe.nodes.append(COMMON)
-    if common in ("pair", "reparentEntry", "reparentTree", "reparentDag", "reparentArm"):
+    if common in ("pair", "reparentEntry", "reparentTree", "reparentDag", "reparentArm", "switchClip"):
         probe.nodes.append(COMMON+4096)
     if common == "reparentDag":
         probe.nodes.append(COMMON+12288)
@@ -2346,6 +2373,31 @@ def split_machines(native, unwrap=False):
         frames = [(events.get(i, []), dt, [speeds[(phase+i//2)%len(speeds)]]) for i in range(31)]
         yield graph_steps(native, cues, frames, [0, .125, .2, .25, .3, 0],
                           seconds=seconds, mode=mode, flags=[0]*4, sync=shapes, nested=spec, tree=tree)
+
+
+def switch_clips(native):
+    """A default machine and a selected overlay independently reach one clip."""
+    native.u.mem_map(COMMON-16, 12288)
+    try:
+        for path, turn, dt, seconds, mode, mask in itertools.product(
+                ("direct", "selector"), (None, 1), (1/30, .0625), (0, .25), (1, 2, 3), (0, .75, 1)):
+            if not seconds and mode != 1:
+                continue
+            tree = dict(groups=[[1, 3]], states=[0, -1, 2, 3, 4, 5], blendFlags=0, initial=[0])
+            config = dict(master=-1, event=16, fade=False, switch=mask, switchClip=path)
+            if turn is not None:
+                config["turnSlot"] = turn
+            spec = dict(target=-1, guard=-1, event=4, seconds=seconds, childFade=False,
+                        wrapper=None, timers=None, arm=True, parallel=config,
+                        machineWords=dict(fields=["isActive", "currentStateId"], mode=0))
+            shapes = [(d, r, []) for d, r in (
+                (1, 1), (.625, .75), (1.375, 1.3), (2, 1), (.875, 1.1), (1.5, .9))]
+            events = {1: [1], 21: [4]}
+            frames = [(events.get(i, []), dt, []) for i in range(32)]
+            yield graph_steps(native, [(.175, 40), (.35, 50)], frames, [0, .125, .2, .25, .3, 0],
+                              seconds=seconds, mode=mode, flags=[0]*4, sync=shapes, nested=spec, tree=tree, trace_modes=True)
+    finally:
+        native.u.mem_unmap(COMMON-16, 12288)
 
 
 def parallel_arms(native, shared=False, switch=False, default_turn=False, mixed=False, latch=False, direct=False,

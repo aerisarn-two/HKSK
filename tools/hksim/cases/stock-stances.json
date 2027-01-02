@@ -74,6 +74,18 @@
       "name": "fold-crossbow", "frames": 215, "projects": ["SphereCenturion"],
       "variables": { "iRightHandType": 7, "iLeftHandType": 7 },
       "events": { "3": ["weapEquip"], "105": ["weapUnequip"] }
+    },
+    {
+      "name": "after-equip", "frames": 215, "projects": ["BenthicLurkerProject"],
+      "events": { "3": ["weapEquip"], "130": ["weapUnequip"] }
+    },
+    {
+      "name": "initially-equipped", "frames": 151, "projects": ["RieklingProject"],
+      "events": { "36": ["weapUnEquip"], "89": ["weapEquip"] }
+    },
+    {
+      "name": "after-transform", "frames": 225, "projects": ["WerewolfBeastProject"],
+      "events": { "100": ["weapEquip"], "175": ["weapUnequip"] }
     }
   ]
 }

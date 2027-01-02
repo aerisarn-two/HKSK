@@ -1892,7 +1892,7 @@ def collect(native, args, output):
     result["unresolvedTargets"] = list(unresolved_targets(native))
     result["siblingAssignments"] = list(sibling_assignments(native))
     result["machineOnce"] = list(once_vectors(native))
-    from native_nested import (vectors as nested, parallel_arms, selected_machines, common_child, common_pairs, clip_handoffs, linked_arms,
+    from native_nested import (vectors as nested, parallel_arms, switch_clips, selected_machines, common_child, common_pairs, clip_handoffs, linked_arms,
                                deep_globals, shared_overlays, split_machines, directional_machines, weighted_machines,
                                selector_choices, fixed_triples, shared_selectors, shared_machine_selectors, synced_pairs)
     result["deepGlobals"] = list(deep_globals(native))
@@ -1918,6 +1918,7 @@ def collect(native, args, output):
     result["switchMachines"].extend(parallel_arms(native, shared=True, switch=True))
     result["wrappedSwitches"] = [s for slot in (0, 1)
                                  for s in parallel_arms(native, switch=True, turn_slot=slot)]
+    result["switchClips"] = list(switch_clips(native))
     result["switchTurns"] = list(parallel_arms(native, switch=True, default_turn=True))
     result["switchDirect"] = list(parallel_arms(native, switch=True, default_turn=True, direct=True))
     result["switchOverlays"] = list(parallel_arms(native, switch=True, mixed=True))

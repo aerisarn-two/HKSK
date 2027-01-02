@@ -341,6 +341,24 @@ public sealed class MotionPlayer
         layer.Time = clock.Local;
     }
 
+    private MotionPlayer SwitchPath()
+    {
+        var player = this;
+        while (player.layers is [{ Modifiers: null, Borrowed: false } layer] &&
+            (layer.Nested ?? layer.Tree?.SelectedMachine) is { Referenced: false } child)
+            player = child.Player;
+        return player;
+    }
+
+    internal ClipClock? SwitchControl(MotionClip clip) => SwitchPath().layers is
+        [{ Leaf: { } leaf, Clock: { } clock, Inputs: null, Modifiers: null, Borrowed: false }] && leaf == clip ? clock : null;
+
+    internal void ShareSwitchControl(MotionPlayer basis)
+    {
+        if (SwitchPath().layers is [{ Tree: { } tree, Modifiers: null, Borrowed: false }])
+            tree.BorrowSwitchControl(basis);
+    }
+
     private static Layer RequireControl(Layer layer)
     {
         var owner = layer.ClipOwner ?? throw new NotSupportedException($"Detached shared clip {layer.Clip.Name}.");

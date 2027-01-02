@@ -260,6 +260,22 @@ the direct root state. The last effect retires on frame 143. This brings
 the plan to 49 of 50 completed runs, 44 selecting both transitions
 (7,637 frames, 11,786 clocks and 471 queued deliveries).
 
+FirstPerson now enters `1HM_Readied_1stP_BoneSwitch` on frame 46.
+The lower body and the selected upper body share one `1HM_Idle`
+control. The equip effect retires on frame 52; `MT_Idle` is the only
+remaining control on frame 144. All 50 runs complete, 45 selecting both
+immediate transitions (7,742 frames, 11,908 clocks, 491 queued deliveries).
+
+Three more schedules keep the original early requests as controls:
+`after-equip` waits for BenthicLurkerProject's `CombatIdle` before
+unequipping on frame 130. RieklingProject starts in `MT_Equip`, so
+`initially-equipped` unequips first and equips again on frame 89.
+`after-transform` waits until WerewolfBeastProject's initial howl and
+fade have finished. All **53 runs complete**, with both immediate
+transitions in **48 runs covering all 43 projects** (8,333 frames,
+12,817 clocks, 534 queued deliveries). These are graph inputs with
+supplied equipment variables, not actor inventory or action selection.
+
 | Scope | Evidence | What a pass does not establish |
 |---|---|---|
 | Assets and caches | Packfile round trips, stock spline and movement sampling | Activation of a reachable branch |
@@ -908,6 +924,16 @@ executes 224 schedules through the native update and generation jobs:
 18,212 deliveries, 13,936 machine updates and 29,568 ordered writes.
 `B29250` runs 2,000 times per wrapper position. Only the default arm's
 turns reach the published world rotation, even with a nonzero upper mask.
+
+`switchClips` follows distinct nested machines down to one saved clip,
+directly on the default side and through a selector on the override.
+The native record has two references, one default-side delta parent
+and one leaf generation. The overlay consumes the shared clock without
+another activation, update, cue or movement entry. The 96 schedules
+vary selector depth, turn wrapper, masks and exit effects while keeping
+the selection stable. They compare 3,072 poses, 3,792 clocks and
+movement entries, 3,936 clip updates, 8,616 deliveries and 16,320
+ordered writes, including 2,280 frames with both paths active.
 
 The default arm can instead contain a turn around the override machine.
 In this orientation, the turn rotates the switch output and supplies the

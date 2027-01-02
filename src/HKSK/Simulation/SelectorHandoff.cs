@@ -47,6 +47,23 @@ public sealed partial class BlenderPlayer
     // this path partway through the fade. The last synchronized edge
     // supplies +78, but the effect still writes the destination's +84.
     private Leaf? directDestination;
+    private MotionPlayer? switchOwner;
+
+    // The default path publishes the leaf first. The overlay's selector
+    // reads that sample, without taking the step, movement visit or cues.
+    internal void BorrowSwitchControl(MotionPlayer owner)
+    {
+        if (root.Selector == null || directDestination != null ||
+            root.Children[root.Slots[0]] is not Leaf { Independent: true, Alias: null, Wrapper: null } leaf ||
+            owner.SwitchControl(leaf.Clip) is not { } clock)
+            return;
+        directDestination = leaf;
+        switchOwner = owner;
+        leaf.Clock = clock;
+        leaf.Delta = owner.LastDelta;
+        RefreshSync();
+        Current = Publish(0, [], [], advance: false, restoreDelta: true);
+    }
 
     internal bool CanYieldControl(MotionClip clip) => !TransfersControls && !HasCyclicTransition &&
         leaves.FirstOrDefault(l => l.Clip == clip) is { LadderControl: true, Wrapper: null, Alias: null };

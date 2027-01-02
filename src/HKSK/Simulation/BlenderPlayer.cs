@@ -382,7 +382,7 @@ public sealed partial class BlenderPlayer
     {
         foreach (var node in active)
             if (node is MachineArm { Borrowed: false, Retained: false, Live: { } child }) activate(child);
-            else if (node is Leaf leaf) clip?.Invoke(leaf.Clip);
+            else if (node is Leaf leaf && leaf != directDestination) clip?.Invoke(leaf.Clip);
     }
     internal IEnumerable<NestedMachine> EnteringMachines =>
         liveArms.Where(arm => arm.Fresh && !arm.Retained).Select(arm => arm.Live!);
@@ -437,6 +437,9 @@ public sealed partial class BlenderPlayer
     internal ClipClock? SelectedControl(MotionClip clip) =>
         root.Selector != null && root.Children[root.Slots[0]] is Leaf { Alias: null, Wrapper: null } leaf &&
         leaf.Clip == clip ? leaf.Clock : null;
+    internal NestedMachine? SelectedMachine =>
+        root.Selector != null && root.Children[root.Slots[0]] is MachineArm { Wrapper: null, Borrowed: false } arm
+            ? arm.Live : null;
     internal void MapSelectedControl(ClipClock clock, float step, bool suppressed)
     {
         if (root.Children[root.Slots[0]] is not Leaf leaf || leaf.Clock != clock)
@@ -1593,6 +1596,12 @@ public sealed partial class BlenderPlayer
         // ACBFBC: even children of a retiring group update before the root.
         foreach (var node in active)
         {
+            if (node == directDestination && switchOwner != null)
+            {
+                if (switchOwner.SwitchControl(directDestination.Clip) != directDestination.Clock)
+                    throw new NotSupportedException($"Changing the default owner of shared switch clip {node.Name}.");
+                directDestination.Delta = switchOwner.LastDelta;
+            }
             if (node.Mirror != null || node == directDestination) continue;
             if (node is MachineArm arm)
             {
@@ -1691,12 +1700,17 @@ public sealed partial class BlenderPlayer
             else if (OrderedRetirement && node is MachineArm { Borrowed: false } arm)
                 arm.Live!.Player.RetainArm();
         active = next;
+        if (switchOwner != null && !directDestination!.Active)
+            throw new NotSupportedException($"Changing the selected shared switch clip {directDestination.Name}.");
         if (!Directional && arms.Length > 0)
         {
             RefreshMachines();
-            if (Parallel && !root.Synchronized && !root.Switch && liveArms is [{ Fresh: true }, { Fresh: true }] &&
+            if (Parallel && liveArms is [{ Fresh: true }, { Fresh: true }] &&
                 Machines is [var first, var second])
-                second.Player.ShareDirectClip(first.Player);
+            {
+                if (root.Switch) second.Player.ShareSwitchControl(first.Player);
+                else if (!root.Synchronized) second.Player.ShareDirectClip(first.Player);
+            }
             if (Machines.Length > 1)
             {
                 HashSet<MotionClip> seen = [];
