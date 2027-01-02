@@ -279,6 +279,74 @@ internal static class SynchronizedProbe
         }
     }
 
+    internal static IEnumerable<object> Resident()
+    {
+        var rig = new Skeleton { Name = "scene", Bones = [new Bone("root", -1, BoneTransform.Identity)] };
+        foreach (int index in new[] { 0, 1, 31, 32, 63, 64 })
+        foreach (int missing in new[] { 0, 1, 2 })
+        foreach (bool empty in new[] { false, true })
+        {
+            var keys = new AnimationKey[index+1];
+            var key = keys[index] = empty ? default : new(0xf2345678, 0xabcd, (uint)index);
+            int[] loads = [0, 0];
+            var bindings = Enumerable.Range(0, 2).Select(_ => new hkaAnimationBinding
+                { m_animation = new hkaSplineCompressedAnimation { m_numberOfTransformTracks = 1 } }).ToArray();
+            var handles = Enumerable.Range(0, 2).Select(i => new ResidentAnimation(() =>
+            {
+                loads[i]++;
+                return i == 0 && missing == 1 ? null : new(i == 0 && missing == 2 ? null : bindings[i]);
+            })).ToArray();
+            AnimationEntry[] resident = [new(key with { Third = key.Third+1 }, handles[1]),
+                new(key, handles[0]), new(key, handles[1])];
+            SynchronizedSlot[] slots = [new(rig, null), new(rig, "2_")];
+            var provider = new AnimationProvider(keys, resident, slots, _ => -1);
+            var uses = new Dictionary<int, AnimationUse>();
+            List<object> frames = [];
+            int BindingIndex(hkaAnimationBinding? binding) =>
+                Array.FindIndex(bindings, candidate => ReferenceEquals(candidate, binding));
+            void Visit(int clip, int slot, int resource)
+            {
+                int target = slot < 0 ? -1 : keys.Length + slot;
+                if (resource >= 0)
+                {
+                    resident[1] = new(key, handles[resource]);
+                    uses[clip] = provider.Acquire(index, target);
+                }
+                else
+                {
+                    provider.Release(index, uses.GetValueOrDefault(clip), target);
+                    uses[clip] = AnimationUse.None;
+                }
+                frames.Add(new { clip, slot, resource, use = (int)uses[clip], loads = loads.ToArray(),
+                    count = provider.Count(index), seen = provider.Seen(index),
+                    owner = Array.IndexOf(handles, provider.Owner(index)), binding = BindingIndex(provider.Binding(index)),
+                    counters = slots.Select((_, i) => (int)provider.PrivateCount(keys.Length+i)).ToArray(),
+                    attached = slots.Select(s => BindingIndex(s.Source)).ToArray(),
+                    retained = slots.Select(s => s.Binding != null).ToArray() });
+            }
+            Visit(0, 0, 0);
+            Visit(1, 0, 0);
+            Visit(2, 1, 0);
+            Visit(3, -1, 0);
+            Visit(1, 0, -1);
+            Visit(2, 1, -1);
+            Visit(0, 0, -1);
+            Visit(3, -1, -1);
+            Visit(0, 0, 1);
+            Visit(1, 1, 0); // conflicting resident handle
+            Visit(1, 1, -1);
+            Visit(2, 1, 1);
+            Visit(0, 0, -1);
+            Visit(2, 1, -1);
+            if (index == 0 && !empty && missing == 0)
+            {
+                for (int i = 0; i < 256; i++) Visit(i, 0, 0);
+                for (int i = 0; i < 256; i++) Visit(i, 0, -1);
+            }
+            yield return new { index, missing, key, frames };
+        }
+    }
+
     internal static IEnumerable<object> Slots(string meshes)
     {
         string[] names = ["NPC", "Start", "NPCStart", "Hit", "Hit.Full", "2_Hit", "PairEnd", "2_", "other"];

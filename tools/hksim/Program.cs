@@ -9,6 +9,11 @@ var json = new JsonSerializerOptions(JsonSerializerDefaults.Web)
     Converters = { new JsonStringEnumConverter() }
 };
 if (args is ["--verify-native"]) return NativeComparison.Run();
+if (args is ["--sample-resident-animations"])
+{
+    foreach (var row in SynchronizedProbe.Resident()) Console.WriteLine(JsonSerializer.Serialize(row, json));
+    return 0;
+}
 if (args is ["--sample-sync-graphs" or "--sample-sync-wrappers"])
 {
     foreach (var row in SynchronizedProbe.Graphs(args[0] == "--sample-sync-wrappers"))
@@ -96,6 +101,7 @@ if (args.Length != 3 && args is not ["--measure-skin" or "--check-bank" or "--pr
     Console.Error.WriteLine("hksim --sample-sync-slots <extracted meshes> > sync-slots.jsonl");
     Console.Error.WriteLine("hksim --sample-sync-graphs > sync-graphs.jsonl");
     Console.Error.WriteLine("hksim --sample-sync-wrappers > sync-wrappers.jsonl");
+    Console.Error.WriteLine("hksim --sample-resident-animations > resident.jsonl");
     Console.Error.WriteLine("hksim --probe-sync-states <extracted meshes> > sync-states.jsonl");
     Console.Error.WriteLine("hksim --probe-events <extracted meshes> <plan.json> > events.json");
     Console.Error.WriteLine("hksim --play-sequences <behavior.hkx | object-project.hkx> <plan.json> > sequences.json");

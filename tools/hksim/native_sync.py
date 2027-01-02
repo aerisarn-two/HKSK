@@ -224,7 +224,8 @@ class Fixture:
         self.node = 0x1900000
         self.strings = self.node + 0x10000
         u.mem_map(self.node, 0x100000)
-        for page in (0x1a02000, 0xbbc000, 0xbe4000, 0xb2b000, 0xaf9000):
+        for page in (0x1a02000, 0xbbc000, 0xbe4000, 0xb2b000, 0xaf9000,
+                     0xb2e000, 0xb2f000, 0xbc8000, 0xbfa000, 0xbe8000, 0xbe2000):
             if not any(a <= base+page <= b for a,b,_ in u.mem_regions()):
                 u.mem_map(base+page, 4096, UC_PROT_READ | UC_PROT_EXEC)
                 off = pe.va2off(base+page)
@@ -362,6 +363,113 @@ class Fixture:
                 counts["locals"] += size
                 counts["written"] += len(frame["valid"])
         assert counts["bindings"]
+        return counts
+
+    def resident(self, rows):
+        n, put, get, base = self.n, self.put, self.get, self.node
+        u = n.u
+        for page in (0x3204000, 0x369a000):
+            if not any(a <= n.base+page <= b for a,b,_ in u.mem_regions()):
+                u.mem_map(n.base+page, 4096)
+        provider, table, wrapper, graph, project, bits, counters, array, rig, holder, original = (
+            base+i*1024 for i in range(1, 12))
+        private, slots = [base+0x3000, base+0x3200], [base+0x3400, base+0x3600]
+        handles = [base+0x3800, base+0x3c00]
+        entries = base+0x4000
+        character = wrapper+0xc0
+        bindings = [h+512 for h in handles]
+        animations = [h+640 for h in handles]
+        tls, stub, label = base+0x5000, base+0x6000, base+0x6100
+        assert get(n.base+0x1a09890+8, "3Q") == tuple(n.base+r for r in (0xbe8630, 0xbe87d0, 0xbe8940))
+        u.reg_write(x.UC_X86_REG_GS_BASE, tls)
+
+        def loaded(u, address, length, data):
+            loads[handles.index(u.reg_read(x.UC_X86_REG_RCX)-64)] += 1
+
+        u.hook_add(UC_HOOK_CODE, loaded, begin=stub, end=stub)
+        counts = Counter()
+        for row in map(json.loads, rows):
+            self.reset([], None)
+            u.mem_write(base+0x10000, bytes(0x10000))
+            index = row["index"]
+            key = tuple(row["key"][k] for k in ("first", "second", "third"))
+            loads = [0, 0]
+            put(tls+0x58, "Q", tls+128)
+            put(tls+128, "Q", tls+256)
+            put(tls+256+0x768, "I", 17)
+            put(stub, "B", 0xc3)
+            put(n.base+0x325a808, "Q", base+0x8000)
+            put(n.base+0x32705e0, "Q", label)
+            u.mem_write(label, b"hkaAnimationContainer\0")
+            # No registered runtime class: B2EF70 falls back to the
+            # named variant's type string.
+            put(n.base+0x3270910, "Q", label+64)
+            put(label+64, "Q", label+128)
+            put(label+128+32, "Q", stub+16)
+            u.mem_write(stub+16, b"\x31\xc0\xc3")
+            put(CONTEXT, "Q", character)
+            put(character+0x58, "Q", graph)
+            put(graph+0x30, "Q", wrapper)
+            put(wrapper+0x200, "Q", project)
+            put(project+0x40, "Q8xI", entries, index+1)
+            put(entries+index*32, "3I", *key)
+            put(project+0x60, "QI", 0 if index < 32 else bits, 1+index//32)
+            put(project+0x130, "Q8xI", counters, 2)
+            put(character+0x50, "Q", rig+128)
+            put(rig+160, "Q", rig)
+            put(rig+40, "QII", rig+256, 1, 1)
+            put(rig+256, "Q", label)
+            put(character+0x68, "Q", holder)
+            put(holder+16, "QII", array, index+3, index+3)
+            put(array+8*index, "3Q", original, *slots)
+            put(provider+0x50, "Q8xI", table, 3)
+            put(table, "Q3I", handles[1], *key[:2], key[2]+1)
+            put(table+48, "Q3I", handles[1], *key)
+            for i, h in enumerate(handles):
+                put(private[i]+0x128, "h", index+1+i)
+                put(h+12, "I", 100)
+                put(h+40, "Q", h+64)
+                put(h+64, "Q", h+128)
+                put(h+128+96, "Q", stub)
+                put(h+96, "Q", 0 if not i and row["missing"] == 1 else h+256)
+                put(h+256, "QI", h+288, 1)
+                put(h+296, "QQ", label, h+352)
+                put(h+352+48, "QI", h+448, 0 if not i and row["missing"] == 2 else 1)
+                put(h+448, "Q", bindings[i])
+                put(bindings[i]+24, "Q", animations[i])
+                put(animations[i]+24, "I", 1)
+            for j, step in enumerate(row["frames"]):
+                clip = base+0x10000+128*step["clip"]
+                put(clip+0x70, "h", index)
+                slot, resource = step["slot"], step["resource"]
+                sync = private[slot] if slot >= 0 else 0
+                if sync:
+                    put(sync+0x50, "Q", clip)
+                if resource >= 0:
+                    put(table+24, "Q3I", handles[resource], *key)
+                    n.call(0xbe8630, provider, CONTEXT, clip, sync)
+                    assert u.reg_read(x.UC_X86_REG_EAX) == 1
+                else:
+                    n.call(0xbe8940, provider, CONTEXT, clip, sync)
+                assert get(tls+256+0x768, "I") == (17,)
+                owner, count = get(entries+32*index+16, "QI")
+                for h in handles:
+                    assert get(h+12, "I") == (100+(h == owner),)
+                pointers = [get(s+16, "Q")[0] for s in slots]
+                word, = get(project+0x60 if index < 32 else bits+4*(index//32), "I")
+                actual = dict(loads=loads, use=get(clip+48, "Q")[0], owner=handles.index(owner) if owner else -1,
+                              binding=([0]+bindings).index(get(original+16, "Q")[0])-1,
+                              count=count, seen=bool(word & (1 << (index%32))),
+                              counters=list(get(counters, "2B")), retained=list(map(bool, pointers)),
+                              attached=[([0]+animations).index(get(p+24, "Q")[0])-1 if p else -1 for p in pointers])
+                for field, value in actual.items():
+                    assert value == step[field], (index, row["missing"], j, field, value, step[field])
+                counts["calls"] += 1
+                counts["refused"] += actual["use"] == 4
+                counts["attached"] += sum(i >= 0 for i in actual["attached"])
+            counts["loads"] += sum(loads)
+            counts["schedules"] += 1
+        assert counts["schedules"]
         return counts
 
     def slots(self, rows):
@@ -716,5 +824,6 @@ class Fixture:
 if __name__ == "__main__":
     fixture = Fixture(Path(sys.argv[1]))
     run = {"--bindings": fixture.bindings, "--events": fixture.events, "--players": fixture.players,
-           "--slots": fixture.slots, "--graphs": fixture.graphs, "--wrappers": fixture.wrappers}
+           "--slots": fixture.slots, "--graphs": fixture.graphs, "--wrappers": fixture.wrappers,
+           "--resident": fixture.resident}
     print(json.dumps(run[sys.argv[2] if len(sys.argv) > 2 else "--events"](sys.stdin)))

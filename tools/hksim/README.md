@@ -409,6 +409,34 @@ prefix-only and nonmatching strings, duplicate tags and dotted names.
 This does not establish project-wide symbol interning, actual slot
 indices or live resource admission and reference-count scheduling.
 
+### Resident animation provider
+
+```sh
+dotnet "$sim" --sample-resident-animations |
+  python3 tools/hksim/native_sync.py "$exe" --resident
+```
+
+`AnimationProvider` takes an ordered resident table, per-project three-word
+resource keys and appended character slots. `BE8630 → BE8CC0` selects the
+first exact key. Empty keys set child user data 12 without taking a
+reference. `BE8940` clears the user word and drops a reference only for
+nonempty keys in state 12. `BCA110` retains one handle for multiple uses,
+independently of the character's published binding. `BDFF30` takes the
+first binding from the animation container. A decoded root marks the
+ordinary index seen even when its binding is missing.
+
+A conflicting resident handle returns user data 4, preserves the owner and
+ordinary count, but clears the published binding and still increments the
+private byte. The private byte wraps at 256. A release only detaches on a
+nonzero-to-zero transition, preserving the private binding and annotations.
+The comparison executes all these routines, including `B2EF70` named
+variant lookup and `BBC660`/`BBC7C0`, for 1,016 calls across 36 schedules:
+37 load callbacks, 18 conflicting acquisitions and 638 attached-slot
+observations. Inputs include supplied TLS, resident keys, load callbacks,
+unregistered named variants, empty annotation lists and preallocated
+tables. These checks cover serial resident handling, not disk admission,
+background completion, competing workers or the final handle destructor.
+
 ### Synchronized participant playback
 
 ```sh
