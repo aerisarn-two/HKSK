@@ -52,7 +52,8 @@ try
     {
         var playback = JsonSerializer.Deserialize<SequenceReplay.Plan>(Console.OpenStandardInput(), json)
             ?? throw new InvalidDataException("Expected a sequence playback plan.");
-        Console.WriteLine(JsonSerializer.Serialize(NifScene.Load(modelPath, playback.SampleFloats).Play(hkxMeshes, playback), json));
+        Console.WriteLine(JsonSerializer.Serialize(NifScene.Load(modelPath, playback.SampleFloats || playback.BlendFloats)
+            .Play(hkxMeshes, playback), json));
         return 0;
     }
     if (args is ["--probe-objects", var objectMeshes])

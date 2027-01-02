@@ -226,6 +226,60 @@ def lookups(native):
             yield result
 
 
+def blends(native):
+    """F57D50, F573E0, F57ED0 and independent F68A10 target visits."""
+    u, put, base = native.u, native.movement.put, native.base
+    with scene_fixture(native) as s:
+        blend, slots, output, store = (s.arena+i for i in (0x6000, 0x6100, 0x6200, 0x6400))
+        for priority, weights, missing, order in itertools.product(
+                ((0, 0, 0, 0), (1, 0, 2, 1), (255, 3, 3, 2), (254, 0, 0, 1)),
+                ((1, 1, 1, 1), (.17, .27, .33, .71), (0, 1, 0, 1), (0, 0, 0, 0)),
+                (None, 0, 2), ((0, 1, 2, 3), (3, 1, 2, 0))):
+            u.mem_write(blend, bytes(4096))
+            put(s.manager+0x60, "QII", s.manager+256, 4, 0)
+            put(blend, "Q", base+0x1a54e08)
+            put(blend+24, "6B2xQ", 1, 4, 0, 255, 128, 128, slots)
+            put(blend+52, "4I", *([0xff7fffff]*4))
+            poses = [None if i == missing else v for i, v in enumerate((.17, -1.3, .7, 45.3))]
+            for i, pose in enumerate(poses):
+                c = store+i*512
+                put(c, "Q", base+0x1a525c8)
+                put(c+24, "I4xQ", 1, c+256)
+                put(c+64, "Ifff", 2, 1, 0, 2)
+                put(c+96, "Q", s.manager)
+                put(c+120, "I", 0xff7fffff)
+                put(c+256, "Q8xQBB", c+320, blend, 255, priority[i])
+                put(c+320, "QIII4xI", base+0x1a53598, 1, 0, 0xff7fffff,
+                    0xff7fffff if pose is None else bits(pose))
+            rows = []
+
+            def visit(op, i):
+                c = store+i*512
+                time = len(rows)*.03125
+                if op == "open":
+                    put(native.stack+40, "f4xQB", 0, 0, 0)
+                    native.call(0xf57d50, c, 0, 1, xmm3=1)
+                    put(c+108, "f", -.03125)
+                elif op == "sample":
+                    put(c+48, "f", weights[i])
+                    native.call(0xf573e0, c, r8=1, xmm1=time)
+                else:
+                    native.call(0xf57ed0, c)
+                native.call(0xf68a10, blend, r9=output, xmm1=time+10)
+                value = s.read(output, "i")[0] if u.reg_read(x.UC_X86_REG_AL) else None
+                rows.append([op, i, time, s.read(blend+26, "B")[0], value,
+                             [s.read(store+j*512+336, "i")[0] for j in range(4)]])
+
+            a, b, c, d = order
+            for op, i in (("open", a), ("sample", a), ("open", b), ("sample", b), ("sample", a),
+                          ("open", b), ("sample", b), ("open", c), ("sample", c), ("open", d),
+                          ("sample", d), ("stop", b), ("stop", c), ("sample", d), ("open", c),
+                          ("sample", c), ("stop", d), ("stop", a), ("sample", c), ("stop", c),
+                          ("open", b), ("sample", b), ("open", a), ("stop", a), ("sample", b), ("stop", b)):
+                visit(op, i)
+            yield dict(priority=priority, weights=weights, poses=poses, rows=rows)
+
+
 class SequenceJob(IndexedPoseJob):
     clockless = True
 

@@ -11,12 +11,13 @@ internal static class SequenceReplay
 {
     public sealed record Controller(float End, float Start = 0, float Frequency = 1, bool Loop = false, SequenceTextKey[]? Keys = null)
     {
-        internal SequenceController Create(string name) => new(name, Start, End, Frequency, Loop, Keys ?? []);
+        internal SequenceController Create(string name, SequenceFloatBlock[]? blocks = null) =>
+            new(name, Start, End, Frequency, Loop, Keys ?? []) { FloatBlocks = blocks ?? [] };
     }
     public sealed record Plan(int Frames, Dictionary<string, Controller>? Controllers = null, int Hz = 30,
         Dictionary<string, double>? Variables = null, Dictionary<int, Dictionary<string, double>>? VariableFrames = null,
         Dictionary<int, string[]>? Events = null, uint RandomState = 0, TransitionEvents? DefaultEvents = null,
-        RangeInputs? RangeCloneScratch = null, bool SampleFloats = false);
+        RangeInputs? RangeCloneScratch = null, bool SampleFloats = false, bool BlendFloats = false);
     private enum Operation { Open, Missing, Sample, Stop }
     private sealed record FloatSample(int Block, int Controller, string Target, int Index, float? Value);
     private sealed record Call(Operation Operation, string Sequence, float? Time = null, float? Weight = null,
@@ -45,12 +46,25 @@ internal static class SequenceReplay
         if (editor.Graph.m_rootGenerator is not hkbStateMachine root)
             throw new NotSupportedException("Expected a state machine root.");
         List<Call> calls = [];
-        if (plan.SampleFloats && sceneSource == null) throw new InvalidDataException("sampleFloats requires a NIF.");
+        if ((plan.SampleFloats || plan.BlendFloats) && sceneSource == null)
+            throw new InvalidDataException("Scalar interpolation requires a NIF.");
         Dictionary<SequenceController, NifFloat[]> blocks = [];
         Dictionary<int, SequenceFloat> curves = [];
+        // Raw diagnostics sample every input, including dormant weights.
+        // Keep their cursors separate from the actual blend evaluation.
+        Dictionary<int, SequenceFloat> sources = [];
+        Dictionary<int, SequenceFloatBlend> blends = [];
+        SequenceFloatBlock Link(NifFloat block)
+        {
+            if (block.Blend is not int id)
+                throw new NotSupportedException($"Expected a manager-controlled float blend for block {block.Block}.");
+            if (!blends.TryGetValue(id, out var blend)) blends.Add(id, blend = new());
+            if (!sources.TryGetValue(block.Block, out var curve)) sources.Add(block.Block, curve = block.Create());
+            return new(blend, curve, block.Priority);
+        }
         SequenceController Create(NifScene.Entry entry)
         {
-            var c = entry.Data.Create(entry.Name);
+            var c = entry.Data.Create(entry.Name, plan.BlendFloats ? entry.Floats.Select(Link).ToArray() : null);
             if (plan.SampleFloats)
             {
                 blocks.Add(c, entry.Floats);
@@ -111,6 +125,7 @@ internal static class SequenceReplay
         }
         var initial = player.Sequences.ToArray();
         List<object> trace = [];
+        List<object>? blendTrace = plan.BlendFloats ? [] : null;
         for (int i = 0; i < plan.Frames; i++)
         {
             calls.Clear();
@@ -126,6 +141,8 @@ internal static class SequenceReplay
                 }
             var frame = player.StepWrapper(1f / plan.Hz);
             RootProbe.Validate(frame.Pose, rig.Count);
+            blendTrace?.Add(new { frame = i, values = blends.Where(b => b.Value.Count > 0)
+                .Select(b => new { block = b.Key, inputs = b.Value.Count, value = b.Value.Sample() }).ToArray() });
             if (summary != null)
             {
                 summary.Frames++;
@@ -144,9 +161,12 @@ internal static class SequenceReplay
                     name = editor.Strings.m_eventNames[e.EventId], e.Payload, e.TargetState, e.Child
                 }).ToArray()).ToArray() });
         }
-        return new { scope = sceneSource != null ? "NIF sequence clocks and text keys with object graph assets; no target interpolation"
+        string scope = sceneSource != null ? "NIF sequence clocks and text keys with object graph assets; no target writes"
                 : project == null ? "Object behavior with supplied sequence controllers and a single reference bone"
-                : "Object project with supplied sequence controllers and character assets",
-            fullGraph = false, sceneSource, bones = rig.Count, initial, trace };
+                : "Object project with supplied sequence controllers and character assets";
+        if (blendTrace != null)
+            return new { scope, fullGraph = false, sceneSource, bones = rig.Count, initial, trace, blendTrace,
+                floatStreams = sceneSource!.Controllers.SelectMany(c => c.Floats.Select(f => f.Stream(c.Block))) };
+        return new { scope, fullGraph = false, sceneSource, bones = rig.Count, initial, trace };
     }
 }

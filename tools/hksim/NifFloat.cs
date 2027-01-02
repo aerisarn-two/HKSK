@@ -4,8 +4,34 @@ using NIFSharp;
 /// <summary>One controlled block. The interpolator is upstream of the
 /// target controller's blend slots, priorities and scene update.</summary>
 internal sealed record NifFloat(int Block, int Controller, string Target, float Pose,
-    SequenceFloatMode Mode, SequenceFloatKey[] Keys)
+    SequenceFloatMode Mode, SequenceFloatKey[] Keys, int? Blend = null, byte Priority = 0)
 {
+    [Flags]
+    private enum BlendFlags : byte { ManagerControlled = 1, HighestWeightOnly = 2 }
+
+    // FFD7F0 searches the literal ID table at +20CFB80. The serialized
+    // controller stores these nine references in FFD880 slot order.
+    private static readonly Dictionary<string, string> LightningFields = new(StringComparer.Ordinal)
+    {
+        ["Generation"] = "Interpolator 1: Generation", ["Mutation"] = "Interpolator 2: Mutation",
+        ["Subdivision"] = "Interpolator 3: Subdivision", ["NumBranches"] = "Interpolator 4: Num Branches",
+        ["NumBranchesVar"] = "Interpolator 5: Num Branches Var", ["Length"] = "Interpolator 6: Length",
+        ["LengthVar"] = "Interpolator 7: Length Var", ["Width"] = "Interpolator 8: Width",
+        ["ArcOffset"] = "Interpolator 9: Arc Offset"
+    };
+
+    private static NifItem? TargetInterpolator(NifModel model, NifItem controller, NifItem slot)
+    {
+        string id = model.GetString(slot, "Interpolator ID");
+        if (controller.Name == "BSProceduralLightningController")
+            return LightningFields.TryGetValue(id, out string? field) ? model.GetRef(controller, field) : null;
+        // F9B7A0 uses _stricmp; F9B800 returns the scalar member only
+        // for BirthRate. EmitterActive points to a different interpolator.
+        if (controller.Name == "NiPSysEmitterCtlr" && !id.Equals("BirthRate", StringComparison.OrdinalIgnoreCase))
+            return null;
+        return model.GetRef(controller, "Interpolator");
+    }
+
     internal static NifFloat[] Read(NifModel model, NifItem sequence)
     {
         NifItem Field(NifItem parent, string name) => model.FindItem(parent, name)
@@ -39,18 +65,40 @@ internal sealed record NifFloat(int Block, int Controller, string Target, float 
                     if (keys.Count != model.GetUInt(group, "Num Keys")) throw new InvalidDataException("Missing scalar keys.");
                 }
             }
+            int? blend = null;
+            if (controller != null && TargetInterpolator(model, controller, slot) is { Name: "NiBlendFloatInterpolator" } target &&
+                (BlendFlags)model.GetUInt(target, "Flags") == BlendFlags.ManagerControlled && F(target, "Weight Threshold") == 0)
+                blend = model.IndexOf(target);
             result.Add(new(model.IndexOf(source), controller == null ? -1 : model.IndexOf(controller),
-                model.GetString(slot, "Node Name"), F(source, "Value"), mode, [.. keys]));
+                model.GetString(slot, "Node Name"), F(source, "Value"), mode, [.. keys], blend,
+                checked((byte)model.GetUInt(slot, "Priority"))));
         }
         return [.. result];
     }
 
     internal SequenceFloat Create() => new(Pose, Mode, Keys);
 
+    private static int Bits(float value) => BitConverter.SingleToInt32Bits(value);
+
+    internal object Stream(int sequence) => new
+    {
+        sequence, Block, Blend, Priority, mode = (int)Mode, pose = Bits(Pose), keys = RawKeys()
+    };
+
+    private IEnumerable<IEnumerable<int>> RawKeys() => Keys.Select(k =>
+    {
+        float[] fields = Mode switch
+        {
+            SequenceFloatMode.Quadratic => [k.Time, k.Value, k.Forward, k.Backward],
+            SequenceFloatMode.Tbc => [k.Time, k.Value, k.Tension, k.Bias, k.Continuity],
+            _ => [k.Time, k.Value]
+        };
+        return fields.Select(Bits);
+    });
+
     internal object Probe(string path, int sequence, float start, float end)
     {
         var curve = Create();
-        static int Bits(float value) => BitConverter.SingleToInt32Bits(value);
         float middle = start + (end - start) * .5f;
         float key = Keys.Length > 0 ? Keys[Keys.Length / 2].Time : middle;
         float[] times = [start, start - .125f, middle, middle, end, end + .125f, key, start, key, end];
@@ -60,15 +108,6 @@ internal sealed record NifFloat(int Block, int Controller, string Target, float 
             return new { time = Bits(time), valid = value.HasValue, value = Bits(curve.Value),
                 last = Bits(curve.LastTime), curve.Index };
         }).ToArray();
-        return new { path, sequence, Block, mode = (int)Mode, pose = Bits(Pose), keys = Keys.Select(k =>
-        {
-            float[] fields = Mode switch
-            {
-                SequenceFloatMode.Quadratic => [k.Time, k.Value, k.Forward, k.Backward],
-                SequenceFloatMode.Tbc => [k.Time, k.Value, k.Tension, k.Bias, k.Continuity],
-                _ => [k.Time, k.Value]
-            };
-            return fields.Select(Bits);
-        }), samples };
+        return new { path, sequence, Block, Controller, Blend, Priority, mode = (int)Mode, pose = Bits(Pose), keys = RawKeys(), samples };
     }
 }

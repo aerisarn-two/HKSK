@@ -266,6 +266,10 @@ class Native:
                                             ("CachedRaycastData", 0x18e9d40, 2, 0x54af00),
                                             ("NiControllerManager", 0x1a51d70, 25, 0xf4f420),
                                             ("NiControllerSequence", 0x1a525c8, 37, 0xf57ed0),
+                                            ("NiFloatInterpolator", 0x1a53598, 41, 0xf616a0),
+                                            ("NiBlendFloatInterpolator", 0x1a54e08, 41, 0xf68a10),
+                                            ("NiBlendFloatInterpolator", 0x1a54e08, 57, 0xf5c410),
+                                            ("NiBlendFloatInterpolator", 0x1a54e08, 58, 0xf5c550),
                                             ("BGSGamebryoSequenceGeneratorHolderSingleton", 0x18e9e18, 1, 0x54c830),
                                             ("BGSGamebryoSequenceGeneratorHolderSingleton", 0x18e9e18, 2, 0x54ca10),
                                             ("BGSGamebryoSequenceGeneratorHolderSingleton", 0x18e9e18, 3, 0x54ca40),
@@ -450,6 +454,7 @@ class Native:
                            (0x54ca61, 0xbafa60), (0x54ca85, 0xf573e0),
                            (0xf4f46b, 0xf501f0), (0xf50296, 0xf53620), (0xf502dc, 0xf52e00),
                            (0xf57659, 0xf58a80), (0xf58b0c, 0x15a988e),
+                           (0xf68ab4, 0xf5c720), (0xf57f63, 0xf5b6e0),
                            (0xbaf786, 0x15a988e), (0xbaf7a9, 0x15a988e),
                            (0x675145, 0x722110), (0x675171, 0x6d3890), (0x6751b1, 0x7ae440),
                            (0x675237, 0x78db80), (0x67528f, 0x2e6f30), (0x6752a2, 0xb97880),
@@ -1236,8 +1241,9 @@ class Native:
                        (0x1a09000, 0x1a0a000), (0x19e3000, 0x19e4000),
                        (0x1a07000, 0x1a09000), (0xbe1000, 0xbe2000), (0xc43000, 0xc46000),
                        (0xeb0000, 0xeb3000), (0xce0000, 0xce1000), (0xbaf000, 0xbb0000),
-                       (0xeeb000, 0xeec000), (0xf57000, 0xf59000), (0xf5b000, 0xf5c000),
-                       (0x1a52000, 0x1a53000), (0xf50000, 0xf51000), (0xf52000, 0xf54000),
+                       (0xeeb000, 0xeec000), (0xf57000, 0xf59000), (0xf5b000, 0xf5e000),
+                       (0xf61000, 0xf62000), (0xf68000, 0xf69000),
+                       (0x1a52000, 0x1a56000), (0xf50000, 0xf51000), (0xf52000, 0xf54000),
                        (0x1a41000, 0x1a42000),
                        (0xae6000, 0xae8000), (0x19de000, 0x19e0000), (0xadd000, 0xae2000),
                        (0xbfb000, 0xbfd000), (0xc51000, 0xc52000), (0x1a0c000, 0x1a0e000),
@@ -1834,6 +1840,7 @@ def collect(native, args, output):
     import native_sequence
     result["sequenceStates"] = list(native_sequence.vectors(native))
     result["sequenceLookups"] = list(native_sequence.lookups(native))
+    result["sequenceBlends"] = list(native_sequence.blends(native))
     result["sequenceDelay"] = list(native_sequence.delayed(native))
     result["graphs"].extend(bound_vectors(native))
     from native_machine import duration_vectors, deadline_vectors, fraction_vectors, tree_fractions, clip_returns

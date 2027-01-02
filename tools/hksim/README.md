@@ -471,6 +471,37 @@ uses the second tangent of the left key and the first of the right.
 `F94600` reflects TBC endpoints before `F94710` computes duration-scaled
 tangents. `F98A10`, `F98A40` and `F98AB0` retain float32 operation order.
 
+Set `"blendFloats": true` to evaluate manager-controlled scalar blends
+once after each wrapper step. `blendTrace` reports the blend block, live
+input count and nullable result. `floatStreams` contains the key data
+for the native replay. `sampleFloats` uses separate cursors so raw
+diagnostics cannot advance inactive blend inputs.
+
+```sh
+dotnet "$sim" --play-nif "$meshes" "$models/magic/runelightningprojectile01.nif" \
+  < tools/hksim/cases/nif-lightning.json > lightning.json
+python3 tools/hksim/native_nif_float.py "$exe" --replay < lightning.json
+```
+
+All 30,112 scalar inputs resolve to 7,185 manager-controlled blends
+with zero threshold, ordinary weights and saved priority zero.
+`FFD7F0` matches the nine lightning IDs case-sensitively; `F9B7A0`
+matches emitter IDs case-insensitively. `F57D50` takes the first free
+slot via `F5C410`. `F57670` writes only the single-source time when
+one slot is active. Adding another drops that cache; `F5C550` restores
+the surviving array time on removal. `F5C720` and `F5CF10` normalize
+multiple sources differently. `F68A10` subtracts unavailable weights
+from one before division. The 96 native schedules compare 2,496
+membership and result snapshots and 9,984 source times, including
+nonzero priorities, missing poses, interruptions and slot reuse.
+
+Replaying the supplied controller calls for Bound Bow, Eye of Magnus,
+Imperial fishing and rune lightning matched 840, 5,400, 3,360 and
+4,350 native scalar results bitwise. Every Eye result has two inputs.
+The fixture preallocates slots and supplies the post-step visit order;
+it does not verify scene traversal, allocator growth, non-default easing
+or application to shader and particle targets.
+
 The manager links sequences in storage order (`F4F46B`). `F501F0`
 rejects an already owned pointer. `F52F63` replaces the name lookup
 when another object has the same fixed name. `native_sequence.lookups`

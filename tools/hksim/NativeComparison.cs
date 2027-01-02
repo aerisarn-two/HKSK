@@ -420,6 +420,43 @@ internal static class NativeComparison
         return (loop.ValueKind == JsonValueKind.Array ? loop[index] : loop).GetBoolean();
     }
 
+    private static void SequenceBlends(JsonElement cases, Action<string, double, double, double> check)
+    {
+        foreach (var test in cases.EnumerateArray())
+        {
+            var target = new SequenceFloatBlend();
+            var sources = test.GetProperty("poses").Deserialize<float?[]>()!
+                .Select(p => new SequenceFloat(p ?? float.MinValue, SequenceFloatMode.Pose, [])).ToArray();
+            var weights = test.GetProperty("weights").Deserialize<float[]>()!;
+            var priorities = test.GetProperty("priority");
+            var scene = new SequenceScene(sources.Select((source, i) =>
+                new SequenceController(i.ToString(), 0, 2, 1, false, [])
+                {
+                    FloatBlocks = [new(target, source, priorities[i].GetByte())]
+                }), []);
+            var bindings = new SequenceBinding?[sources.Length];
+            foreach (var row in test.GetProperty("rows").EnumerateArray())
+            {
+                int i = row[1].GetInt32();
+                switch (row[0].GetString())
+                {
+                    case "open": bindings[i] = scene.Open(i.ToString(), .03125f); break;
+                    case "sample": bindings[i]!.Sample!(row[2].GetSingle(), weights[i]); break;
+                    case "stop": bindings[i]!.Stop!(); break;
+                    default: throw new InvalidDataException($"Unknown sequence operation {row}.");
+                }
+                float? value = target.Sample();
+                check("F57D50 blend membership", target.Count, row[3].GetInt32(), 0);
+                int? bits = value.HasValue ? BitConverter.SingleToInt32Bits(value.Value) : null;
+                if (bits != row[4].Deserialize<int?>())
+                    throw new InvalidDataException($"F68A10: priorities {priorities}, native {row}, managed {bits}.");
+                check("F68A10 blend validity", value.HasValue ? 1 : 0, row[4].ValueKind == JsonValueKind.Null ? 0 : 1, 0);
+                for (int j = 0; j < sources.Length; j++)
+                    check("F57670 blend source times", BitConverter.SingleToInt32Bits(sources[j].LastTime), row[5][j].GetInt32(), 0);
+            }
+        }
+    }
+
     private static void SequenceLookups(JsonElement cases, Action<string, double, double, double> check)
     {
         foreach (var test in cases.EnumerateArray())
@@ -15476,6 +15513,7 @@ internal static class NativeComparison
         Graphs(data.GetProperty("sequenceStates"), restRig, Check);
         Graphs(data.GetProperty("sequenceDelay"), restRig, Check);
         SequenceLookups(data.GetProperty("sequenceLookups"), Check);
+        SequenceBlends(data.GetProperty("sequenceBlends"), Check);
         ReferenceTracks(data.GetProperty("referenceTracks"), Check);
         Graphs(data.GetProperty("commonChildren"), rig, Check);
         Graphs(data.GetProperty("commonExits"), rig, Check);
@@ -16774,7 +16812,7 @@ internal static class NativeComparison
         Console.WriteLine($"PE {data.GetProperty("sha256")}");
         foreach (var (key, stat) in stats)
             Console.WriteLine($"{key}: {stat.Count} comparisons, peak error {stat.Peak:G6}");
-        return stats.Count == (stock ? 1348 : 1324) && stats.All(s => s.Value.Count > 0 &&
+        return stats.Count == (stock ? 1351 : 1327) && stats.All(s => s.Value.Count > 0 &&
             s.Value.Peak < (s.Key == "composed clocks" ? 1e-5 : 2e-6)) ? 0 : 1;
     }
 

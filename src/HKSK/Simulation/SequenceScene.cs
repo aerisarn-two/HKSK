@@ -16,6 +16,8 @@ public sealed class SequenceController(string name, float start, float end, floa
     public float Offset { get; private set; }
     public SequenceClock Clock { get; private set; }
     public Action<SequenceClock>? Publish { get; init; }
+    public IReadOnlyList<SequenceFloatBlock> FloatBlocks { get; init; } = [];
+    private int[] slots = [];
 
     internal SequenceBinding Bind(float delta, Func<SequenceTextKey, SequenceKey?> resolve)
     {
@@ -29,6 +31,14 @@ public sealed class SequenceController(string name, float start, float end, floa
         // offset and 54CAD0 creates a separate key list for that generator.
         if (!Active)
         {
+            // F57D50 installs the slots just once, even when two generators
+            // separately acquire and publish to the same controller.
+            slots = new int[FloatBlocks.Count];
+            for (int i = 0; i < slots.Length; i++)
+            {
+                var block = FloatBlocks[i];
+                slots[i] = block.Target.Add(block.Source, block.Priority);
+            }
             Active = true;
             Clock = new(float.MinValue, 0, 0, 1);
         }
@@ -57,6 +67,7 @@ public sealed class SequenceController(string name, float start, float end, floa
             if (local < start) local += length;
         }
         Clock = new(current, accumulated, Math.Clamp(local, start, end), weight);
+        for (int i = 0; i < slots.Length; i++) FloatBlocks[i].Target.Publish(slots[i], Clock);
         Publish?.Invoke(Clock);
     }
 
@@ -65,6 +76,7 @@ public sealed class SequenceController(string name, float start, float end, floa
         if (!Active) return;
         if (Clock.Time != float.MinValue) Offset += Clock.Accumulated / frequency - Clock.Time;
         Active = false;
+        for (int i = 0; i < slots.Length; i++) FloatBlocks[i].Target.Remove(slots[i]);
     }
 }
 

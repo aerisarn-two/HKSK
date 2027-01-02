@@ -2,22 +2,59 @@
 import argparse
 from collections import Counter
 import json
+import math
 from pathlib import Path
 import struct
 import sys
 
 from unicorn import UC_HOOK_CODE, UC_PROT_EXEC, UC_PROT_READ, x86_const as x
-from native_check import Native, PE
+from native_check import Native, PE, bits
+from native_movement import f32
 
 
-def run(exe, rows):
+def controller_ids(native):
+    """Resolve named NiInterpController inputs using the game's slot tables."""
+    u, put, base = native.u, native.movement.put, native.base
+    controller, text, stub = 0x1851000, 0x1851200, 0x1851300
+    u.mem_write(stub, b"\xc3")
+    put(base+0x17c91e8, "Q", stub)
+
+    def compare(uc, address, size, unused):
+        a, b = (bytes(uc.mem_read(uc.reg_read(reg), 32)).split(b"\0", 1)[0].lower()
+                for reg in (x.UC_X86_REG_RCX, x.UC_X86_REG_RDX))
+        uc.reg_write(x.UC_X86_REG_EAX, int(a != b))
+
+    u.hook_add(UC_HOOK_CODE, compare, begin=stub, end=stub)
+    for lookup, get, fields, names in (
+            (0xffd7f0, 0xffd880, range(0x108, 0x150, 8),
+             ("Generation", "Mutation", "Subdivision", "NumBranches", "NumBranchesVar",
+              "Length", "LengthVar", "Width", "ArcOffset")),
+            (0xf9b7a0, 0xf9b800, (0x48, 0x60), ("BirthRate", "EmitterActive")),
+            (0xf62fe0, 0xf63010, (0x48,), ("",))):
+        for i, field in enumerate(fields):
+            put(controller+field, "Q", text+i+1)
+        for i, name in enumerate(names):
+            for value in (name, name.lower()):
+                u.mem_write(text, value.encode()+b"\0")
+                native.call(lookup, controller, text)
+                index = u.reg_read(x.UC_X86_REG_AX)
+                if lookup == 0xffd7f0 and value != name:
+                    assert index == 0xffff
+                    continue
+                assert index == i
+                native.call(get, controller, index)
+                assert u.reg_read(x.UC_X86_REG_RAX) == text+i+1
+
+
+def fixture(exe):
     pe, native = PE(exe), Native(exe)
     u, base, put = native.u, native.base, native.movement.put
     for name, table, slot, method in (("NiFloatData", 0x181fa18, 24, 0xf60960),
                                       ("NiFloatInterpolator", 0x1a53598, 41, 0xf616a0)):
         assert base+table in pe.rtti_vftables(name) and pe.qword(base+table+8*slot) == base+method
-    for page in (0xe6000, 0xe7000, 0x2a8000, 0xedc000, 0xf60000, 0xf61000, 0xf6e000,
-                 0xf8d000, 0xf8e000, 0xf90000, 0xf92000, 0xf93000, 0xf94000, 0xf98000, 0x1a55000):
+    for page in (0xe6000, 0xe7000, 0x2a8000, 0xedc000, 0xf60000, 0xf6e000,
+                 0xffd000, 0xf9b000, 0xf62000, 0xf63000, 0xeac000, 0x1a71000, 0x1a5e000,
+                 0xf8d000, 0xf8e000, 0xf90000, 0xf92000, 0xf93000, 0xf94000, 0xf98000):
         u.mem_map(base+page, 4096, UC_PROT_READ | UC_PROT_EXEC)
         off = pe.va2off(base+page)
         u.mem_write(base+page, pe.d[off:off+4096])
@@ -31,8 +68,8 @@ def run(exe, rows):
 
     arena = 0x1850000
     u.mem_map(arena, 0x30000)
-    stream, reader, stub, data, node, output, source, heap = (
-        arena+i for i in (0, 0x400, 0x500, 0x600, 0x700, 0x800, 0x10000, 0x20000))
+    controller_ids(native)
+    stream, reader, stub, source, heap = (arena+i for i in (0, 0x400, 0x500, 0x10000, 0x20000))
     put(stream+0x298, "Q", reader)
     put(reader+16, "Q", stub)
     # NiBinaryStream::Read: all the scalar reads are four bytes. The game
@@ -49,25 +86,38 @@ def run(exe, rows):
         uc.reg_write(x.UC_X86_REG_RAX, heap)
 
     u.hook_add(UC_HOOK_CODE, allocate, begin=base+0xcde250, end=base+0xcde250)
-    counts, modes, paths = Counter(), Counter(), set()
-    for line in rows:
-        row = json.loads(line)
+
+    def load(row, node, data, storage):
+        nonlocal heap
+        heap = storage
         mode, keys = row["mode"], row["keys"]
         assert mode in (0, 1, 2, 3, 5) and bool(mode) == bool(keys)
-        control = row["path"] == "<control>"
-        if not control:
-            paths.add(row["path"])
-            modes[mode] += 1
-        counts["controls" if control else "curves"] += 1
         raw = [len(keys), mode] + [v for k in keys for v in k] if keys else [0]
-        assert len(raw) * 4 <= 0x10000
+        assert len(raw) * 4 <= 0x10000 and 8+28*len(keys) <= 0x10000
         u.mem_write(source, struct.pack(f"<{len(raw)}i", *raw))
         put(reader+8, "I", 0)
         put(data, "Q32x", base+0x181fa18)
         native.call(0xf60960, data, stream, limit=500000)
         assert struct.unpack("<I", u.mem_read(reader+8, 4))[0] == len(raw)*4
         assert struct.unpack("<I", u.mem_read(data+16, 4))[0] == len(keys)
-        put(node, "Q8xI4xi4xQI", base+0x1a53598, 0xff7fffff, row["pose"], data if keys else 0, 0)
+        put(node, "QI4xI4xi4xQI", base+0x1a53598, 1, 0xff7fffff, row["pose"], data if keys else 0, 0)
+    return native, load
+
+
+def run(exe, rows):
+    native, load = fixture(exe)
+    u, put = native.u, native.movement.put
+    data, node, output, heap = 0x1850600, 0x1850700, 0x1850800, 0x1870000
+    counts, modes, paths = Counter(), Counter(), set()
+    for line in rows:
+        row = json.loads(line)
+        mode = row["mode"]
+        control = row["path"] == "<control>"
+        if not control:
+            paths.add(row["path"])
+            modes[mode] += 1
+        counts["controls" if control else "curves"] += 1
+        load(row, node, data, heap)
         for sample in row["samples"]:
             time, = struct.unpack("<f", struct.pack("<i", sample["time"]))
             put(output, "I", 0xdeadbeef)
@@ -86,9 +136,102 @@ def run(exe, rows):
     print(json.dumps(dict(scenes=len(paths), counts=counts, modes=modes)))
 
 
+def replay(exe, report):
+    """Supply the open/sample/stop stream; visit real blend slots after each frame."""
+    native, load = fixture(exe)
+    u, base, put = native.u, native.base, native.movement.put
+    arena = 0x1900000
+    u.mem_map(arena, 0x1000000)
+    manager, output, mod = arena, arena+256, arena+272
+    put(base+0x17c8e58, "Q", mod)
+    put(mod, "B", 0xc3)
+
+    def modulo(uc, address, size, unused):
+        a, b = (struct.unpack("<f", struct.pack("<I", uc.reg_read(reg) & 0xffffffff))[0]
+                for reg in (x.UC_X86_REG_XMM0, x.UC_X86_REG_XMM1))
+        uc.reg_write(x.UC_X86_REG_XMM0, bits(math.fmod(a, b)))
+    u.hook_add(UC_HOOK_CODE, modulo, begin=mod, end=mod)
+    ptr = arena+4096
+
+    def alloc(size):
+        nonlocal ptr
+        start = ptr
+        ptr += (size+15) & ~15
+        assert ptr <= arena+0x1000000
+        return start
+
+    controllers = report["sceneSource"]["controllers"]
+    streams = report["floatStreams"]
+    put(manager+96, "QII", alloc(8*len(controllers)), len(controllers), 0)
+    blends, sources, names = {}, {}, {}
+    for entry in controllers:
+        data, c = entry["data"], alloc(256)
+        names[entry["name"].upper()] = c
+        put(c, "Q", base+0x1a525c8)
+        put(c+64, "Ifff", 0 if data["loop"] else 2, data["frequency"], data["start"], data["end"])
+        put(c+96, "Q", manager)
+        put(c+120, "I", 0xff7fffff)
+        attached = [s for s in streams if s["sequence"] == entry["block"]]
+        blocks = alloc(32*len(attached))
+        put(c+24, "I4xQ", len(attached), blocks)
+        for i, row in enumerate(attached):
+            block, target = row["block"], row["blend"]
+            if block not in sources:
+                sources[block] = alloc(64)
+                load(row, sources[block], alloc(64), alloc(8+28*len(row["keys"])))
+            if target not in blends:
+                blend = blends[target] = alloc(80)
+                capacity = max(2, sum(s["blend"] == target for s in streams))
+                assert capacity < 256
+                put(blend, "Q", base+0x1a54e08)
+                put(blend+24, "6B2xQ", 1, capacity, 0, 255, 128, 128, alloc(32*capacity))
+                put(blend+52, "4I", *([0xff7fffff]*4))
+            put(blocks+32*i, "Q8xQBB", sources[block], blends[target], 255, row["priority"])
+
+    counts = Counter()
+    for step, expected in zip(report["trace"], report["blendTrace"], strict=True):
+        frame = step["frame"]
+        assert frame == expected["frame"]
+        for call in step["calls"]:
+            op = call["operation"]
+            if op == "Missing":
+                continue
+            c = names[call["sequence"].upper()]
+            if op == "Open":
+                put(native.stack+40, "f4xQB", 0, 0, 0)
+                native.call(0xf57d50, c, 0, 1, xmm3=1)
+                put(c+108, "f", -call["time"])
+            elif op == "Sample":
+                put(c+48, "f", call["weight"])
+                native.call(0xf573e0, c, r8=1, xmm1=call["time"])
+                clock = struct.unpack("<3f", u.mem_read(c+80, 12))
+                assert clock == tuple(f32(call["clock"][k]) for k in ("time", "accumulated", "local"))
+            else:
+                assert op == "Stop"
+                native.call(0xf57ed0, c)
+            counts[op] += 1
+        seen = {key: u.mem_read(b+26, 1)[0] for key, b in blends.items()}
+        assert {k: v for k, v in seen.items() if v} == {v["block"]: v["inputs"] for v in expected["values"]}
+        for item in expected["values"]:
+            native.call(0xf68a10, blends[item["block"]], r9=output, xmm1=frame)
+            valid = bool(u.reg_read(x.UC_X86_REG_AL))
+            assert valid == (item["value"] is not None)
+            if valid:
+                assert u.mem_read(output, 4) == struct.pack("<f", item["value"]), (frame, item)
+            counts["blends"] += 1
+            counts["multiple"] += item["inputs"] > 1
+    assert counts["blends"]
+    print(json.dumps(counts))
+
+
 if __name__ == "__main__":
     parser = argparse.ArgumentParser(description=__doc__)
     parser.add_argument("exe", type=Path)
+    parser.add_argument("--replay", action="store_true", help="read a --play-nif report with blendFloats")
     if not __debug__:
         raise RuntimeError("Run without -O: comparison assertions are required.")
-    run(parser.parse_args().exe, sys.stdin)
+    args = parser.parse_args()
+    if args.replay:
+        replay(args.exe, json.load(sys.stdin))
+    else:
+        run(args.exe, sys.stdin)
