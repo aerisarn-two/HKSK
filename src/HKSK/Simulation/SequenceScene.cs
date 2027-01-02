@@ -18,7 +18,8 @@ public sealed class SequenceController(string name, float start, float end, floa
     public Action<SequenceClock>? Publish { get; init; }
     public IReadOnlyList<SequenceFloatBlock> FloatBlocks { get; init; } = [];
     public IReadOnlyList<SequenceBoolBlock> BoolBlocks { get; init; } = [];
-    private (SequenceScalarBlend Target, int Index)[] slots = [];
+    public IReadOnlyList<SequencePointBlock> PointBlocks { get; init; } = [];
+    private (ISequenceSlots Target, int Index)[] slots = [];
 
     internal SequenceBinding Bind(float delta, Func<SequenceTextKey, SequenceKey?> resolve)
     {
@@ -34,12 +35,14 @@ public sealed class SequenceController(string name, float start, float end, floa
         {
             // F57D50 installs the slots just once, even when two generators
             // separately acquire and publish to the same controller.
-            slots = new (SequenceScalarBlend, int)[FloatBlocks.Count + BoolBlocks.Count];
+            slots = new (ISequenceSlots, int)[FloatBlocks.Count + BoolBlocks.Count + PointBlocks.Count];
             int i = 0;
             foreach (var block in FloatBlocks)
                 slots[i++] = (block.Target, block.Target.Add(block.Source.Sample, block.Priority));
             foreach (var block in BoolBlocks)
                 slots[i++] = (block.Target, block.Target.Add(block.Source.SampleNumber, block.Priority));
+            foreach (var block in PointBlocks)
+                slots[i++] = (block.Target, block.Target.Add(block.Source.Sample, block.Priority));
             Active = true;
             Clock = new(float.MinValue, 0, 0, 1);
         }

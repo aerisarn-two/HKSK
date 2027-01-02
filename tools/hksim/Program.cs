@@ -17,7 +17,8 @@ if (args is ["--verify-tagfiles", var tagMeshes])
 if (args is ["--verify-splines"]) return NativeComparison.Splines();
 if (args is ["--verify-bank", var directory]) return NativeComparison.Bank(directory);
 if (args is ["--verify-foot-bank"]) return NativeComparison.FootBank();
-if (args.Length != 3 && args is not ["--measure-skin" or "--check-bank" or "--probe-roots" or "--probe-objects" or "--sample-nif-floats" or "--sample-nif-bools", _])
+if (args.Length != 3 && args is not ["--measure-skin" or "--check-bank" or "--probe-roots" or "--probe-objects"
+        or "--sample-nif-floats" or "--sample-nif-bools" or "--sample-nif-points", _])
 {
     Console.Error.WriteLine("hksim <motion bank | HBT_Sample_Project directory | Project.hkx> <case.json> <report.json>");
     Console.Error.WriteLine("hksim --check-bank <directory>");
@@ -29,6 +30,7 @@ if (args.Length != 3 && args is not ["--measure-skin" or "--check-bank" or "--pr
     Console.Error.WriteLine("hksim --sample-nifs <extracted meshes> <model directory> > samples.json");
     Console.Error.WriteLine("hksim --sample-nif-floats <model directory> > floats.jsonl");
     Console.Error.WriteLine("hksim --sample-nif-bools <model directory> > bools.jsonl");
+    Console.Error.WriteLine("hksim --sample-nif-points <model directory> > points.jsonl");
     Console.Error.WriteLine("hksim --verify-tagfiles <extracted meshes> < native-tagfiles.jsonl");
     Console.Error.WriteLine("hksim --probe-objects <extracted meshes> > objects.json");
     Console.Error.WriteLine("hksim --compare-hle <extracted meshes> <stream.jsonl> < inputs.json");
@@ -38,9 +40,15 @@ if (args.Length != 3 && args is not ["--measure-skin" or "--check-bank" or "--pr
 
 try
 {
-    if (args is ["--sample-nif-floats" or "--sample-nif-bools", var models])
+    if (args is ["--sample-nif-floats" or "--sample-nif-bools" or "--sample-nif-points", var models])
     {
-        foreach (var row in args[0] == "--sample-nif-bools" ? NifScene.BoolProbes(models) : NifScene.FloatProbes(models))
+        var probes = args[0] switch
+        {
+            "--sample-nif-bools" => NifScene.BoolProbes(models),
+            "--sample-nif-points" => NifScene.PointProbes(models),
+            _ => NifScene.FloatProbes(models)
+        };
+        foreach (var row in probes)
             Console.WriteLine(JsonSerializer.Serialize(row, json));
         return 0;
     }
@@ -53,9 +61,7 @@ try
     {
         var playback = JsonSerializer.Deserialize<SequenceReplay.Plan>(Console.OpenStandardInput(), json)
             ?? throw new InvalidDataException("Expected a sequence playback plan.");
-        Console.WriteLine(JsonSerializer.Serialize(NifScene.Load(modelPath, playback.SampleFloats || playback.BlendFloats,
-            playback.BlendBools, playback.WriteBools)
-            .Play(hkxMeshes, playback), json));
+        Console.WriteLine(JsonSerializer.Serialize(NifScene.Load(modelPath, playback).Play(hkxMeshes, playback), json));
         return 0;
     }
     if (args is ["--probe-objects", var objectMeshes])

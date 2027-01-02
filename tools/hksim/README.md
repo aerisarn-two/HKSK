@@ -557,6 +557,30 @@ with the Eye and lightning cases above, `cases/nif-soul.json` with
 and `dlc01/effects/dlc1eclipseburstfx01.nif`. The last scene hides nine
 objects on frame 0 and reveals them on frame 7.
 
+`"blendPoints": true` adds `NiPoint3Interpolator` inputs and
+three-component results to the same replay. `pointStreams` preserves
+the float bits of the saved keys. To isolate the interpolators:
+
+```sh
+dotnet "$sim" --sample-nif-points "$models" > points.jsonl
+python3 tools/hksim/native_nif_float.py "$exe" < points.jsonl
+```
+
+`NiPosData::LoadBinary` (`F714C0`) prepares cubic coefficients before
+sampling. `F84CF0` rejects the full unset triple. `F6FDB0` retains the
+last scanned upper time, initially zero, and `F8EF40` evaluates the
+left key's polynomial even past the final key. With a nonzero final
+tangent a second out-of-range sample can therefore differ from the
+first. `F73DC0` normalizes a blend by multiplying each component by
+the rounded reciprocal of the surviving weight.
+
+All 2,467 saved point inputs (6,628 quadratic keys in 265 scenes)
+link to 642 blends. The native comparison matched 29,604 samples
+bitwise, plus 60 control samples covering poses, linear, quadratic,
+TBC and step interpolation. Bound Bow, Eye of Magnus, rune lightning
+and eclipse burst matched 4,200 blended triples including 1,200 with
+two sources. This checks the interpolator output, before shader writes.
+
 The manager links sequences in storage order (`F4F46B`). `F501F0`
 rejects an already owned pointer. `F52F63` replaces the name lookup
 when another object has the same fixed name. `native_sequence.lookups`

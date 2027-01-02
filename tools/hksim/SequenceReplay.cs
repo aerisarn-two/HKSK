@@ -11,14 +11,15 @@ internal static class SequenceReplay
 {
     public sealed record Controller(float End, float Start = 0, float Frequency = 1, bool Loop = false, SequenceTextKey[]? Keys = null)
     {
-        internal SequenceController Create(string name, SequenceFloatBlock[]? blocks = null, SequenceBoolBlock[]? bools = null) =>
-            new(name, Start, End, Frequency, Loop, Keys ?? []) { FloatBlocks = blocks ?? [], BoolBlocks = bools ?? [] };
+        internal SequenceController Create(string name, SequenceFloatBlock[]? blocks = null, SequenceBoolBlock[]? bools = null,
+            SequencePointBlock[]? points = null) => new(name, Start, End, Frequency, Loop, Keys ?? [])
+            { FloatBlocks = blocks ?? [], BoolBlocks = bools ?? [], PointBlocks = points ?? [] };
     }
     public sealed record Plan(int Frames, Dictionary<string, Controller>? Controllers = null, int Hz = 30,
         Dictionary<string, double>? Variables = null, Dictionary<int, Dictionary<string, double>>? VariableFrames = null,
         Dictionary<int, string[]>? Events = null, uint RandomState = 0, TransitionEvents? DefaultEvents = null,
         RangeInputs? RangeCloneScratch = null, bool SampleFloats = false, bool BlendFloats = false, bool BlendBools = false,
-        bool WriteBools = false);
+        bool WriteBools = false, bool BlendPoints = false);
     private enum Operation { Open, Missing, Sample, Stop }
     private sealed record FloatSample(int Block, int Controller, string Target, int Index, float? Value);
     private sealed record Call(Operation Operation, string Sequence, float? Time = null, float? Weight = null,
@@ -48,7 +49,7 @@ internal static class SequenceReplay
             throw new NotSupportedException("Expected a state machine root.");
         List<Call> calls = [];
         bool blendBools = plan.BlendBools || plan.WriteBools;
-        if ((plan.SampleFloats || plan.BlendFloats || blendBools) && sceneSource == null)
+        if ((plan.SampleFloats || plan.BlendFloats || blendBools || plan.BlendPoints) && sceneSource == null)
             throw new InvalidDataException("Controller interpolation requires a NIF.");
         Dictionary<SequenceController, NifFloat[]> blocks = [];
         Dictionary<int, SequenceFloat> curves = [];
@@ -58,6 +59,16 @@ internal static class SequenceReplay
         Dictionary<int, SequenceFloatBlend> blends = [];
         Dictionary<int, SequenceBool> boolSources = [];
         Dictionary<int, SequenceBoolBlend> boolBlends = [];
+        Dictionary<int, SequencePoint> pointSources = [];
+        Dictionary<int, SequencePointBlend> pointBlends = [];
+        SequencePointBlock LinkPoint(NifPoint block)
+        {
+            if (block.Blend is not int id)
+                throw new NotSupportedException($"Expected a manager-controlled point blend for block {block.Block}.");
+            if (!pointBlends.TryGetValue(id, out var blend)) pointBlends.Add(id, blend = new());
+            if (!pointSources.TryGetValue(block.Block, out var curve)) pointSources.Add(block.Block, curve = block.Create());
+            return new(blend, curve, block.Priority);
+        }
         SequenceBoolBlock LinkBool(NifBool block)
         {
             if (block.Blend is not int id)
@@ -77,7 +88,8 @@ internal static class SequenceReplay
         SequenceController Create(NifScene.Entry entry)
         {
             var c = entry.Data.Create(entry.Name, plan.BlendFloats ? entry.Floats.Select(Link).ToArray() : null,
-                blendBools ? entry.Bools.Select(LinkBool).ToArray() : null);
+                blendBools ? entry.Bools.Select(LinkBool).ToArray() : null,
+                plan.BlendPoints ? entry.Points.Select(LinkPoint).ToArray() : null);
             if (plan.SampleFloats)
             {
                 blocks.Add(c, entry.Floats);
@@ -138,7 +150,7 @@ internal static class SequenceReplay
         }
         var initial = player.Sequences.ToArray();
         List<object> trace = [];
-        List<object>? blendTrace = plan.BlendFloats || blendBools ? [] : null;
+        List<object>? blendTrace = plan.BlendFloats || blendBools || plan.BlendPoints ? [] : null;
         var targets = plan.WriteBools ? new NifBoolWrites(sceneSource!.BoolTargets) : null;
         List<object> targetTrace = [];
         for (int i = 0; i < plan.Frames; i++)
@@ -166,6 +178,12 @@ internal static class SequenceReplay
                     if (blend.Count == 0) continue;
                     var value = blend.Sample();
                     results.Add(block, value);
+                    values.Add(new { block, inputs = blend.Count, value = (object?)value });
+                }
+                foreach (var (block, blend) in pointBlends)
+                {
+                    if (blend.Count == 0) continue;
+                    float[]? value = blend.Sample() is { } p ? [p.X, p.Y, p.Z] : null;
                     values.Add(new { block, inputs = blend.Count, value = (object?)value });
                 }
                 blendTrace.Add(new { frame = i, values });
@@ -196,6 +214,7 @@ internal static class SequenceReplay
         if (blendTrace != null)
             return new { scope, fullGraph = false, sceneSource, bones = rig.Count, initial, trace, blendTrace,
                 boolTargets = sceneSource!.BoolTargets, targetTrace,
+                pointStreams = sceneSource.Controllers.SelectMany(c => c.Points.Select(p => p.Stream(c.Block))),
                 floatStreams = sceneSource.Controllers.SelectMany(c => c.Floats.Where(_ => plan.BlendFloats).Select(f => f.Stream(c.Block))),
                 boolStreams = sceneSource.Controllers.SelectMany(c => c.Bools.Select(b => new
                     { sequence = c.Block, b.Block, b.Blend, b.Priority, b.Mode, b.Pose, b.Keys })) };

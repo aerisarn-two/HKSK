@@ -12,14 +12,16 @@ internal sealed record NifScene(string Project, int? Manager, NifScene.Entry[] C
     {
         internal NifFloat[] Floats { get; init; } = [];
         internal NifBool[] Bools { get; init; } = [];
+        internal NifPoint[] Points { get; init; } = [];
     }
     private static readonly Lazy<NifXmlDatabase> Schema = new(NifXmlDatabase.LoadEmbedded);
     private enum Cycle : uint { Loop, Reverse, Clamp }
 
-    internal static NifScene Load(string path, bool floats = false, bool bools = false, bool writes = false) =>
-        Read(NifModel.Load(path, Schema.Value), floats, bools, writes);
+    internal static NifScene Load(string path, SequenceReplay.Plan plan) =>
+        Read(NifModel.Load(path, Schema.Value), floats: plan.SampleFloats || plan.BlendFloats,
+            bools: plan.BlendBools, writes: plan.WriteBools, points: plan.BlendPoints);
 
-    private static NifScene Read(NifModel model, bool floats = false, bool bools = false, bool writes = false)
+    private static NifScene Read(NifModel model, bool floats = false, bool bools = false, bool writes = false, bool points = false)
     {
         if (model.Version != 0x14020007 || model.BSVersion is not (83 or 100))
             throw new NotSupportedException($"Expected a Skyrim NIF, got {model.Version:X8}/{model.BSVersion}.");
@@ -56,7 +58,11 @@ internal sealed record NifScene(string Project, int? Manager, NifScene.Entry[] C
             controllers.Add(new(model.IndexOf(sequence), model.GetName(sequence),
                 new(Number(sequence, "Stop Time"), Number(sequence, "Start Time"),
                     Number(sequence, "Frequency"), cycle == Cycle.Loop, text))
-                { Floats = floats ? NifFloat.Read(model, sequence) : [], Bools = bools || writes ? NifBool.Read(model, sequence) : [] });
+                {
+                    Floats = floats ? NifFloat.Read(model, sequence) : [],
+                    Bools = bools || writes ? NifBool.Read(model, sequence) : [],
+                    Points = points ? NifPoint.Read(model, sequence) : []
+                });
         }
         return new(project, model.IndexOf(manager), [.. controllers])
         {
@@ -157,6 +163,25 @@ internal sealed record NifScene(string Project, int? Manager, NifScene.Entry[] C
             var scene = Read(NifModel.Load(stream, Schema.Value), bools: true);
             foreach (var entry in scene.Controllers)
                 foreach (var block in entry.Bools)
+                    yield return block.Probe(relative, entry.Block, entry.Data.Start, entry.Data.End);
+        }
+    }
+
+    internal static IEnumerable<object> PointProbes(string directory)
+    {
+        SequencePointKey[] control = [
+            new(.25f, new(-.7f, .8f, .125f), Backward: new(.2f, -.3f, 4), Bias: .25f),
+            new(.375f, new(.2f, .1f, 2), new(1, .2f, .3f), Tension: .3f, Continuity: -.7f),
+            new(1, new(1.7f, -.1f, 6), Bias: -.3f), new(2, new(-3, 5, 1), Backward: new(.125f, -.5f, 3))];
+        foreach (var mode in Enum.GetValues<SequenceFloatMode>())
+            yield return new NifPoint(-1, -1, null, 0, new(float.MinValue), mode,
+                mode == SequenceFloatMode.Pose ? [] : control).Probe("<control>", -1, 0, 2);
+        foreach (var (relative, bytes) in Scenes(directory))
+        {
+            using var stream = new MemoryStream(bytes, writable: false);
+            var scene = Read(NifModel.Load(stream, Schema.Value), points: true);
+            foreach (var entry in scene.Controllers)
+                foreach (var block in entry.Points)
                     yield return block.Probe(relative, entry.Block, entry.Data.Start, entry.Data.End);
         }
     }
