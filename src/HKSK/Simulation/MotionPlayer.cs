@@ -96,9 +96,13 @@ public sealed record Fade(double Seconds, Timing Timing = Timing.Independent,
     {
         float total = age + remaining;
         if (total == 0) return 0;
-        // AD7280 rounds square and cube before combining them. A weight
-        // one ULP below 1 can keep an outgoing control track present.
-        float t = Math.Min(age + offset, total) / total;
+        return NativeCurve(Math.Min(age + offset, total) / total);
+    }
+
+    // AD7280 rounds square and cube before combining them. A weight
+    // one ULP below 1 can keep an outgoing control track present.
+    private float NativeCurve(float t)
+    {
         float square = t * t, cube = square * t;
         return Math.Clamp(Curve switch
         {
@@ -113,7 +117,8 @@ public sealed record Fade(double Seconds, Timing Timing = Timing.Independent,
     internal float PredictedWeight(float age, float offset)
     {
         float total = age + Remaining(age);
-        return total == 0 ? 0 : (float)Evaluate(Math.Clamp((age + offset) / total, 0, 1));
+        // C444C8 clamps the quotient before calling the same AD7280.
+        return NativeCurve(total == 0 ? 0 : Math.Clamp((age + offset) / total, 0, 1));
     }
 
     private double Evaluate(double t)

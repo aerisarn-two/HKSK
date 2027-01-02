@@ -306,6 +306,16 @@ one-epsilon ranges select zero percent.
 These are different denominators. Do not convert counts of comparisons,
 loaded graphs, classes or completed startups into a completion percentage.
 
+### Predicted movement weights
+
+`C444C8` adds the visitor offset to transition age, divides by age plus
+remaining time and clamps that quotient before `AD7280`. The latter
+rounds both square and cube to float32 before evaluating the polynomial.
+The pose path clamps time before division. Using a double polynomial
+for predicted weights previously produced errors up to `2.98023E-07`
+in nested machines. The cumulative stock replay now requires zero
+numerical error across all 2,230,141 `65237` comparisons.
+
 ### Synchronized clip event filtering
 
 ```sh

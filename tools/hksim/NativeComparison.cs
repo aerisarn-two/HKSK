@@ -16823,7 +16823,8 @@ internal static class NativeComparison
         foreach (var (key, stat) in stats)
             Console.WriteLine($"{key}: {stat.Count} comparisons, peak error {stat.Peak:G6}");
         return stats.Count == (stock ? 1354 : 1330) && stats.All(s => s.Value.Count > 0 &&
-            s.Value.Peak < (s.Key == "composed clocks" ? 1e-5 : 2e-6)) ? 0 : 1;
+            (s.Key.StartsWith("65237 ", StringComparison.Ordinal) ? s.Value.Peak == 0 :
+                s.Value.Peak < (s.Key == "composed clocks" ? 1e-5 : 2e-6))) ? 0 : 1;
     }
 
     private static void ReferenceTracks(JsonElement cases, Action<string, double, double, double> check)
