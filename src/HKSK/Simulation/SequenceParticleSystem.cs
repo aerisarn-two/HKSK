@@ -2,7 +2,7 @@ using System.Numerics;
 
 namespace HKSK.Simulation;
 
-public enum SequenceParticleModifier { AgeDeath, Lod, Emitter, Spawn, Position, BoundUpdate, SimpleColor, Scale, Rotation }
+public enum SequenceParticleModifier { AgeDeath, Lod, Emitter, Spawn, Position, BoundUpdate, SimpleColor, Scale, Rotation, SubTexture }
 public readonly record struct SequenceParticleLod(float Begin, float End, float Emission, float Radius);
 public readonly record struct SequenceParticleView(float Distance, bool IgnoreDistance);
 
@@ -31,6 +31,8 @@ public sealed class SequenceParticleSystem
     public SequenceParticleColor? ColorCurve { get; init; }
     public SequenceParticleScale? SizeCurve { get; init; }
     public SequenceParticleRotation? Rotation { get; set; }
+    public SequenceParticleAtlas? Atlas { get; init; }
+    public SceneRandom? Random { get; init; }
 
     public SequenceParticleSystem(ushort capacity, SequenceParticleChannels channels, uint imageCount = 0,
         short updateSkip = -1, SequenceBound initialBound = default)
@@ -81,6 +83,14 @@ public sealed class SequenceParticleSystem
                     if (batch.Active == 0) goto Done;
                     break;
                 case SequenceParticleModifier.Spawn: break; // FB9810, no death callback attached
+                case SequenceParticleModifier.SubTexture:
+                    if (batch.Active != 0 && batch.Channels.HasFlag(SequenceParticleChannels.Image))
+                    {
+                        var atlas = Atlas ?? throw new InvalidOperationException("Missing particle atlas.");
+                        var random = Random ?? throw new InvalidOperationException("Missing scene random stream.");
+                        for (int i = 0; i < batch.Active; i++) records[i] = atlas.Update(records[i], random);
+                    }
+                    break;
                 case SequenceParticleModifier.Rotation:
                     if (batch.Channels.HasFlag(SequenceParticleChannels.Spin))
                         for (int i = 0; i < batch.Active; i++)

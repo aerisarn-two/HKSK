@@ -21,7 +21,7 @@ public enum SequenceParticleChannels { None = 0, Color = 1, Radius = 2, Size = 4
 public enum SequenceVolume { Box, Cylinder, Sphere }
 public readonly record struct SequenceParticle(int Index, Vector3 Position, Vector3 Velocity, float Age,
     float LifeSpan, float Born, Vector4? Color, float? Radius, float? Size, byte? Image,
-    SequenceParticleSpin? Spin = null, Vector3? Axis = null);
+    SequenceParticleSpin? Spin = null, Vector3? Axis = null, SequenceAtlasCursor? Atlas = null);
 
 /// <summary>FA3E20 reserves a contiguous new-particle range after the active
 /// records. Systems may have multiple emitters sharing this storage.</summary>

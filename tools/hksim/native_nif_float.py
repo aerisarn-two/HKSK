@@ -15,7 +15,7 @@ from native_nif_targets import map_targets, target_visits
 from native_nif_shader import map_shaders, shader_visits
 from native_nif_visits import prepare
 from native_nif_transform import map_transforms, transform_visits
-from native_particles import map_life, map_particles
+from native_particles import map_life, map_particles, seed_scene
 
 
 def controller_ids(native):
@@ -261,6 +261,17 @@ def replay(native, load, traversal, report, cleanup):
     counts = Counter()
     context, bind = traversal
     objects = {}
+    if any((v.get("simulation") or {}).get("atlas") for v in report.get("volumeSource") or []):
+        seed_scene(native, report["sceneSeed"], alloc(16))
+        def draw(uc, address, size, unused):
+            counts["sceneDraws"] += 1
+        pc = base+0xce44e0
+        cleanup.callback(u.hook_del, u.hook_add(UC_HOOK_CODE, draw, begin=pc, end=pc))
+        expected_draws = max((v["simulation"]["sceneDraws"] for step in report["updateTrace"]
+                              for v in step["visits"] if (v.get("simulation") or {}).get("sceneDraws") is not None),
+                             default=0)
+    else:
+        expected_draws = 0
     target_nodes, visit, scalar_visit, emit = target_visits(native, alloc, blends, targets, cleanup, context,
                                                            objects, scalars, emitters, sources, report.get("volumeSource"),
                                                            report.get("updateSource"))
@@ -432,6 +443,7 @@ def replay(native, load, traversal, report, cleanup):
         if not timed:
             targets_at(frame)
     assert counts["frames"]
+    assert counts["sceneDraws"] == expected_draws
     return counts
 
 

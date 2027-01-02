@@ -60,7 +60,11 @@ def check_particle(u, arrays, p, key):
             "<"+fmt, *(value if isinstance(value, list) else [value]))
         actual = bytes(u.mem_read(address, len(expected)))
         assert actual == expected, (key, i, field, expected.hex(), actual.hex())
-    assert u.mem_read(info+32*i+24, 8) == bytes.fromhex("0000cdcdffffcdcd")
+    assert u.mem_read(info+32*i+24, 4) == bytes.fromhex("0000cdcd")
+    atlas = p.get("atlas")
+    # FA03B0 resets the step but leaves the old count in a reused row.
+    cursor = struct.pack("<hH", atlas["step"], atlas["count"]) if atlas else b"\xff\xff"
+    assert u.mem_read(info+32*i+28, len(cursor)) == cursor, (key, i, atlas)
 
 
 def volume_visits(native, alloc, cleanup, volumes, targets, owner):
@@ -230,13 +234,58 @@ MODIFIERS = {
     "BoundUpdate": ("NiPSysBoundUpdateModifier", 0x1a62008, 0xfa80d0),
     "SimpleColor": ("BSPSysSimpleColorModifier", 0x1b4ddb8, 0x157d420),
     "Scale": ("BSPSysScaleModifier", 0x1a73438, 0x1003bd0),
-    "Rotation": ("NiPSysRotationModifier", 0x1a66a20, 0xfb8c80)
+    "Rotation": ("NiPSysRotationModifier", 0x1a66a20, 0xfb8c80),
+    "SubTexture": ("BSPSysSubTexModifier", 0x1a731c8, 0x1003440)
 }
+
+
+def map_scene_random(native, pe):
+    base, u = native.base, native.u
+    assert pe.cstr(base+pe.qword(base+0x17c9270)+2) == "srand"
+    u.mem_map(base+0xce4000, 4096, UC_PROT_READ | UC_PROT_EXEC)
+    off = pe.va2off(base+0xce4000)
+    u.mem_write(base+0xce4000, pe.d[off:off+4096])
+    u.mem_protect(base+0x219e000, 4096, UC_PROT_READ | UC_PROT_WRITE)
+    u.mem_map(base+0x219f000, 4096, UC_PROT_READ | UC_PROT_WRITE)
+
+
+def seed_scene(native, seed, stub):
+    base, put = native.base, native.movement.put
+    put(stub, "B", 0xc3)  # CRT output is supplied independently
+    put(base+0x17c9270, "Q", stub)
+    native.call(0xce4460, base+0x219e810, seed)
+    assert native.u.mem_read(base+0x219f1d4, 5) == struct.pack("<IB", 623, 1)
+
+
+def scene_random(exe, rows):
+    from native_nif_float import fixture
+    n, _ = fixture(exe, True, True)
+    map_scene_random(n, PE(exe))
+    stub = 0x1900000
+    n.u.mem_map(stub, 4096)
+    counts = Counter()
+    for row in map(json.loads, rows):
+        seed_scene(n, row["seed"], stub)
+        for i, word in enumerate(row["words"]):
+            n.call(0xce44e0, n.base+0x219e810, 0xffffffff)
+            actual = n.u.reg_read(x.UC_X86_REG_EAX)
+            assert actual == word, (row["seed"], i, actual, word)
+            counts["words"] += 1
+        counts["seeds"] += 1
+    assert counts["words"]
+    print(json.dumps(counts))
+
+
+def check_scene_cursor(native, step, key):
+    if step.get("sceneDraws") is not None:
+        cursor = (step["sceneDraws"] + 623) % 624
+        assert native.u.mem_read(native.base+0x219f1d4, 4) == struct.pack("<I", cursor), (key, cursor)
 
 
 def map_life(native, pe):
     base, u = native.base, native.u
     map_appearance(native, pe)
+    map_scene_random(native, pe)
     for page in (0xf14000, 0xf15000, 0xfab000, 0xfa6000, 0xfb7000, 0xfa8000,
                  0x157e000, 0x14e7000, 0x1b2e000, 0x1b4e000, 0x1b4000, 0xfb8000):
         if not any(a <= base+page <= b for a, b, _ in u.mem_regions()):
@@ -283,6 +332,8 @@ class SceneLife:
                 capacity, = struct.unpack("<H", u.mem_read(data+0x12, 2))
                 self.rotation = tuple(alloc(width*capacity) for width in (4, 4, 12))
                 bind_rotation(put, ptr, data, source["rotation"], self.rotation)
+            elif kind == "SubTexture":
+                put(ptr+48, "7i", *source["atlas"])
             elif kind == "Scale":
                 samples = source["scales"]
                 scale, values = alloc(32), alloc(4*len(samples))
@@ -306,6 +357,7 @@ class SceneLife:
 
     def verify(self, step, calls, counts, key):
         u, data = self.native.u, self.data
+        check_scene_cursor(self.native, step, key)
         assert calls == self.nodes[:step["visited"]], (key, calls)
         assert u.mem_read(self.obj+0x110, 16) == struct.pack("<4i", *step["bound"]), key
         assert u.mem_read(data+0x14, 16) == struct.pack("<4i", *step["dataBound"]), key
@@ -319,6 +371,7 @@ class SceneLife:
             check_particle(u, self.arrays, particle, key)
             check_rotation(u, self.rotation, particle, key)
             counts["liveSpins"] += particle.get("spin") is not None
+            counts["liveAtlas"] += particle.get("atlas") is not None
         counts["liveActive"] += len(step["active"])
         counts["liveModifiers"] += len(calls)
         counts["liveVisits"] += 1
@@ -367,6 +420,8 @@ class Life:
         put(obj+0x110, "16x")
         put(self.data+0x14, "16x")
         put(self.data+0x50, "16x")
+        if row.get("sceneSeed") is not None:
+            seed_scene(n, row["sceneSeed"], self.arena+0x1800)
         self.clocked = row["clocked"]
         if self.clocked:
             put(TLS+0x80+0x9cc, "I16x", 0xffffffff)
@@ -393,6 +448,8 @@ class Life:
                 put(ptr+48, "4i", *row["lod"])
             elif kind == "Rotation":
                 bind_rotation(put, ptr, self.data, row["rotation"], self.rotation)
+            elif kind == "SubTexture":
+                put(ptr+48, "7i", *row["atlas"])
             put(link, "Q", node)
             put(node+16, "Q", ptr)
             link = node
@@ -420,6 +477,7 @@ class Life:
         else:
             n.call(0xf99510, obj, xmm1=step["time"], limit=500000)
         assert self.calls == self.nodes[:step["visited"]], (key, self.calls)
+        check_scene_cursor(n, step, key)
         assert u.mem_read(obj+0x180, 17) == struct.pack("<3ifB", *step["scales"], step["systemTime"],
                                                      step["reset"] and not step["published"]), key
         changed = step["changed"]
@@ -440,6 +498,7 @@ class Life:
             check_rotation(u, self.rotation, particle, key)
             counts["spins"] += particle.get("spin") is not None
             counts["axes"] += particle.get("axis") is not None
+            counts["atlas"] += particle.get("atlas") is not None
         counts["active"] += active
         counts["boundChanges"] += changed
         counts["rotating"] += cursor != 0
@@ -562,5 +621,7 @@ if __name__ == "__main__":
         raise RuntimeError("Run without -O: comparison assertions are required.")
     if sys.argv[2:] == ["--appearance"]:
         appearance(Path(sys.argv[1]), sys.stdin)
+    elif sys.argv[2:] == ["--scene-random"]:
+        scene_random(Path(sys.argv[1]), sys.stdin)
     else:
         run(Path(sys.argv[1]), sys.stdin)

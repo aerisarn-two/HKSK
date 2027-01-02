@@ -1123,6 +1123,33 @@ These all store angles and speeds without axes. Native replay matched
 590 rotating births and 1,321 active angle/speed pairs. Live emitter
 settings differed from the saved inputs for 113 of these births.
 
+### Scene random stream and particle atlases
+
+```sh
+dotnet "$sim" --sample-scene-random |
+  python3 tools/hksim/native_particles.py "$exe" --scene-random
+dotnet "$sim" --sample-particle-atlas |
+  python3 tools/hksim/native_particles.py "$exe"
+```
+
+`sceneSeed` supplies the initial seed for the shared `+219E810` stream.
+The stock probe uses `0x85e2a41f` per scene. `CE4460` starts at word
+623. `CE44E0` refreshes in place at cursor zero and reads the cursor
+itself for the last lookahead. Four seeds matched all 7,496 native words
+across repeated refreshes. The fixture supplies the independent CRT
+draws; it does not reconstruct the game's initial time seed or other
+consumers of either stream.
+
+`BSPSysSubTexModifier` (`1003440`) stores signed progress and unsigned
+frame count separately. It chooses the count on first update, then
+uses `1D6E40` for the first image or loop restart, consuming a draw even
+for zero variation. A jump across several steps increments the image
+only once. The control matched 64,729 atlas observations across 36
+schedules, including retirement, slot reuse and signed step overflow.
+The installed probe gained 11 systems and matched 304 live atlas rows
+and 198 draws. Without `sceneSeed`, systems needing the stream report
+the missing dependency in `particleExclusions`.
+
 The manager links sequences in storage order (`F4F46B`). `F501F0`
 rejects an already owned pointer. `F52F63` replaces the name lookup
 when another object has the same fixed name. `native_sequence.lookups`

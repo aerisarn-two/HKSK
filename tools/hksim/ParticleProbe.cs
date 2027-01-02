@@ -7,6 +7,18 @@ internal static class ParticleProbe
 {
     internal static int[] Words(params float[] values) => Array.ConvertAll(values, BitConverter.SingleToInt32Bits);
 
+    internal static IEnumerable<object> RandomStreams()
+    {
+        foreach (uint seed in new uint[] { 0, 1, 0x85e2a41f, uint.MaxValue })
+        {
+            var random = new SceneRandom(seed);
+            yield return new { seed, words = Enumerable.Range(0, 1874).Select(_ => random.NextWord()).ToArray() };
+        }
+    }
+
+    internal static int[]? AtlasSettings(SequenceParticleAtlas? atlas) => atlas is { } a
+        ? Words(a.Start, a.StartVariation, a.End, a.LoopStart, a.LoopVariation, a.Count, a.CountVariation) : null;
+
     internal static int[] Settings(SequenceBirthSettings s) =>
         Words(s.Speed, s.SpeedVariation, s.Declination, s.DeclinationVariation, s.PlanarAngle,
             s.PlanarVariation, s.Color.X, s.Color.Y, s.Color.Z, s.Color.W,
@@ -24,12 +36,17 @@ internal static class ParticleProbe
             info = Words(v.X, v.Y, v.Z, p.Age, p.LifeSpan, p.Born),
             spin = p.Spin is { } spin ? Words(spin.Angle, spin.Speed) : null,
             axis = p.Axis is { } axis ? Words(axis.X, axis.Y, axis.Z) : null,
+            p.Atlas,
             color = p.Color is { } c ? Words(c.X, c.Y, c.Z, c.W) : null,
             radius = p.Radius is float r ? BitConverter.SingleToInt32Bits(r) : (int?)null, p.Size, p.Image };
     }
 
-    internal static IEnumerable<object> Life(bool clocked, bool rotate)
+    internal enum Schedule { Life, Feedback, Rotation, Atlas }
+
+    internal static IEnumerable<object> Life(Schedule schedule)
     {
+        bool clocked = schedule != Schedule.Life;
+        bool rotate = schedule is Schedule.Rotation or Schedule.Atlas;
         var rng = new Random(0x1217);
         for (int i = 0; i < 36; i++)
         {
@@ -56,7 +73,17 @@ internal static class ParticleProbe
                 rotation = new(i < 16 ? 0 : 132, i < 16 ? 0 : 58, angle, i < 16 ? 0 : 14,
                     new(2, -.125f, 4), (i & 4) != 0, (i & 2) != 0);
             }
-            var particles = new SequenceParticleSystem(capacity, channels, imageCount, skip) { Lod = lod, Rotation = rotation };
+            SequenceParticleAtlas? atlas = null;
+            SceneRandom? random = null;
+            if (schedule == Schedule.Atlas)
+            {
+                if (i % 7 != 0) channels |= SequenceParticleChannels.Image;
+                random = new SceneRandom((uint)i * 0x70b1321u);
+                atlas = new(1, i % 2 == 0 ? 0 : 6, 6, .75f, i % 3 == 0 ? 0 : 3.125f,
+                    new float[] { 0, 8, 63, 40000 }[i % 4], i % 5 == 0 ? 0 : 14);
+            }
+            var particles = new SequenceParticleSystem(capacity, channels, imageCount, skip)
+                { Lod = lod, Rotation = rotation, Atlas = atlas, Random = random };
             float frequency = new float[] { 1, .73f, 0, -.5f }[(i / 3) % 4];
             float phase = (i % 5) * .083f;
             bool loop = i % 2 == 0;
@@ -73,6 +100,7 @@ internal static class ParticleProbe
                 int at = Array.IndexOf(modifiers, Position) + (i % 5 == 0 ? 1 : 0);
                 modifiers = [.. modifiers[..at], Rotation, .. modifiers[at..]];
             }
+            if (atlas != null) modifiers = [.. modifiers, SubTexture];
             var settings = new SequenceBirthSettings(7, 3, 1.57f, 1, 0, 3, new(.5f, 1, .84f, 1),
                 .9f, i % 3 == 2 ? 1.3f : .45f, .51f, .57f);
             var identity = new SceneLocal(Matrix4x4.Identity, 1);
@@ -108,6 +136,7 @@ internal static class ParticleProbe
                 visits.Add(new { time = clock, ages, draws, first, count, particles = pending,
                     emitter.Remainder, limit, factor, update = new { time, reset, view, visited, particles.First,
                         enabled, force, published, pending = particles.Pending.Length, systemTime = particles.Time,
+                        sceneDraws = random?.Draws,
                         clock = Words(controller.StartTime, controller.LastTime, controller.Accumulated, controller.ScaledTime),
                         changed = published && particles.BoundPresenceChanged,
                         particles.Cursor, particles.UpdateSkip, bound = NifBounds.Raw(particles.Bound),
@@ -117,6 +146,7 @@ internal static class ParticleProbe
             }
             yield return new { i, shape, skip, modifiers, clocked, frequency, phase, loop,
                 rotation = RotationSettings(rotation, channels),
+                atlas = AtlasSettings(atlas), sceneSeed = random?.Seed,
                 channels = (int)channels, capacity, active = 0, imageCount,
                 restored = false, radiusScale = 1, system = Raw(identity), relative = Raw(identity), node = (int?)null,
                 lod = Words(lod.Begin, lod.End, lod.Emission, lod.Radius), dimensions = Words(3, 4, .45f),

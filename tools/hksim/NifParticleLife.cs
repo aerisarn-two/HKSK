@@ -5,7 +5,7 @@ using Kind = HKSK.Simulation.SequenceParticleModifier;
 
 /// <summary>Bind only complete modifier lists. Each unbound system keeps
 /// its previous probe boundary and reports the missing operation.</summary>
-internal sealed class NifParticleLife(NifHierarchy hierarchy, NifBounds bounds)
+internal sealed class NifParticleLife(NifHierarchy hierarchy, NifBounds bounds, SceneRandom? random)
 {
     private sealed record Slot(SequenceParticleSystem System, Kind[] Modifiers, int? RotationBlock);
     private readonly Dictionary<int, Slot> slots = [];
@@ -45,6 +45,7 @@ internal sealed class NifParticleLife(NifHierarchy hierarchy, NifBounds bounds)
                 "BSPSysSimpleColorModifier" => Kind.SimpleColor,
                 "BSPSysScaleModifier" => Kind.Scale,
                 "NiPSysRotationModifier" => Kind.Rotation,
+                "BSPSysSubTexModifier" => Kind.SubTexture,
                 "NiPSysPositionModifier" => Kind.Position,
                 "NiPSysBoundUpdateModifier" => Kind.BoundUpdate,
                 _ => null
@@ -67,6 +68,15 @@ internal sealed class NifParticleLife(NifHierarchy hierarchy, NifBounds bounds)
         SequenceParticleColor? curve = byKind.TryGetValue(Kind.SimpleColor, out var colors)
             ? NifParticleAppearance.Color(model, colors) : null;
         var channels = batch.Channels;
+        SequenceParticleAtlas? atlas = null;
+        if (byKind.TryGetValue(Kind.SubTexture, out var texture))
+        {
+            if (random == null && channels.HasFlag(SequenceParticleChannels.Image)) return Exclude("Missing sceneSeed");
+            float Value(string key) => model.FindItem(texture, key)?.Value.ToFloat()
+                ?? throw new InvalidDataException($"Missing atlas {key}.");
+            atlas = new(Value("Start Frame"), Value("Start Frame Fudge"), Value("End Frame"),
+                Value("Loop Start Frame"), Value("Loop Start Frame Fudge"), Value("Frame Count"), Value("Frame Count Fudge"));
+        }
         SequenceParticleRotation? rotation = null;
         int? rotationBlock = null;
         if (byKind.TryGetValue(Kind.Rotation, out var rot))
@@ -87,11 +97,12 @@ internal sealed class NifParticleLife(NifHierarchy hierarchy, NifBounds bounds)
         }
         var system = new SequenceParticleSystem(batch.Capacity, channels, batch.ImageCount, skip, bounds.Model(target.Object))
         {
-            Lod = settings, ColorCurve = curve, SizeCurve = scales == null ? null : new(scales), Rotation = rotation
+            Lod = settings, ColorCurve = curve, SizeCurve = scales == null ? null : new(scales), Rotation = rotation,
+            Atlas = atlas, Random = random
         };
         slots.Add(target.Object, new(system, [.. order], rotationBlock));
         return new { skip, order, lod = Words(settings.Begin, settings.End, settings.Emission, settings.Radius),
-            rotation = RotationSettings(rotation, channels),
+            rotation = RotationSettings(rotation, channels), atlas = AtlasSettings(atlas),
             colors = curve is { } c ? NifParticleAppearance.Raw(c) : null, scales = scales == null ? null : Words(scales) };
     }
 
@@ -107,6 +118,7 @@ internal sealed class NifParticleLife(NifHierarchy hierarchy, NifBounds bounds)
             if (system.BoundPresenceChanged) hierarchy.MarkParticleBoundTransition(id);
         }
         return new { visited, system.First, pending = system.Pending.Length, bound = NifBounds.Raw(system.Bound),
+            sceneDraws = system.Atlas == null ? null : random?.Draws,
             dataBound = NifBounds.Raw(system.DataBound), system.UpdateSkip, system.Cursor,
             history = system.History.ToArray().Select(NifBounds.Raw).ToArray(),
             active = system.Active.ToArray().Select(Record).ToArray() };

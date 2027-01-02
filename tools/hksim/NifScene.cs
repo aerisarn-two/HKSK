@@ -283,6 +283,7 @@ internal sealed record NifScene(string Project, int? Manager, NifScene.Entry[] C
         var plan = new SequenceReplay.Plan(30, WriteBools: true, WriteShaders: true, SceneVisits: true, SceneTimes: times,
             ParticleUpdates: stage >= ProbeStage.Updates,
             ParticleLife: stage >= ProbeStage.Particles,
+            SceneSeed: stage >= ProbeStage.Particles ? 0x85e2a41fu : null,
             VolumeDraws: stage >= ProbeStage.Volumes ? Enumerable.Range(0, 65536).Select(_ => random.Next(32768)).ToArray() : null,
             WriteTransforms: transforms, WorldCounters: counters, WriteBounds: stage >= ProbeStage.Bounds,
             WriteScalars: stage >= ProbeStage.Scalars, ParticleFrames: stage >= ProbeStage.Emitters ?
