@@ -407,7 +407,7 @@ public sealed class MachinePlayer
             owner.RebuildChildren(player);
         if (effect != null) effect.Echoed = generatorEchoes.Add;
         return BlenderPlayer.FromState(group, links?.Of(group).Words ?? variables, c => Resolve(c,
-            effect?.Destination == c ? resolve : resolveLeaf), ragdoll, create, entry,
+            effect?.Destination == c && c.m_variableBindingSet?.m_bindings.Count is not > 0 ? resolve : resolveLeaf), ragdoll, create, entry,
             (wrapper, rig) =>
             {
                 // The tree visits nested wrappers individually, child first.

@@ -367,7 +367,8 @@ public sealed partial class BlenderPlayer
 
         public override void Copy(List<BlenderOperation> order)
         {
-            if (Selector != null) Selection = Bindings!.Select(Selector, order);
+            if (Effect != null) Effect.Copy(Bindings!.Copy(Effect.Inputs, order));
+            else if (Selector != null) Selection = Bindings!.Select(Selector, order);
             else if (Bindings != null) Inputs = Bindings.Copy(Inputs, order);
         }
 
@@ -663,11 +664,12 @@ public sealed partial class BlenderPlayer
         var machines = visit.Machines;
         if (effect != null)
         {
-            if (owner == null || top.Children[0] is not Leaf source || source.Clip != owner.DirectClip ||
+            if (owner == null || top.Children[0] is not Leaf source || source.Clip != owner.Destination ||
                 top.Children[2] is not Leaf || machines.Count != 0 || owner.Borrowed)
                 throw new NotSupportedException("Generator transitions require direct clip endpoints and a machine-free transition generator.");
             source.Clock = owner.DestinationClock!;
             source.Rate = owner.ActiveControls.Single().Rate;
+            source.Start = owner.DestinationStart;
             source.Active = true;
             source.Delta = owner.LastDelta;
             effect.Activate(node => node == effect.Source, owner.DefaultEvents);
@@ -1157,10 +1159,10 @@ public sealed partial class BlenderPlayer
         if (group.Slots.Length > 1) group.Weights[group.Slots[1]] = second;
     }
 
-    internal (MotionClip Clip, ClipClock Clock, float Rate, double Speed, ClipRates? Rates) EffectDestination()
+    internal (MotionClip Clip, ClipClock Clock, float Rate, float Start, double Speed, ClipRates? Rates) EffectDestination()
     {
         var leaf = (Leaf)root.Children[2];
-        return (leaf.Clip, leaf.Clock, leaf.Rate, leaf.Speed, leaf.Rates);
+        return (leaf.Clip, leaf.Clock, leaf.Rate, leaf.Start, leaf.Speed, leaf.Rates);
     }
 
     private void SynchronizeRecord(Node node, List<Node> next, List<BlenderOperation> order)

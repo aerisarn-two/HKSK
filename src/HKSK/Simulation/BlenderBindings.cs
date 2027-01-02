@@ -56,10 +56,12 @@ public sealed class BlenderBindings
                     copies.Add((index, b.m_memberPath, child));
                     continue;
                 }
+                var type = target is hkbGeneratorTransitionEffect && b.m_memberPath == "syncToGeneratorStartTime"
+                    ? VariableType.VARIABLE_TYPE_BOOL : VariableType.VARIABLE_TYPE_REAL;
                 if (!paths.Contains(b.m_memberPath) || !seen.Add(b.m_memberPath) ||
                     set.m_indexOfBindingToEnable != -1 || b.m_bitIndex != -1 ||
                     b.m_bindingType != (sbyte)BindingType.BINDING_TYPE_VARIABLE ||
-                    (uint)index >= variables.Count || variables.TypeOf(index) != VariableType.VARIABLE_TYPE_REAL)
+                    (uint)index >= variables.Count || variables.TypeOf(index) != type)
                     throw new NotSupportedException($"Unsupported live binding {target.GetType().Name}.{b.m_memberPath}.");
                 if (target is hkbClipGenerator) clipCopies[child].Add((index, b.m_memberPath));
                 else copies.Add((index, b.m_memberPath, child));
@@ -73,6 +75,12 @@ public sealed class BlenderBindings
                 Add(clip, slot, "playbackSpeed", "startTime", "userControlledTimeFraction");
             }
             else Add(clip, slot, "playbackSpeed", "startTime");
+        }
+        if (generator is hkbGeneratorTransitionEffect effect)
+        {
+            clipCopies = [];
+            Add(effect, -1, "blendInDuration", "blendOutDuration", "syncToGeneratorStartTime");
+            return;
         }
         if (generator is BGSGamebryoSequenceGenerator sequence)
         {
@@ -159,6 +167,22 @@ public sealed class BlenderBindings
     {
         if (copies.Count != 0) order?.Add(new(BlenderAction.Copy, copies[0].Index));
         return ManualSelection.Read(node, variables);
+    }
+
+    internal GeneratorEffectInputs Copy(GeneratorEffectInputs inputs, List<BlenderOperation> order)
+    {
+        foreach (var (index, path, _) in copies)
+        {
+            order.Add(new(BlenderAction.Copy, index));
+            inputs = path switch
+            {
+                "blendInDuration" => inputs with { BlendInDuration = variables.Real(index) },
+                "blendOutDuration" => inputs with { BlendOutDuration = variables.Real(index) },
+                "syncToGeneratorStartTime" => inputs with { SyncToGeneratorStartTime = variables.Bool(index) },
+                _ => throw new InvalidOperationException(path)
+            };
+        }
+        return inputs;
     }
 
     internal float? CopyClip(int slot, ref float rate, ref float start, float duration, List<BlenderOperation>? order)

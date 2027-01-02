@@ -2193,10 +2193,19 @@ all endpoint alias patterns, signed rates, all four event and re-entry
 modes, no movement collection and a bound selector changing the period
 twice. The isolated run matched 334,664 comparisons exactly.
 
-This comparison covers unbound direct clip endpoints, a clip or selector
+`--bindings` supplies pre-resolved REAL and BOOL fields for the mandatory
+`generatorBindings` group. `ADBA30` copies inputs into the clone, but
+`B1C8F9`–`B1C90A` initializes the effective lengths only at activation.
+Later changes to `blendInDuration` or `blendOutDuration` leave the scaled
+lengths intact. `B1CF7B` instead reads `syncToGeneratorStartTime` live.
+Both clip `playbackSpeed` and `startTime` continue to bind after handoff.
+The 160 schedules cover 3,840 frames, 1,248 live input snapshots, 4,736
+clip updates, 114 echo requests and 40 seeks (36,672 exact comparisons).
+
+These comparisons cover ordinary direct clip endpoints, a clip or selector
 as transition generator and one uninterrupted effect. Composite endpoints,
-machines inside the transition generator, bound effect fields, interruptions,
-and absolute character-world publication need separate coverage.
+machines inside the transition generator, interruptions, and absolute
+character-world publication need separate coverage.
 
 ### Blender generation order
 

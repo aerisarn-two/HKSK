@@ -113,6 +113,7 @@ public sealed class MachineRuntime
     internal GeneratorEffect? StartedGenerator => active.LastOrDefault()?.Generator;
     public GeneratorEffectStage? GeneratorStage => StartedGenerator?.Stage;
     public ToGeneratorState? GeneratorTarget => StartedGenerator?.Target;
+    public GeneratorEffectInputs? GeneratorInputs => StartedGenerator?.Inputs;
     public (float In, float Out)? GeneratorDurations => StartedGenerator is { } generator
         ? (generator.BlendInTime, generator.BlendOutTime) : null;
     public bool TryDequeueEvent(out GraphEvent item) => notifications.Queue.TryDequeue(out item);
@@ -291,12 +292,9 @@ public sealed class MachineRuntime
         if (effect is hkbGeneratorTransitionEffect generator)
         {
             if (!graphClocks || generator.m_transitionGenerator == null ||
-                generator.m_variableBindingSet?.m_bindings.Count > 0 ||
-                !float.IsFinite(generator.m_blendInDuration) || generator.m_blendInDuration < 0 ||
-                !float.IsFinite(generator.m_blendOutDuration) || generator.m_blendOutDuration < 0 ||
                 !Enum.IsDefined((Reentry)generator.m_selfTransitionMode) ||
                 !Enum.IsDefined((TransitionEvents)generator.m_eventMode))
-                throw new NotSupportedException($"Expected an unbound generator effect with graph clocks: {effect.m_name}.");
+                throw new NotSupportedException($"Expected a generator effect with graph clocks: {effect.m_name}.");
             return;
         }
         if (effect is not hkbBlendingTransitionEffect blend ||

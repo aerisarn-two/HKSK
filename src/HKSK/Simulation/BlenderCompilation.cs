@@ -51,7 +51,7 @@ public sealed partial class BlenderPlayer
             {
                 case hkbGeneratorTransitionEffect when Effect is { } effect && node == effect.Saved:
                     path.Result = new Branch(--group, node.m_name, BlenderFlags.None, -1, 0, 0,
-                        new(0, 0, [], [1, 1, 1]), null)
+                        new(0, 0, [], [1, 1, 1]), new(node, variables))
                         { Saved = node, Effect = effect, Children = new Node[3] };
                     return [new(0, effect.Source), new(1, effect.Transition), new(2, effect.Destination)];
                 case hkbClipGenerator clip:
@@ -170,7 +170,11 @@ public sealed partial class BlenderPlayer
             if (node is hkbPoseMatchingGenerator match) ValidateCandidate(match, edge.Slot, child);
             var inputs = (path.Result as Branch)?.Bindings;
             if (node is hkbModifierGenerator or hkbGeneratorTransitionEffect && child is hkbClipGenerator direct)
+            {
                 inputs = new(direct, variables);
+                if (node is hkbGeneratorTransitionEffect && child == Effect!.Destination && inputs.Indices.Any())
+                    Effect.DestinationInputs = inputs;
+            }
             incoming = new(inputs, node is hkbGeneratorTransitionEffect ? 0 : edge.Slot);
             return child;
         }

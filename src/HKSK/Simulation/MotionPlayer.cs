@@ -280,6 +280,7 @@ public sealed class MotionPlayer : IMovementNode
     internal IEnumerable<BlenderParents[]> ActiveTreeParents => layers.AsEnumerable().Reverse()
         .Select(layer => layer.Tree).OfType<BlenderPlayer>().Select(tree => tree.ActiveParents.ToArray());
     internal ClipClock? DestinationClock => layers[^1].Clock;
+    internal float DestinationStart => layers[^1].Start;
     internal GraphClock PublishedClock => SourceClock(layers[^1], null);
     internal IEnumerable<MotionClip> ActiveLeaves => layers.AsEnumerable().Reverse().SelectMany(l => l.ActiveClips);
     internal bool HasMachines => layers.Exists(l => l.Machines.Length > 0 || l.Borrowed);
@@ -838,11 +839,10 @@ public sealed class MotionPlayer : IMovementNode
 
     internal void BeginEffect(GeneratorEffect effect, NestedMachine.TreeFactory compile, NestedMachine.Factory create)
     {
-        if (DirectClip is not { } previous || Borrowed ||
+        if (layers is not [{ Leaf: { } previous, Modifiers: null, Fraction: null, Borrowed: false }] ||
             effect.Destination is not hkbClipGenerator destination ||
-            (PlaybackMode)destination.m_mode is not (PlaybackMode.MODE_SINGLE_PLAY or PlaybackMode.MODE_LOOPING) ||
-            destination.m_variableBindingSet?.m_bindings.Count > 0)
-            throw new NotSupportedException("Generator transitions require unbound direct clip endpoints.");
+            (PlaybackMode)destination.m_mode is not (PlaybackMode.MODE_SINGLE_PLAY or PlaybackMode.MODE_LOOPING))
+            throw new NotSupportedException("Generator transitions require ordinary direct clip endpoints.");
         var tree = compile(effect.Saved, create, null, null, this, effect);
         layers[0] = new(null, 0, tree);
         foreach (var clip in tree.ActiveClips)
@@ -853,8 +853,9 @@ public sealed class MotionPlayer : IMovementNode
 
     private void EndEffect(BlenderPlayer tree)
     {
-        var (clip, clock, rate, speed, rates) = tree.EffectDestination();
-        layers[0] = new(clip, clock.Local) { Clock = clock, Rate = rate, Speed = speed, Rates = rates };
+        var (clip, clock, rate, start, speed, rates) = tree.EffectDestination();
+        layers[0] = new(clip, clock.Local) { Clock = clock, Rate = rate, Start = start, Speed = speed, Rates = rates,
+            Inputs = tree.Effect!.DestinationInputs };
     }
 
     internal void Transition(MotionClip destination, Fade? fade, StateModifiers? modifiers, int? targetState,

@@ -9,7 +9,7 @@ from unicorn import UC_HOOK_CODE
 from unicorn import x86_const as x
 from native_check import Native
 from native_blender import bind_reals
-from native_machine import CLONES, SM, TreePoseJob, allocator, graph_steps
+from native_machine import CLONES, SM, TreePoseJob, allocator, graph_steps, resolved_effects
 from native_tree import selector_binding, selector_node
 
 
@@ -76,6 +76,51 @@ class EffectJob(TreePoseJob):
         super().close()
 
 
+class BoundJob(EffectJob):
+    """Pre-resolved members; ADBA30 and the actual effect clone perform all copies."""
+    def __init__(self, graph, states, tracks, config):
+        super().__init__(graph, states, tracks, config)
+        arena = 0x13f300
+        tracks.put(SM+0x7c, "i", -1)
+        self.word, count = bind_reals(tracks.put, graph, [0x13bc00, *self.clips[:3]],
+                                      [[0x58, 0x5c, 0x60], *[[0x64, 0x60]]*3], arena)
+        assert count == 9
+        tracks.put(arena+512+6*2+4, "B", 0)  # BOOL
+        tracks.put(arena+1024+64+40*2+34, "BB", self.native.modifier_roles["enable"][1], 0)
+        self.hooks.append(resolved_effects(self.native))
+        self.begin(config["initial"])
+
+    def begin(self, values):
+        super().begin()
+        self.native.movement.put(self.word, "ffI6f", *values)
+
+    def snapshot(self):
+        result = super().snapshot()
+        if any(o[0] == "generate" for o in self.operations):
+            result.append(struct.unpack("<ffB", self.native.u.mem_read(CLONES[0]+0x58, 9)))
+        return result
+
+
+def bound_vectors(native):
+    for (middle, target), enter, align, loop, reentry in itertools.product(
+            ((2, 1), (2, 0), (0, 1), (1, 1), (0, 0)), (0, .375), (False, True), (False, True), range(4)):
+        initial = [.2, .4, 0, 1, 0, 1, 0, 1, 0]
+        config = {"in":.31, "out":.49, "align":not align, "transition":middle,
+                  "destination":target, "initial":initial}
+        frames = []
+        for i in range(24):
+            values = [enter if i == 1 else .25, .5 if i == 1 else .125, int(align if i >= 3 else not align),
+                      1.25 if i < 4 else 1, .125, 1.5 if i < 7 else .625, .125 if i < 9 else 0,
+                      1 if i < 4 else 1.25, 0]
+            frames.append(([1] if i == 1 else [], .125, values))
+        specs = [(1.25, 1, []), (1.5, 1, []), (1, 1, []), (1.75, 1, [])]
+        result = graph_steps(native, [(.0625, 60), (.375, 64)], frames, starts=[0]*4, loop=loop,
+                             sync=specs, seconds=1, mode=3, reentry=reentry, trace_modes=True,
+                             generator_effect=lambda g, s, t: BoundJob(g, s, t, config))
+        assert not result["rows"][-1][9], config
+        yield result | {"generator":config}
+
+
 def schedules():
     for (enter, exit), (middle, target), align, loop, mode, reentry in itertools.product(
             ((.25, .25), (0, .5), (.75, .875), (.125, 0), (0, 0), (.17, .41)),
@@ -113,4 +158,5 @@ def vectors(native):
 if __name__ == "__main__":
     native = Native(Path(sys.argv[1]))
     allocator(native)
-    print(json.dumps(list(vectors(native)), separators=(",", ":")))
+    run = bound_vectors if "--bindings" in sys.argv else vectors
+    print(json.dumps(list(run(native)), separators=(",", ":")))

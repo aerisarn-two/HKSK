@@ -608,6 +608,7 @@ internal static class NativeComparison
             };
             var nodes = Enumerable.Range(0, starts?.Length ?? 4).Select(_ => new hkbClipGenerator()).ToArray();
             bool generatorEffect = test.TryGetProperty("generator", out var generatorSpec);
+            bool effectBindings = generatorEffect && generatorSpec.TryGetProperty("initial", out _);
             bool preMovement = !generatorEffect || generatorSpec.TryGetProperty("before", out var pre) && pre.GetBoolean();
             if (ping) foreach (var node in nodes)
             {
@@ -1170,6 +1171,10 @@ internal static class NativeComparison
                 }).ToArray()
             };
             bool effectSelector = generatorEffect && generatorSpec.TryGetProperty("selector", out var selected) && selected.GetBoolean();
+            void SetGeneratorWords(JsonElement words)
+            {
+                for (int j = 0; j < variables.Count; j++) variables.Set(j, words[j].GetSingle());
+            }
             if (generatorEffect)
             {
                 graph.m_states[1].m_generator = nodes[generatorSpec.GetProperty("destination").GetInt32()];
@@ -1196,6 +1201,27 @@ internal static class NativeComparison
                     m_eventMode = test.GetProperty("mode").GetSByte(),
                     m_selfTransitionMode = test.GetProperty("reentry").GetSByte()
                 };
+                if (effectBindings)
+                {
+                    int index = 0;
+                    hkbVariableBindingSet Bind(params string[] paths) => new()
+                    {
+                        m_indexOfBindingToEnable = -1,
+                        m_bindings = paths.Select(path => new hkbVariableBindingSetBinding
+                        {
+                            m_memberPath = path, m_variableIndex = index++, m_bitIndex = -1
+                        }).ToList()
+                    };
+                    edge.m_transition.m_variableBindingSet = Bind("blendInDuration", "blendOutDuration", "syncToGeneratorStartTime");
+                    foreach (var clip in nodes.Take(3)) clip.m_variableBindingSet = Bind("playbackSpeed", "startTime");
+                    variables = Variables.Of(new hkbBehaviorGraph
+                    {
+                        m_data = new() { m_variableInfos = Enumerable.Range(0, index).Select(j =>
+                            new hkbVariableInfo { m_type = (sbyte)(j == 2 ? VariableType.VARIABLE_TYPE_BOOL :
+                                VariableType.VARIABLE_TYPE_REAL) }).ToArray() }
+                    });
+                    SetGeneratorWords(generatorSpec.GetProperty("initial"));
+                }
             }
             if (nested)
             {
@@ -2141,7 +2167,8 @@ internal static class NativeComparison
             if (deadlines) Scan();
             foreach (var frame in test.GetProperty("frames").EnumerateArray())
             {
-                if (effectSelector) variables.Set(0, frame[2].GetSingle());
+                if (effectBindings) SetGeneratorWords(frame[2]);
+                else if (effectSelector) variables.Set(0, frame[2].GetSingle());
                 else if (look)
                 {
                     var v = frame[2][1];
@@ -3085,6 +3112,14 @@ internal static class NativeComparison
                         if (generated.Length != 0)
                         {
                             var observedState = generated.Single();
+                            if (effectBindings)
+                            {
+                                var input = observed[3];
+                                var actual = player.Runtime.GeneratorInputs!.Value;
+                                var expected = new GeneratorEffectInputs(input[0].GetSingle(), input[1].GetSingle(), input[2].GetInt32() != 0);
+                                if (actual != expected) throw new InvalidDataException($"Effect inputs {i}: {actual} vs {expected}.");
+                                check("ADBA30 generator inputs", actual.BlendInDuration, expected.BlendInDuration, 0);
+                            }
                             check("B1CDD0 generator duration", BitConverter.SingleToUInt32Bits(player.Runtime.ActiveDurations.Single()),
                                 observedState[2].GetUInt32(), 0);
                             var intervals = player.Runtime.GeneratorDurations!.Value;
@@ -15715,6 +15750,7 @@ internal static class NativeComparison
         Graphs(data.GetProperty("timedWrappers"), rig, Check);
         Graphs(data.GetProperty("wrapperPaths"), rig, Check);
         Graphs(data.GetProperty("generatorEffects"), rig, Check);
+        Graphs(data.GetProperty("generatorBindings"), rig, Check);
         Graphs(data.GetProperty("parentCuts"), rig, Check);
         Graphs(data.GetProperty("parentReturns"), rig, Check);
         Graphs(data.GetProperty("parentExchanges"), rig, Check);
@@ -16989,7 +17025,7 @@ internal static class NativeComparison
         Console.WriteLine($"PE {data.GetProperty("sha256")}");
         foreach (var (key, stat) in stats)
             Console.WriteLine($"{key}: {stat.Count} comparisons, peak error {stat.Peak:G6}");
-        return stats.Count == (stock ? 1381 : 1357) && stats.All(s => s.Value.Count > 0 &&
+        return stats.Count == (stock ? 1382 : 1358) && stats.All(s => s.Value.Count > 0 &&
             (s.Key.StartsWith("65237 ", StringComparison.Ordinal) ? s.Value.Peak == 0 :
                 s.Value.Peak < (s.Key == "composed clocks" ? 1e-5 : 2e-6))) ? 0 : 1;
     }

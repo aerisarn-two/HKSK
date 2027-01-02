@@ -5,6 +5,9 @@ using static HKSK.Engine.GeneratorEffectStage;
 
 namespace HKSK.Simulation;
 
+/// <summary>Current input members on the effect clone, before duration scaling.</summary>
+public readonly record struct GeneratorEffectInputs(float BlendInDuration, float BlendOutDuration, bool SyncToGeneratorStartTime);
+
 /// <summary>One live hkbGeneratorTransitionEffect, not its shared template.</summary>
 internal sealed class GeneratorEffect(hkbGeneratorTransitionEffect saved, hkbGenerator source, hkbGenerator destination)
 {
@@ -13,12 +16,15 @@ internal sealed class GeneratorEffect(hkbGeneratorTransitionEffect saved, hkbGen
     public hkbGenerator Transition => saved.m_transitionGenerator!;
     public hkbGenerator Destination => destination;
     public Action<ClipEcho>? Echoed { get; set; }
+    public BlenderBindings? DestinationInputs { get; set; }
     public float Age { get; private set; }
     public float Duration { get; private set; }
     public float Remaining => Duration - Age;
-    public float BlendInTime { get; private set; } = saved.m_blendInDuration;
-    public float BlendOutTime { get; private set; } = saved.m_blendOutDuration;
-    public GeneratorEffectStage Stage { get; private set; } = saved.m_blendInDuration == 0 ? Playing : BlendIn;
+    public GeneratorEffectInputs Inputs { get; private set; } =
+        new(saved.m_blendInDuration, saved.m_blendOutDuration, saved.m_syncToGeneratorStartTime);
+    public float BlendInTime { get; private set; }
+    public float BlendOutTime { get; private set; }
+    public GeneratorEffectStage Stage { get; private set; }
     public ToGeneratorState Target { get; private set; } = STATE_INACTIVE;
     public bool Done => Age > 0 && Remaining <= 0 && Target == STATE_ACTIVE; // B1CFF0
     public bool Retired { get; private set; }
@@ -27,6 +33,20 @@ internal sealed class GeneratorEffect(hkbGeneratorTransitionEffect saved, hkbGen
     private bool first = true;
     private bool echoTransition, echoDestination;
     private TransitionEvents events;
+
+    public void Copy(GeneratorEffectInputs inputs)
+    {
+        Inputs = inputs;
+        // B1C8F9–B1C90A copies +58/+5C to +80/+84 only at activation.
+        // Subsequent ADBA30 writes leave the clock-scaled pair alone.
+        if (!first) return;
+        if (!float.IsFinite(inputs.BlendInDuration) || inputs.BlendInDuration < 0 ||
+            !float.IsFinite(inputs.BlendOutDuration) || inputs.BlendOutDuration < 0)
+            throw new InvalidDataException($"Invalid generator effect durations on {saved.m_name}.");
+        BlendInTime = inputs.BlendInDuration;
+        BlendOutTime = inputs.BlendOutDuration;
+        Stage = BlendInTime == 0 ? Playing : BlendIn;
+    }
 
     // B1C8A0 tests membership before the first active descent.
     public void Activate(Func<hkbGenerator, bool> active, TransitionEvents defaults)
@@ -118,7 +138,7 @@ internal sealed class GeneratorEffect(hkbGeneratorTransitionEffect saved, hkbGen
         }
         if (Target != STATE_READY_FOR_SET_LOCAL_TIME) return;
         float exit = Intervals().Out;
-        if (exit > 0 && target.Frequency != 0 && target.Loop && saved.m_syncToGeneratorStartTime &&
+        if (exit > 0 && target.Frequency != 0 && target.Loop && Inputs.SyncToGeneratorStartTime &&
             target.Period - exit > 0)
         {
             seek(target.Period - exit);
