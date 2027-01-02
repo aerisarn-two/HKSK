@@ -76,7 +76,7 @@ public sealed class CacheSampler
     }
 
     // AE 70836 uses a symmetric polynomial, not the pose interpolator.
-    private static Quaternion Interpolate(Quaternion a, Quaternion b, float t)
+    internal static Quaternion Interpolate(Quaternion a, Quaternion b, float t)
     {
         float dot = a.X*b.X + a.W*b.W + a.Y*b.Y + a.Z*b.Z;
         float k = 1 - .8227968812f * dot;

@@ -581,6 +581,32 @@ TBC and step interpolation. Bound Bow, Eye of Magnus, rune lightning
 and eclipse burst matched 4,200 blended triples including 1,200 with
 two sources. This checks the interpolator output, before shader writes.
 
+For isolated `NiTransformInterpolator` playback, including dormant
+sequences, use:
+
+```sh
+dotnet "$sim" --sample-nif-transforms "$models" > transforms.jsonl
+python3 tools/hksim/native_nif_transform.py "$exe" < transforms.jsonl
+```
+
+`NiTransformData::LoadBinary` (`F70500`) loads rotation, translation
+and scale in that order. `F6F670` resolves quaternion signs in sequence
+before clamping W. `F6E150` samples three independent scalar key
+groups for XYZ rotations. Quaternion tracks use `EF8B30` directly
+or three times via `EF8F90` for cubic interpolation. Scale cleanup
+at `F70741` follows tangent preparation. The native fixture supplies
+the stream, allocator, floating-point classification and host `acosf`
+and `sinf`. `F63410` reads the saved pose and resolves its data link.
+
+The comparison checks all eight output words, validity, cached time
+and key indices after each `F63840` call, including repeated times,
+backward seeks and two past-end samples. The 525 scenes contain
+14,163 transform inputs: 618 poses and 13,545 animated inputs. Of the
+rotation tracks, 10,332 use XYZ, 659 TBC and 44 linear quaternion
+keys. All 155,793 installed samples matched bitwise. Synthetic inputs
+also exercise unset poses, single keys, step and quadratic quaternions,
+nonuniform TBC controls and invalid scale values.
+
 `"writeShaders": true` enables both scalar and point blends and visits
 the five supported effect, lighting and alpha-test controllers after
 the graph step. `shaderTargets` identifies properties, selectors and

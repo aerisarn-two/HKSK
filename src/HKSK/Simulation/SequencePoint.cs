@@ -73,8 +73,9 @@ public sealed class SequencePoint
         return Value;
     }
 
-    private Vector3 Evaluate(float time)
+    internal Vector3 Evaluate(float time)
     {
+        if (keys.Length == 0) return Value;
         if (keys.Length == 1 || time == float.MinValue) return keys[0].Value;
         if (time < keys[Index].Time) Index = 0;
         // F6FDB0 initializes the upper time register to zero. A scan past

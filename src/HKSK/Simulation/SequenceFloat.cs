@@ -28,6 +28,20 @@ public sealed class SequenceFloat
         if (mode == SequenceFloatMode.Tbc && keys.Count > 1) PrepareTangents();
     }
 
+    // F70705 prepares the tangents before F70741 sanitizes scale values.
+    // Other scalar curves, including the XYZ angles, skip this pass.
+    public static SequenceFloat TransformScale(SequenceFloatMode mode, IReadOnlyList<SequenceFloatKey> keys)
+    {
+        var result = new SequenceFloat(0, mode, keys);
+        for (int i = 0; i < result.keys.Length; i++)
+        {
+            var key = result.keys[i];
+            if (key.Value == float.MaxValue || !float.IsFinite(key.Value))
+                result.keys[i] = key with { Value = 0 };
+        }
+        return result;
+    }
+
     // F94600 reflects the endpoint values and uses unit intervals there.
     // F94710 weights the interior tangents by the adjacent time spans.
     private void PrepareTangents()
@@ -65,8 +79,9 @@ public sealed class SequenceFloat
         return Value;
     }
 
-    private float Evaluate(float time)
+    internal float Evaluate(float time)
     {
+        if (keys.Length == 0) return Value;
         // F6ECB0 advances only *past* a key. At an exact interior time
         // the cached interval can therefore depend on the direction of travel.
         if (keys.Length == 1 || time == float.MinValue) return keys[0].Value;

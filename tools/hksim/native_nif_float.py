@@ -50,7 +50,7 @@ def controller_ids(native):
                 assert u.reg_read(x.UC_X86_REG_RAX) == text+i+1
 
 
-def fixture(exe, writes=False, shaders=False):
+def fixture(exe, writes=False, shaders=False, allocator=None):
     pe, native = PE(exe), Native(exe)
     u, base, put = native.u, native.base, native.movement.put
     if writes:
@@ -105,8 +105,9 @@ def fixture(exe, writes=False, shaders=False):
     u.mem_write(base+0xcde250, b"\xc3")
 
     def allocate(uc, address, size, unused):
-        assert 0 < uc.reg_read(x.UC_X86_REG_RDX) <= 0x10000
-        uc.reg_write(x.UC_X86_REG_RAX, heap)
+        length = uc.reg_read(x.UC_X86_REG_RDX)
+        assert 0 < length <= 0x10000
+        uc.reg_write(x.UC_X86_REG_RAX, heap if allocator is None else allocator(length))
 
     u.hook_add(UC_HOOK_CODE, allocate, begin=base+0xcde250, end=base+0xcde250)
 
