@@ -6,6 +6,22 @@ using HKX2;
 
 internal static class NativeTreeComparison
 {
+    public static int Verify()
+    {
+        var rig = new Skeleton { Name = "clock", Bones = [new Bone("root", -1, BoneTransform.Identity)] };
+        int samples = 0, checks = 0;
+        using var data = JsonDocument.Parse(Console.OpenStandardInput());
+        foreach (var test in data.RootElement.EnumerateArray()) samples += test.GetProperty("rows").GetArrayLength();
+        Run(data.RootElement, rig, (name, value, expected, _) =>
+        {
+            if (value != expected) throw new InvalidDataException($"{name}: {value} vs {expected}");
+            checks++;
+        });
+        if (checks == 0) throw new InvalidDataException("Expected native tree samples.");
+        Console.WriteLine($"{data.RootElement.GetArrayLength()} trees, {samples} snapshots, {checks} exact comparisons.");
+        return 0;
+    }
+
     public static void Selectors(JsonElement cases, Action<string, double, double, double> check)
     {
         foreach (var test in cases.EnumerateArray())
@@ -190,6 +206,10 @@ internal static class NativeTreeComparison
                 string label = pathLabel ?? (paths ? "switch paths" : keyed ? "sync paths" : masked ? "masked paths"
                     : bones ? "switch" : cyclic ? masters == null ? "cyclic" : "jump compass"
                     : selectors == null ? "tree" : "selector");
+                if (row.TryGetProperty("parents", out var parents))
+                    Match("AF175D active parents", player.ActiveParents, parents.EnumerateArray().Select(p =>
+                        new BlenderParents(p[0].GetInt32(), p[1].GetInt32(), p[2].Deserialize<int?>(),
+                            p[3].Deserialize<int?>(), p[4].GetBoolean())));
                 if (row.TryGetProperty("cyclic", out var expectedState) != player.Cyclic.HasValue)
                     throw new InvalidDataException($"Cyclic membership {index}/{step}");
                 if (player.Cyclic is { } state)
@@ -222,7 +242,7 @@ internal static class NativeTreeComparison
                         return [id, node.Frequency, node.SyncTime, choice.Selected, choice.Current];
                     if (id < 0) return [id, node.Frequency, node.SyncTime, .. node.Weights];
                     int j = Array.IndexOf(result.Active, id);
-                    var clock = masked ? result.Pose.Clocks.First(c => c.Clip == id.ToString()) : result.Pose.Clocks[j];
+                    var clock = result.Pose.Clocks.First(c => c.Clip == id.ToString());
                     return [id, node.Frequency, node.SyncTime, (float)clock.Local,
                         result.Elapsed[j], result.Starts[id], result.Rates[id]];
                 }

@@ -2004,7 +2004,16 @@ public sealed class SimulationTests
         Assert.Equal([2], outgoing.Active);
         Assert.Equal(0, outgoing.Pose.Local[0].Translation.X);
         root.m_children[1].m_generator = left;
-        Assert.Throws<NotSupportedException>(() => BlenderPlayer.FromGenerator(root, words, g => Clip(g.m_name)));
+        var shared = BlenderPlayer.FromGenerator(root, words, g => Clip(g.m_name));
+        words.Set("pace", .5f);
+        var both = shared.Step(.125f);
+        Assert.Equal([0, 1], both.Active);
+        Assert.Equal([1], both.Activated);
+        Assert.Equal(0, Assert.Single(both.Updates).Child);
+        Assert.Equal(new BlenderParents(0, 2, -1, -1, true), shared.ActiveParents.First());
+        words.Set("pace", 0);
+        Assert.Empty(shared.Step(.125f).Deactivated);
+        Assert.Equal(new BlenderParents(0, 1, -2, -2, true), shared.ActiveParents.First());
     }
 
     [Fact]

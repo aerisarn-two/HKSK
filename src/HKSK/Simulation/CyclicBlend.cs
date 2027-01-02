@@ -43,9 +43,7 @@ public sealed partial class BlenderPlayer
                 node.m_EventToFreezeBlendValue.m_payload != null || node.m_EventToCrossBlend.m_payload != null)
                 throw new NotSupportedException($"Expected an unbound cyclic compass with ordinary speed ladders: {node.m_name}.");
             var clone = new Branch(id-1, b.m_name, (BlenderFlags)b.m_flags, b.m_indexOfSyncMasterChild, b.m_minCyclicBlendParameter,
-                b.m_maxCyclicBlendParameter, live.Inputs, null) { Children = live.Children, Compass = true };
-            live.Compass = true;
-            live.FrozenCompass = clone;
+                b.m_maxCyclicBlendParameter, live.Inputs, null) { Children = live.Children };
             return new Branch(id, node.m_name, BlenderFlags.Synchronize, -1, 0, 0,
                 new(0, node.m_fBlendParameter, [], [1, 1]) { TransitionDuration = node.m_fTransitionDuration }, new(node, variables))
                 { Children = [live, clone], Cyclic = new(node, live, clone) };
@@ -99,12 +97,12 @@ public sealed partial class BlenderPlayer
             wrapper.Weights = [1, 0];
         }
 
-        public void Synchronize(Branch wrapper, List<BlenderOperation> order)
+        public void Synchronize(Branch wrapper, List<BlenderOperation> order, List<Node> records)
         {
             if (!Crossing) { wrapper.Sync = live.Sync; return; }
             if (Age == 0)
             {
-                if (pair.Initialize(clone.Sync, live.Sync) is float at) Seek(live, at, order, clone);
+                if (pair.Initialize(clone.Sync, live.Sync) is float at) Seek(live, at, order, records);
             }
             else pair.Update(clone.Sync, live.Sync, wrapper.Step, Age, Remaining);
             wrapper.Sync = pair.Parent;

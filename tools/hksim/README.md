@@ -6926,6 +6926,39 @@ frames, 7,356 visitor entries and 9,600 valid local transforms.
 External seeks into a running
 cross-blend and arbitrary wrapped or additive compass arms are unsupported.
 
+### Shared active records
+
+```sh
+python3 tools/hksim/native_tree.py "$exe" | dotnet "$sim" --verify-trees
+```
+
+`BlenderPlayer.ActiveParents` exposes the local postorder records, incoming
+edge counts and the node IDs selected for time and event propagation. The
+root has no local parent. `AF14B1` reuses a record even when reached through
+another synchronized blender. Each live descriptor counts, including two
+slots of the same parent. `AF173D` records the last event parent. `AF177E`
+keeps the first delta parent unless a synchronized edge replaces it
+(`AF175D`); `B01C79` also marks an explicit master in an independent blend.
+These writes precede that parent's synchronization callback (`AF17C0`).
+A later parent can therefore change the next update's time source after
+an earlier seek has already read it.
+
+`B021B0` checks membership per descriptor. A newly contributing edge can
+seek a control that never retired. `ACDFE0` marks descendants once in
+reverse record order and `ACE0F2` reads their actual delta parents, even
+outside the selected subtree. `B03820` makes the selector's clock an alias:
+seeking its child from another path also changes the selector's publication.
+
+`native_tree.parent_vectors` compares 384 schedules over 12 layouts with
+changing weights, repeated slots, shared clips and subtrees, selectors,
+markers, explicit masters and kept arms. Across 6,528 snapshots it checks
+28,808 active records (2,516 with two incoming edges, 1,136 with different
+time and event parents), 103,452 ordered operations including 2,460 seeks,
+3,669 events, 12,336 movement entries and 21,952 valid local transforms.
+These fixtures test parent selection within a blender tree; suppression
+across machine effects and transfers between separate trees require their
+own comparisons.
+
 ### Split attacks
 
 [werewolf-dual.json](cases/werewolf-dual.json) starts at `MovementBehavior00`
@@ -6942,8 +6975,8 @@ The direct descriptor supplies the attack's mapped step while it
 contributes. At full speed only the independent pair remains and supplies
 raw seconds. Reentry tests the direct descriptor's previous membership
 even if the clip never retired. The second input of the pair may be a
-distinct clip or a cyclic compass. External seeks into the split root
-are unsupported. The case supplies `SampledSpeed` and `Direction`; it
+distinct clip or a cyclic compass. External seeks into a running cyclic
+cross-blend remain unsupported. The case supplies `SampledSpeed` and `Direction`; it
 does not predict the actor's speed or collision response.
 
 [werewolf-backhand.json](cases/werewolf-backhand.json) repeats a **machine**

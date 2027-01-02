@@ -9,6 +9,7 @@ var json = new JsonSerializerOptions(JsonSerializerDefaults.Web)
     Converters = { new JsonStringEnumConverter() }
 };
 if (args is ["--verify-native"]) return NativeComparison.Run();
+if (args is ["--verify-trees"]) return NativeTreeComparison.Verify();
 if (args is ["--sample-descriptors", var descriptorMeshes])
 {
     foreach (var row in DescriptorProbe.Sample(descriptorMeshes)) Console.WriteLine(JsonSerializer.Serialize(row, json));
@@ -100,6 +101,7 @@ if (args.Length != 3 && args is not ["--measure-skin" or "--check-bank" or "--pr
 {
     Console.Error.WriteLine("hksim <motion bank | HBT_Sample_Project directory | Project.hkx> <case.json> <report.json>");
     Console.Error.WriteLine("hksim --check-bank <directory>");
+    Console.Error.WriteLine("hksim --verify-trees < trees.json");
     Console.Error.WriteLine("hksim --probe-roots <extracted meshes> [--ground] > roots.json");
     Console.Error.WriteLine("hksim --sample-sync-events <extracted meshes> > sync-events.jsonl");
     Console.Error.WriteLine("hksim --sample-sync-bindings <extracted meshes> > sync-bindings.jsonl");

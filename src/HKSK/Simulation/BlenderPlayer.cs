@@ -12,6 +12,9 @@ public enum BlenderFlags
     None = 0, Synchronize = 1, SmoothWeights = 4, KeepActive = 8, Parametric = 16, Cyclic = 32
 }
 public readonly record struct BlenderDelta(int Child, float Seconds);
+/// <summary>Incoming edges on a live blender-tree record, using the
+/// same node IDs as BlenderOperation. The root has no local parent.</summary>
+public readonly record struct BlenderParents(int Index, int References, int? Delta, int? Events, bool Synchronized);
 public enum BlenderAction { Copy, Update, Blend, Activate, Deactivate, Seek, Select, CopyProperty }
 /// <summary>Copy indexes variables, CopyProperty local character properties. Other actions index leaves from 0, groups from −1 down.</summary>
 public readonly record struct BlenderOperation(BlenderAction Action, int Index, float Seconds = 0);
@@ -37,8 +40,15 @@ public sealed partial class BlenderPlayer
     {
         public readonly int Index = index;
         public readonly string Name = name;
-        public GraphClock Sync = GraphClock.Inactive;
+        private GraphClock clock = GraphClock.Inactive;
+        // B03820 flattens selector aliases. Another branch may subsequently
+        // seek the selected control without visiting this selector again.
+        public Node? ClockAlias;
+        public ref GraphClock Sync => ref (ClockAlias ?? this).clock;
         public bool Active, Fresh, SharedPath;
+        public Node? DeltaParent, EventParent;
+        public int References;
+        public bool SynchronizedEdge;
         public bool Additive => this is Leaf l ? l.Clip.Additive : this is Branch { DeltaOutput: true };
         public Node? Mirror;
         public bool Suppressed;
@@ -261,9 +271,6 @@ public sealed partial class BlenderPlayer
         public bool Switch;
         public bool SkipSwitchUpdate;
         public CyclicBlend? Cyclic;
-        public bool Compass;
-        public Branch? FrozenCompass;
-        public bool Split;
         public int[] PreviousSlots = [];
         public PoseMatcher? Matcher;
         public hkbPoseMatchingGenerator? Matching;
@@ -346,7 +353,6 @@ public sealed partial class BlenderPlayer
                 : keys.Select(v => GeneratorBlend.Weight(v, (flags & BlenderFlags.SmoothWeights) != 0)).ToArray();
             if (Weights.All(w => w == 0))
                 throw new NotSupportedException("A material replay requires a contributing child.");
-            if (Compass || Split) PreviousSlots = Slots;
             Slots = Enumerable.Range(0, Children.Length).Where(i => KeepActive || i == master || Weights[i] != 0).ToArray();
         }
 
@@ -427,6 +433,9 @@ public sealed partial class BlenderPlayer
     internal Skeleton Rig => rig;
     internal hkbGenerator? SavedRoot { get; private init; }
     internal GraphClock Sync => root.Sync;
+    public IEnumerable<BlenderParents> ActiveParents => active.Select(node =>
+        new BlenderParents(node.Index, node.References, node.DeltaParent?.Index, node.EventParent?.Index,
+            node.SynchronizedEdge));
     // A borrowed arm still resolves for nested guards and cascading exits.
     // Machines only lists owners for update, dispatch and retirement.
     internal MachineRuntime? ResolveArm(hkbStateMachine saved) =>
@@ -639,7 +648,6 @@ public sealed partial class BlenderPlayer
         if (directional && entry != null)
             throw new NotSupportedException($"Forced directional machine entry on {root.m_name}.");
         List<MachineArm> machines = [];
-        var split = ActiveGenerators.SplitBasis(root);
         int group = 0, leaf = 0;
         Node Visit(hkbGenerator? node, BlenderBindings? parent, int slot,
             Dictionary<hkbGenerator, Node>? controls = null,
@@ -830,34 +838,13 @@ public sealed partial class BlenderPlayer
                 branch.Children = [basis, arm, arm];
                 return branch;
             }
-            if (b == root && split != null)
-            {
-                branch.Split = true;
-                controls = new(ReferenceEqualityComparer.Instance);
-                branch.Children = b.m_children.Select((c, i) => Visit(c.m_generator, bindings, i, controls)).ToArray();
-                return branch;
-            }
-            // A selector may reach the same synchronized ladder directly
-            // or under a masked blender. Keep the whole timing parent;
-            // its individual controls are private to the ladder.
-            if (controls != null && flags == (BlenderFlags.Synchronize | BlenderFlags.Parametric) &&
+            bool ladder = controls != null && flags == (BlenderFlags.Synchronize | BlenderFlags.Parametric) &&
                 b.m_indexOfSyncMasterChild == -1 &&
                 !b.m_subtractLastChild && b.m_children.All(c => c.m_generator is hkbClipGenerator &&
-                    c.m_variableBindingSet == null))
-            {
-                branch.Children = b.m_children.Select((c, i) => Visit(c.m_generator, bindings, i)).ToArray();
-                foreach (Leaf child in branch.Children) child.LadderControl = true;
-                controls.Add(b, branch);
-                return branch;
-            }
-            if ((flags == (BlenderFlags.Parametric | BlenderFlags.Cyclic) && controls != null ||
-                 flags is BlenderFlags.None or BlenderFlags.Parametric && b.m_indexOfSyncMasterChild == -1 ||
-                 flags == BlenderFlags.Synchronize && controls != null) &&
-                !b.m_subtractLastChild &&
-                b.m_children.All(c => (branch.Parametric || c.m_weight > 0) &&
-                    c.m_variableBindingSet is null or { m_bindings: [{ m_memberPath: "boneWeights" }] }))
-                controls ??= new(ReferenceEqualityComparer.Instance);
-            else controls = null;
+                    c.m_variableBindingSet == null);
+            // AF14B1 keys records by generator identity, independently of
+            // synchronization, masks, parameterization and the current weight.
+            controls ??= new(ReferenceEqualityComparer.Instance);
             // Independent descriptors may point to the very same wrapper.
             // Keep the entire saved generator, not just its child machine:
             // the wrapper has one modifier lifetime and one generated pose.
@@ -865,9 +852,9 @@ public sealed partial class BlenderPlayer
                 wrappers ??= new(ReferenceEqualityComparer.Instance);
             else wrappers = null;
             branch.Children = b.m_children.Select((c, i) => Visit(c.m_generator, bindings, i, controls, wrappers)).ToArray();
-            // Both seam descriptors can point to the same speed ladder.
-            if (flags == BlenderFlags.Parametric && branch.Children.All(c => c is Leaf))
-                controls?.Add(b, branch);
+            if (ladder)
+                foreach (Leaf child in branch.Children) child.LadderControl = true;
+            controls.Add(b, branch);
             return branch;
         }
         var top = (Branch)Visit(root, null, -1);
@@ -907,11 +894,13 @@ public sealed partial class BlenderPlayer
         Directional = directional;
         createModifiers = modifiers;
         arms = machineArms ?? [];
-        PublishesMachineClock = MachinePair || Directional || arms.Length > 0 &&
-            (root.Selector != null || root.Master >= 0 || root.Split || root.Children.Any(c => c.CachedMachine != null));
         List<int> indices = [];
-        IEnumerable<Leaf> Validate(Branch b, bool needsSync = false, bool independent = true)
+        HashSet<(Branch, bool, bool)> validated = [];
+        HashSet<Leaf> controls = [];
+        bool timedArm = false;
+        void Validate(Branch b, bool needsSync = false, bool independent = true)
         {
+            if (!validated.Add((b, needsSync, independent))) return;
             b.Validate(needsSync);
             hasCyclic |= b.Cyclic != null;
             if (b.SubtractLast && b.Children.Any(c => c is MachineArm or Branch { Matching: not null } ||
@@ -930,25 +919,24 @@ public sealed partial class BlenderPlayer
             if (b.Bindings != null) indices.AddRange(b.Bindings.Indices);
             if (independent && b.Saved != null) b.SharedKey = b.Wrapper ?? b.Saved;
             independent &= !b.Synchronized && b.Master < 0 && b.Matching == null;
-            foreach (var leaf in b.Children.OfType<Leaf>()) leaf.Independent &= independent;
+            needsSync |= b.Synchronized || b.Master >= 0;
             // The private cyclic clone references the very same descendants.
             var children = b.Cyclic == null ? b.Children : b.Children[..1];
-            // A selector changes timing parents without overlapping them.
-            // A blender can schedule both paths in the same update.
-            HashSet<Leaf> visited = [];
-            foreach (var child in b.Selector == null ? children : children.Distinct())
+            foreach (var child in children)
             {
-                if (child is MachineArm) continue;
-                IEnumerable<Leaf> descendants = child is Branch group
-                    ? Validate(group, needsSync || b.Synchronized || b.Master >= 0, independent) : [(Leaf)child];
-                foreach (var c in descendants)
-                    if (!visited.Add(c) && !c.Independent && !b.Split && b.Selector == null && b.Matching == null &&
-                        !(b.Compass && !b.Synchronized && child.SharedPath))
-                        throw new NotSupportedException($"Simultaneous synchronized parents for {c.Name} on {b.Name}.");
+                if (child is MachineArm) timedArm |= needsSync;
+                else if (child is Branch group) Validate(group, needsSync, independent);
+                else if (child is Leaf c)
+                {
+                    c.Independent &= independent;
+                    controls.Add(c);
+                }
             }
-            return visited;
         }
-        leaves = Validate(root).OrderBy(l => l.Index).ToArray();
+        Validate(root);
+        leaves = controls.OrderBy(l => l.Index).ToArray();
+        PublishesMachineClock = MachinePair || Directional || timedArm || arms.Length > 0 &&
+            (root.Selector != null || root.Children.Any(c => c.CachedMachine != null));
         HasCyclicTransition = hasCyclic;
         VariableIndices = indices.Distinct().ToArray();
         if (Directional || root.Selector != null && leaves.Length == 0 && arms.Length > 0)
@@ -1138,17 +1126,11 @@ public sealed partial class BlenderPlayer
                 foreach (int i in b.Slots)
                 {
                     var child = b.Children[i];
-                    // AF175D: the synchronized direct edge owns +78 while
-                    // both descriptors contribute. The masked pair updates
-                    // the attack only when the direct weight is zero.
-                    if (root.Split && b == root.Children[1] && i == 0 && root.Slots[0] == 0) continue;
-                    // AF175D replaces the live delta parent with the frozen
-                    // clone only for a synchronized compass.
-                    if (b.Synchronized && b.FrozenCompass is { Active: true } frozen && frozen.Slots.Contains(i)) continue;
+                    if (child.DeltaParent != b) continue;
                     // B03820 aliases the clock, but B03600 doesn't mark the
                     // arm synchronized. AD0FF6 passes the selector step through.
                     // B04CAC freezes the children on the previous sync pass.
-                    child.Step = zeroGraphStep || b.Frozen ? 0 : b.Synchronized || i == b.Master
+                    child.Step = zeroGraphStep || b.Frozen ? 0 : child.SynchronizedEdge
                         ? b.Sync.ChildStep(child.Published, b.Step) : b.Step;
                 }
         }
@@ -1163,9 +1145,37 @@ public sealed partial class BlenderPlayer
             Machines[0].Player.MapSharedDestination(Machines[1].Player, arms[1].Step, zeroGraphStep);
     }
 
-    // ACDFE0 visits the selected subtree in reverse active-record order.
-    private static void Seek(Node node, float syncTime, List<BlenderOperation> order, Branch? sharedParent = null,
+    // ACDFE0 marks descendants in the reverse active list, once per record.
+    // ACE0F2 reads +78 even when that parent is outside the selected subtree.
+    private static void Seek(Node target, float seconds, List<BlenderOperation> order, List<Node> records,
         Action<MotionClip, float>? machineSeek = null)
+    {
+        if (target is not Branch)
+        {
+            SeekRecord(target, seconds, order, machineSeek);
+            return;
+        }
+        HashSet<Node> pending = [target];
+        for (int j = records.Count - 1; j >= 0 && pending.Count != 0; j--)
+        {
+            var node = records[j];
+            if (!pending.Remove(node)) continue;
+            float time = seconds;
+            if (node != target)
+            {
+                var parent = node.DeltaParent!.Sync;
+                time = parent.Frequency == 0 || node.Sync.Frequency == 0
+                    ? parent.Local : parent.MapTo(node.Sync);
+            }
+            SeekRecord(node, time, order, machineSeek);
+            if (node is Branch b)
+                foreach (int i in b.Slots) pending.Add(b.Children[i]);
+        }
+        if (pending.Count != 0) throw new InvalidOperationException("Seek requires active generator records.");
+    }
+
+    private static void SeekRecord(Node node, float syncTime, List<BlenderOperation> order,
+        Action<MotionClip, float>? machineSeek)
     {
         node.Sync = node.Sync with { Local = syncTime };
         if (node.Modifiers != null)
@@ -1189,29 +1199,15 @@ public sealed partial class BlenderPlayer
             throw new NotSupportedException("Effect seeks through a synchronized machine blender are not verified.");
         var b = (Branch)node;
         b.Sequence?.Seek(syncTime);
-        if (b.Split)
-            throw new NotSupportedException("External seeks through a split attack are not verified.");
         if (b.Cyclic?.Crossing == true)
             throw new NotSupportedException("External seeks during a cyclic cross-blend are not verified.");
-        for (int j = b.Slots.Length - 1; j >= 0; j--)
-        {
-            var child = b.Children[b.Slots[j]];
-            // ACE0F2 reads record +78, even when it points outside the
-            // subtree being sought (the cyclic transition's private clone).
-            var parent = sharedParent?.Slots.Contains(b.Slots[j]) == true ? sharedParent.Sync : b.Sync;
-            // ACE14A copies sync seconds if either side lacks a frequency.
-            Seek(child, parent.Frequency == 0 || child.Sync.Frequency == 0
-                ? parent.Local : parent.MapTo(child.Sync), order, machineSeek: machineSeek);
-            // ACE0D4 and ACE10A resolve to the same storage for a selector.
-            // Its child's phase round trip overwrites the original seek.
-            if (b.Selector != null) b.Sync = child.Published;
-        }
     }
 
     // A group reached through two descriptors has one set of children,
     // clocks and wrappers. Keep descriptor indices and masks path-local.
     private void Inherit(Node node, Node source, StateModifiers? modifiers)
     {
+        node.ClockAlias = null;
         node.Sync = source.Sync;
         node.Sought = source.Sought;
         node.Modifiers = modifiers;
@@ -1225,6 +1221,7 @@ public sealed partial class BlenderPlayer
             branch.Selection = group.Selection;
             branch.Weights = group.Weights;
             branch.Slots = group.Slots;
+            branch.PreviousSlots = group.PreviousSlots;
             branch.RestartSync = group.RestartSync;
             branch.DeltaOutput = group.DeltaOutput;
             branch.Subtracting = group.Subtracting;
@@ -1234,11 +1231,16 @@ public sealed partial class BlenderPlayer
 
     private void Mirror(Node node, Node owner, List<Node>? next)
     {
+        if (next != null && next.Contains(node)) return;
         node.Mirror = owner;
         Inherit(node, owner, owner.Modifiers);
         if (node is Branch branch)
             foreach (int i in branch.Slots) Mirror(branch.Children[i], ((Branch)owner).Children[i], next);
-        next?.Add(node);
+        if (next != null)
+        {
+            IndexParents(node);
+            next.Add(node);
+        }
     }
 
     // AF10B0 activates on descent. Each blender synchronizes after its children.
@@ -1247,7 +1249,7 @@ public sealed partial class BlenderPlayer
     {
         // AF14B1 skips the second descent. Each descriptor still consumes
         // the same output through its own weighted pose path.
-        if (node.SharedPath && next.Contains(node)) return;
+        if (next.Contains(node)) return;
         if (shared == null && node.Mirror is { } primary)
         {
             Mirror(node, primary, next);
@@ -1270,6 +1272,7 @@ public sealed partial class BlenderPlayer
         }
         node.Mirror = null;
         node.Sought = null;
+        node.ClockAlias = null;
         node.Fresh = !node.Active;
         if (node.Fresh && node != directDestination)
         {
@@ -1319,6 +1322,7 @@ public sealed partial class BlenderPlayer
                 leaf.Speed = 0;
             }
         }
+        if (node is not Branch) IndexParents(node);
         if (node is Leaf c)
             c.Sync = GraphClock.From(c.Clip, c.Clock.Local, rate: c.Rate, start: c.Start, returning: c.Clock.Returning);
         else if (node is MachineArm live)
@@ -1335,8 +1339,8 @@ public sealed partial class BlenderPlayer
         else if (node is Branch b)
         {
             foreach (int i in b.Slots)
-                if (!b.Compass || !next.Contains(b.Children[i]))
-                    Rebuild(b.Children[i], next, order, shared, (prior as Branch)?.Children[i]);
+                Rebuild(b.Children[i], next, order, shared, (prior as Branch)?.Children[i]);
+            IndexParents(b);
             b.ResolveHint();
             if (b == root && b.DeltaOutput)
                 throw new NotSupportedException($"Live additive overlays require an active normal base: {b.Name}.");
@@ -1366,13 +1370,13 @@ public sealed partial class BlenderPlayer
                         matcher.ResetConsumed();
                     }
             }
-            if (b.Cyclic != null) b.Cyclic.Synchronize(b, order);
+            if (b.Cyclic != null) b.Cyclic.Synchronize(b, order, next);
             else if (b.Selector != null)
             {
                 var selected = b.Children[b.Slots[0]];
                 if (!b.Fresh && selected is MachineArm { Fresh: true } incoming)
                     TransferSelectedClip(b, incoming);
-                b.Sync = selected.Sync;
+                b.ClockAlias = selected.ClockAlias ?? selected;
             }
             else if (b.Synchronized)
             {
@@ -1395,20 +1399,20 @@ public sealed partial class BlenderPlayer
                         // B021B0 reads the descriptor's previous membership.
                         // A newly selected blender starts empty even if its
                         // non-master child stayed live on the previous path.
-                        if ((child.Fresh || b.Fresh || (b.Compass || b.Split) && !b.PreviousSlots.Contains(i)) &&
+                        if ((b.Fresh || !b.PreviousSlots.Contains(i)) &&
                             i != b.Master && child.Sync.Frequency != 0)
                         {
                             float seconds = b.Sync.MapTo(child.Sync);
-                            if (Directional) Seek(child, seconds, order, machineSeek: RecordSeek);
+                            if (Directional) Seek(child, seconds, order, next, RecordSeek);
                             else if (child is MachineArm arm)
                                 child.Sync = arm.Live!.Player.SeekMachine(seconds, b.Fresh ?
                                     RecordSeek : arm.Live.Player.Seeked, false);
-                            else Seek(child, seconds, order);
+                            else Seek(child, seconds, order, next);
                         }
                     }
             }
             else b.Sync = b.Master < 0 ? GraphClock.Inactive : b.Children[b.Master].Sync;
-            if (b.Compass || b.Split) b.PreviousSlots = b.Slots;
+            if (b.Synchronized) b.PreviousSlots = b.Slots;
         }
         if (node.Fresh && node.Wrapper != null)
         {
@@ -1631,7 +1635,7 @@ public sealed partial class BlenderPlayer
         // The parent records these seeks through its callback. Keep only
         // the subtree's own activation seeks for NotifyInitial to replay.
         List<BlenderOperation> order = [];
-        Seek(root, seconds, order);
+        Seek(root, seconds, order, active);
         foreach (var seek in order) seeked?.Invoke(ClipAt(seek.Index), seek.Seconds);
         Current = Publish(0, [.. Current.Order], []);
     }
@@ -1833,6 +1837,27 @@ public sealed partial class BlenderPlayer
             }
         }
         shared?.Include(this);
+    }
+
+    // AF10B0 appends a record after its children, then visits every
+    // incoming edge in descriptor order before the sync call at AF17C0.
+    // A later parent may replace +78 after an earlier seek has used it.
+    private static void IndexParents(Node node)
+    {
+        node.DeltaParent = node.EventParent = null;
+        node.References = 0;
+        node.SynchronizedEdge = false;
+        if (node is not Branch parent) return;
+        foreach (int slot in parent.Slots)
+        {
+            var child = parent.Children[slot];
+            child.References++; // AF151C counts even repeated slots
+            child.EventParent = parent; // AF173D
+            bool sync = parent.Synchronized || slot == parent.Master;
+            if (!sync && child.DeltaParent != null) continue;
+            child.DeltaParent = parent; // AF175D / AF177E
+            child.SynchronizedEdge = sync;
+        }
     }
 
     private void RefreshMachines()
