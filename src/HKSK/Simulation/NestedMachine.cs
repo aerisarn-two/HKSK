@@ -27,7 +27,8 @@ internal sealed class NestedMachine
     private readonly Func<State, StateClip> clip;
     internal sealed record ForcedEntry(int State, ForcedEntry? Child = null);
     internal delegate MotionPlayer? Lookup(hkbStateMachine parent, hkbGenerator saved);
-    internal delegate NestedMachine Factory(hkbStateMachine machine, int? entry, NestedMachine? sibling = null,
+    internal delegate NestedMachine? Published(hkbStateMachine target);
+    internal delegate NestedMachine Factory(hkbStateMachine machine, int? entry, Published? published = null,
         ForcedEntry? below = null, Lookup? reuse = null);
     internal delegate BlenderPlayer TreeFactory(hkbGenerator group, Factory create, int? entry,
         hkbStateMachine? target, MotionPlayer? owner = null);
@@ -84,7 +85,7 @@ internal sealed class NestedMachine
         List<NestedLifetime> lifetimes, List<NestedUpdate> updates,
         Action<MotionClip, bool> activation, Func<hkbGenerator?, MotionPlayer, StateModifiers?> activate,
         hkbStateMachine[] ancestors, HashSet<hkbStateMachine>? pendingChanges, BehaviorLinks? links,
-        ModifierContext context, MachineDescriptors descriptors, NestedMachine? sibling = null, ForcedEntry? below = null,
+        ModifierContext context, MachineDescriptors descriptors, Published? published = null, ForcedEntry? below = null,
         Lookup? reuse = null)
     {
         if (ancestors.Any(a => ReferenceEquals(a, machine)))
@@ -121,6 +122,7 @@ internal sealed class NestedMachine
             return;
         }
         var generator = BehaviorLinks.Generator(saved, links);
+        var sibling = generator is hkbStateMachine target ? published?.Invoke(target) : null;
         bool shared = sibling != null && ReferenceEquals(generator, sibling.Saved);
         if (shared && saved is not (hkbStateMachine or hkbModifierGenerator
                 { m_modifier: hkbRotateCharacterModifier, m_generator: hkbStateMachine }))

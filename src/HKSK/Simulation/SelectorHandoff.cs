@@ -61,7 +61,7 @@ public sealed partial class BlenderPlayer
     internal void BorrowSwitchControl(MotionPlayer owner)
     {
         if (root.Selector == null || directDestination != null ||
-            root.Children[root.Slots[0]] is not Leaf { Independent: true, Alias: null, Wrapper: null } leaf ||
+            root.Children[root.Slots[0]] is not Leaf { Independent: true, Alias: null } leaf ||
             owner.SwitchControl(leaf.Clip) is not { } clock)
             return;
         directDestination = leaf;
@@ -73,7 +73,7 @@ public sealed partial class BlenderPlayer
     }
 
     internal bool CanYieldControl(MotionClip clip) => !TransfersControls && !HasCyclicTransition &&
-        leaves.FirstOrDefault(l => l.Clip == clip) is { LadderControl: true, Wrapper: null, Alias: null };
+        leaves.FirstOrDefault(l => l.Clip == clip) is { LadderControl: true, Alias: null };
 
     internal ClipClock? YieldControl(MotionClip clip, ClipClock fresh)
     {
@@ -99,7 +99,7 @@ public sealed partial class BlenderPlayer
     {
         foreach (var leaf in active.OfType<Leaf>())
         {
-            if (!leaf.Independent || leaf.Alias != null || leaf.Wrapper != null || leaf.Fraction.HasValue)
+            if (!leaf.Independent || leaf.Alias != null || leaf.DeltaParent?.Wrapper != null || leaf.Fraction.HasValue)
                 throw new NotSupportedException($"Expected independent selector controls on {leaf.Name}.");
             result.Add(leaf.Clip, new(leaf.Clock, leaf.Delta, leaf.Speed));
         }
@@ -110,7 +110,7 @@ public sealed partial class BlenderPlayer
         foreach (var leaf in active.OfType<Leaf>())
             if (previous.TryGetValue(leaf.Clip, out var saved))
             {
-                if (!leaf.Independent || leaf.Alias != null || leaf.Wrapper != null || leaf.Fraction.HasValue)
+                if (!leaf.Independent || leaf.Alias != null || leaf.DeltaParent?.Wrapper != null || leaf.Fraction.HasValue)
                     throw new NotSupportedException($"Expected independent selector controls on {leaf.Name}.");
                 (leaf.Clock, leaf.Delta, leaf.Speed) = saved;
             }

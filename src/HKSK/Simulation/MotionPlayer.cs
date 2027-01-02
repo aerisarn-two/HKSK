@@ -218,7 +218,7 @@ public sealed class MotionPlayer
         public bool RepeatedClip => Leaf != null && RepeatedBy != null;
         public IEnumerable<MotionClip> ActiveClips => Borrowed || RepeatedClip || UnwrappedBy != null ? [] : Nested?.Player.ActiveLeaves ?? Tree?.ActiveClips ?? [Clip];
         public GraphClock Published(IReadOnlyCollection<string>? markers) =>
-            SeekClocks?[0] ?? SharedGroup?.Published ?? Nested?.PublishedClock ?? OutputTree?.Sync ??
+            SeekClocks?[0] ?? SharedGroup?.Sync ?? Nested?.PublishedClock ?? OutputTree?.Sync ??
                 GraphClock.From(Clip, Clock!.Local, markers, (float)Rate, Start, Clock.Returning);
         public double Time = time, Weight, Share, Speed, Before, Rate = clip?.Rate ?? 1;
         public long BeforeCycles;
@@ -277,6 +277,8 @@ public sealed class MotionPlayer
     public int ActiveTransitions => layers.Count - 1;
     internal MotionClip? Destination => layers[^1].Leaf;
     internal BlenderPlayer? DestinationTree => layers[^1].Tree;
+    internal IEnumerable<BlenderParents[]> ActiveTreeParents => layers.AsEnumerable().Reverse()
+        .Select(layer => layer.Tree).OfType<BlenderPlayer>().Select(tree => tree.ActiveParents.ToArray());
     internal ClipClock? DestinationClock => layers[^1].Clock;
     internal GraphClock PublishedClock => SourceClock(layers[^1], null);
     internal IEnumerable<MotionClip> ActiveLeaves => layers.AsEnumerable().Reverse().SelectMany(l => l.ActiveClips);
@@ -1817,10 +1819,12 @@ public sealed class MotionPlayer
                 if (child.PendingRebuild) child.Rebuild(this, root);
             }
         }
-        foreach (var layer in layers)
+        // AF17C0 publishes every surviving parent's clock, even when its
+        // child was already entered by a newer destination (AF14B1).
+        for (int i = layers.Count - 1; i >= 0; i--)
         {
-            if (layer.Tree is { Machines.Length: > 0 } tree) tree.RefreshSync();
-            layer.Tree?.Recompose();
+            layers[i].Tree?.RefreshSync();
+            layers[i].Tree?.Recompose();
         }
         RefreshSync([]);
     }

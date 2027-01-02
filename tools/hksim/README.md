@@ -2138,10 +2138,10 @@ contribution; active records reuse a completed node on a repeated edge.
 | `B01BB0` reads the active descriptor bytes; `B03600` reads the selected slot. `B03BB0` emits the generator before its optional modifier. `BB1130` and `BB5530` exclude the private clip on active visits. | Membership uses resolved weights, keep-active and the master. An explicit master and a synchronized edge are distinct from a selector clock alias. |
 | `B1B7F0` emits destination before source, collapsing equal pointers. `B1CAE0` emits source/transition/destination, transition/destination or destination/transition by stage. `AF154A` combines the fourth edge byte across incoming paths; `AD0F92` uses it to force a zero step. | `ChildEdge` carries the four independent bytes: suppression, reset, synchronization and zero delta. `ChildSelection.ResetDestination` is the resolved one-shot request. |
 
-This covers the common descent and edge contract. The temporal player
-still manages machine and effect lifetimes across separate player objects.
-In particular, wrappers can still be folded into child records, and
-transfers between simultaneous effects have additional restrictions.
+The blender visitor emits distinct records for modifier generators and
+their children. Direct machine-state layers still manage wrapper stacks
+and effect lifetimes across separate player objects. Transfers between
+simultaneous effects have additional restrictions.
 Enumerating a generator transition's children does not implement its
 timing, pose generation or reset lifecycle.
 
@@ -2508,6 +2508,7 @@ clip, plus absence of every unused clip.
 
 ```sh
 python3 tools/hksim/native_nested.py "$exe" --timed-wrappers | dotnet "$sim" --verify-graphs
+python3 tools/hksim/native_nested.py "$exe" --wrapper-paths | dotnet "$sim" --verify-graphs
 ```
 
 `timedWrappers` shares a saved `hkbModifierGenerator` with a
@@ -2524,6 +2525,34 @@ The 256 in-place and cloned-latch schedules check 6,400 frames,
 12,416 machine deliveries and 7,600 latch writes including 2,384
 during generation. The child cuts between two clips; the parent uses
 cuts or independent effects.
+
+`wrapperPaths` gives two incoming paths to the **child**: a direct edge
+and a wrapper in either order, or two distinct wrappers with opposing
+latches. `B03BB0` marks the generator edge synchronized. `B03F45` looks
+up the child, resolves a possible alias and `B03FA4` copies 80 bytes
+of synchronization state. A later parent can change the child's selected
+delta parent without changing a published wrapper clock. `B03DA4` tests
+for an in-place output; otherwise `AECA70` copies the input before
+`AEEF80` applies the modifier. This is why a saved generator, its wrapper
+and each incoming descriptor need separate identities. The old active
+list supplies retained controls; `B2A1D5` checks membership in the new
+table before retiring each missing record at `B2A21E`–`B2A24B`.
+When two state trees exchange a clip, resolve it against the current
+and previous tables **before** the wrapper copies the clock. Replacing
+the clip afterward leaves the wrapper at its fresh activation time.
+The original `shared_arm_vectors` exercise this handoff in both directions
+across 216 schedules (27,504 exact comparisons).
+
+The 288 schedules compare `MachinePlayer.ActiveTreeParents` against the
+native active array in publication order. The projection omits modifier
+jobs, the machine's private subtree and the edge above the top-level
+blender. All 10,756 local records matched on reference count, both
+parent indices and synchronization, including 3,444 frames with two
+references to the child and 584 with different delta and event parents.
+The 7,200 frames include 9,144 clip updates, 8,712 clocks and movement
+entries, 324 seeks, 13,848 machine deliveries and 10,024 latch writes
+(3,032 during generation). The fixture uses one bone, supplied leaf poses
+and either in-place or cloned latches.
 
 A direct machine, optionally under a timer, can move into either slot
 of an independent pair and back. The destination owns the active record

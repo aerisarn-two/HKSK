@@ -54,11 +54,9 @@ public sealed partial class BlenderPlayer
         public bool Suppressed;
         public float Step;
         public float[]? Mask;
-        public hkbModifierGenerator? Wrapper;
+        public hkbModifierGenerator? Wrapper => (this as Branch)?.Saved as hkbModifierGenerator;
         public StateModifiers? Modifiers;
         public ModifierTracks Controls;
-        public GraphClock[]? Sought;
-        public GraphClock Published => Sought?[0] ?? Sync;
         public abstract void Copy(List<BlenderOperation> order);
 
         public void ValidateDeltaModifiers()
@@ -72,9 +70,8 @@ public sealed partial class BlenderPlayer
                 hkbEventDrivenModifier gate => Supported(gate.m_modifier),
                 _ => false
             };
-            for (var w = Wrapper; w != null; w = w.m_generator as hkbModifierGenerator)
-                if (!Supported(w.m_modifier))
-                    throw new NotSupportedException($"Unsupported modifier on difference or additive input {Name}.");
+            if (Wrapper is { } w && !Supported(w.m_modifier))
+                throw new NotSupportedException($"Unsupported modifier on difference or additive input {Name}.");
         }
     }
 
@@ -149,6 +146,19 @@ public sealed partial class BlenderPlayer
         public StateModifiers? Modifiers(Node node) => oldNodes[node];
         public Node? Published(hkbGenerator key) => groups.GetValueOrDefault(key);
         public void Retire(StateModifiers group) => retiring.Add(group);
+
+        // AF14B1 and AF11D8 resolve the control before B03FA4 copies it
+        // into a parent. Waiting until the entire tree has synchronized
+        // leaves that parent with a fresh clock on a retained control.
+        public void ResolveControl(Node node)
+        {
+            if (node is not Leaf leaf) return;
+            leaf.Alias = next.GetValueOrDefault(leaf.Clip);
+            var source = leaf.Alias ?? previous.GetValueOrDefault(leaf.Clip);
+            if (source == null || source == leaf || source.Clock == leaf.Clock) return;
+            leaf.Inherit(source);
+            leaf.Active = true;
+        }
 
         public bool Include(BlenderPlayer tree)
         {
@@ -232,9 +242,9 @@ public sealed partial class BlenderPlayer
             Live = target;
             Borrowed = true;
         }
-        public void Enter(NestedMachine? sibling = null, NestedMachine.Lookup? reuse = null)
+        public void Enter(NestedMachine.Published published, NestedMachine.Lookup? reuse)
         {
-            Live ??= create(saved, entry, sibling, reuse: reuse);
+            Live ??= create(saved, entry, published, reuse: reuse);
             entry = null;
         }
         public void Leave()
@@ -325,7 +335,7 @@ public sealed partial class BlenderPlayer
             // activation. Only the returned edges enter the new records.
             Edges = Saved == null
                 ? NodeChildren.Blend(null, Children.Length, flags, master, Weights).ToArray()
-                : NodeChildren.Enumerate(Saved, ChildFlags.Active, new(Selection?.Current ?? 0, Weights,
+                : NodeChildren.Enumerate(Saved, ChildFlags.Active | ChildFlags.GeneratorsOnly, new(Selection?.Current ?? 0, Weights,
                     Frozen: Cyclic?.Frozen)).ToArray();
             Slots = Array.ConvertAll(Edges, edge => edge.Slot);
         }
@@ -366,6 +376,8 @@ public sealed partial class BlenderPlayer
         public void ResolveHint()
         {
             if (Terminal) return;
+            // B023E0/B023F8 read the resolved record's additive bit,
+            // including aliases and wrapper copies, without a class test.
             // B0242C: only the last *descriptor* can be the subtrahend.
             // Zero-weight keep-active arms still count as active records.
             int normals = Slots.Count(i => !Children[i].Additive);
@@ -387,9 +399,8 @@ public sealed partial class BlenderPlayer
     private readonly MachineArm[] arms;
     private MachineArm[] liveArms = [];
     private Dictionary<Node, (GeneratorPose Pose, BoneTransform Delta)>? sharedOutputs;
-    private bool Parallel => root.Selector == null && arms.Length == 2 && root.Children is [MachineArm, MachineArm];
-    internal bool IndependentMachinePair => Parallel && !root.Switch && !root.Synchronized && root.Master < 0 &&
-        arms is [{ Wrapper: null }, { Wrapper: null }];
+    internal bool IndependentMachinePair => !root.Switch && !root.Synchronized && root.Master < 0 &&
+        root.Selector == null && arms.Length == 2 && root.Children is [MachineArm, MachineArm];
     internal NestedMachine[] Machines { get; private set; } = [];
     internal bool TookMachine => liveArms.Any(arm => arm.Previous?.Live != null);
     internal bool Transferred(int index) => liveArms[index].Previous?.Live != null;
@@ -466,10 +477,10 @@ public sealed partial class BlenderPlayer
         Ordered(m => m.ActiveControls,c => (c.Name, c.Clock, c.Rate),true);
     internal MotionClip ClipAt(int index) => leaves[index].Clip;
     internal ClipClock? SelectedControl(MotionClip clip) =>
-        root.Selector != null && root.Children[root.Slots[0]] is Leaf { Alias: null, Wrapper: null } leaf &&
+        root.Selector != null && root.Children[root.Slots[0]] is Leaf { Alias: null } leaf &&
         leaf.Clip == clip ? leaf.Clock : null;
     internal NestedMachine? SelectedMachine =>
-        root.Selector != null && root.Children[root.Slots[0]] is MachineArm { Wrapper: null, Borrowed: false } arm
+        root.Selector != null && root.Children[root.Slots[0]] is MachineArm { Borrowed: false } arm
             ? arm.Live : null;
     internal void MapSelectedControl(ClipClock clock, float step, bool suppressed)
     {
@@ -482,7 +493,7 @@ public sealed partial class BlenderPlayer
     internal bool HasFixedControl(MotionClip clip) =>
         clip.Loop && SavedRoot is hkbBlenderGenerator group && ActiveGenerators.FixedSlots(group) &&
         group.m_children.All(c => c.m_generator is hkbStateMachine or hkbClipGenerator { m_variableBindingSet: null }) &&
-        leaves is [{ Active: true, Independent: true, Wrapper: null, Alias: null, SharedPath: false } leaf] &&
+        leaves is [{ Active: true, Independent: true, Alias: null, SharedPath: false } leaf] &&
         leaf.Clip == clip && directDestination == null;
     internal BoneTransform LastDelta { get; private set; }
     internal ModifierTracks GeneratedTracks => root.Controls;
@@ -621,12 +632,15 @@ public sealed partial class BlenderPlayer
         modifiers = null;
         if (SavedRoot is not hkbBlenderGenerator group || !ActiveGenerators.FixedSlots(group) ||
             liveArms is not [{ SharedPath: false, Live: { Referenced: false } } arm] ||
-            !group.m_children.Any(c => ReferenceEquals(c.m_generator, saved)) ||
-            !ReferenceEquals(arm.Wrapper ?? (hkbGenerator)arm.Saved, saved) ||
-            arm.Modifiers is { CanTransferArm: false }) return null;
-        modifiers = arm.Modifiers;
-        if (modifiers != null) exclusive.ExceptWith(modifiers.ExclusiveNodes);
-        arm.Modifiers = null;
+            !group.m_children.Any(c => ReferenceEquals(c.m_generator, saved))) return null;
+        if (arm.DeltaParent is Branch { Wrapper: { } wrapper } parent)
+        {
+            if (wrapper != saved || parent.Modifiers is not { CanTransferArm: true } groupModifiers) return null;
+            modifiers = groupModifiers;
+            exclusive.ExceptWith(modifiers.ExclusiveNodes);
+            parent.Modifiers = null;
+        }
+        else if (arm.Saved != saved) return null;
         arm.OnRelease = onRelease;
         var child = arm.Release();
         RefreshMachines();
@@ -660,29 +674,27 @@ public sealed partial class BlenderPlayer
         Dictionary<hkbClipGenerator, (int Property, Leaf Leaf)> overlays = new(ReferenceEqualityComparer.Instance);
         List<MachineArm> machines = [];
         int group = 0, leaf = 0;
-        Node Visit(hkbGenerator? node, BlenderBindings? parent, int slot, bool wrapped = false)
+        Node Visit(hkbGenerator? node, BlenderBindings? parent, int slot)
         {
-            if (!wrapped && node != null && compiled.TryGetValue(node, out var existing))
+            if (node != null && compiled.TryGetValue(node, out var existing))
             {
                 existing.SharedPath = true;
                 return existing;
             }
             if (node == null || !seen.Add(node))
-                throw new NotSupportedException($"Missing, shared or cyclic generator: {node?.m_name}.");
-            var result = Build(node, parent, slot, wrapped);
-            // Until the modifier has its own output record the underlying
-            // node must not publish the wrapper's pose under its own key.
-            if (!wrapped) compiled.Add(node, result);
+                throw new NotSupportedException($"Missing or cyclic generator: {node?.m_name}.");
+            var result = Build(node, parent, slot);
+            compiled.Add(node, result);
             return result;
         }
 
-        Node Build(hkbGenerator node, BlenderBindings? parent, int slot, bool insideWrapper)
+        Node Build(hkbGenerator node, BlenderBindings? parent, int slot)
         {
             // AE7110 -> ACC490: keep descriptor inputs in the enclosing
             // file. The child machine takes its own scope on activation.
             if (node is hkbBehaviorReferenceGenerator reference && create != null)
             {
-                return Visit(BehaviorLinks.Generator(reference, links), parent, slot, insideWrapper);
+                return Visit(BehaviorLinks.Generator(reference, links), parent, slot);
             }
             if (node is hkbReferencePoseGenerator or BSSynchronizedClipGenerator)
             {
@@ -710,12 +722,12 @@ public sealed partial class BlenderPlayer
             }
             if (node is hkbModifierGenerator wrapper && modifiers != null)
             {
-                var target = ActiveGenerators.Unwrap(wrapper);
-                var child = target is hkbClipGenerator direct
-                    ? Visit(direct, new BlenderBindings(direct, variables), 0, wrapped: true)
-                    : Visit(target, parent, slot, wrapped: true);
-                child.Wrapper = wrapper;
-                return child;
+                // B03BB0 visits the child by its own identity. B03F00
+                // publishes a separate clock even when the child is shared.
+                var target = NodeChildren.Enumerate(wrapper, ChildFlags.GeneratorsOnly).Single().Generator;
+                var copy = target is hkbClipGenerator direct ? new BlenderBindings(direct, variables) : null;
+                return new Branch(--group, wrapper.m_name, BlenderFlags.None, -1, 0, 0,
+                    new(0, 0, [1], [1]), null) { Saved = wrapper, Children = [Visit(target, copy, 0)] };
             }
             if (node is hkbClipGenerator clip)
             {
@@ -878,9 +890,6 @@ public sealed partial class BlenderPlayer
             if (!validated.Add((b, needsSync, independent))) return;
             b.Validate(needsSync);
             hasCyclic |= b.Cyclic != null;
-            if (b.SubtractLast && b.Children.Any(c => c is MachineArm or Branch { Matching: not null } ||
-                c is Branch { Wrapper: not null }))
-                throw new NotSupportedException($"Expected clip or unwrapped group inputs for subtraction: {b.Name}.");
             if (b.Children.OfType<Leaf>().Any(l => l.Clip.Additive))
             {
                 if (b.Switch || b.Matching != null || b.Children.Any(c => c is Branch { Matching: not null }))
@@ -889,11 +898,10 @@ public sealed partial class BlenderPlayer
                     b.Inputs.Keys[0] > 1.1920929e-7f && b.Inputs.WorldWeights[1] == 0))
                     throw new NotSupportedException($"Expected an additive overlay on a fixed two-child candidate: {b.Name}.");
             }
-            foreach (var leaf in b.Children.OfType<Leaf>())
-                if (b.SubtractLast || leaf.Clip.Additive) leaf.ValidateDeltaModifiers();
             if (b.Bindings != null) indices.AddRange(b.Bindings.Indices);
-            if (independent && (b.Terminal || b.Saved is hkbBlenderGenerator && b.Matching == null && !b.CandidateGroup))
-                b.SharedKey = b.Wrapper ?? b.Saved;
+            if (independent && (b.Terminal || b.Wrapper != null ||
+                b.Saved is hkbBlenderGenerator && b.Matching == null && !b.CandidateGroup))
+                b.SharedKey = b.Saved;
             independent &= !b.Synchronized && b.Master < 0 && b.Matching == null;
             needsSync |= b.Synchronized || b.Master >= 0;
             // The private cyclic clone references the very same descendants.
@@ -1039,9 +1047,8 @@ public sealed partial class BlenderPlayer
     internal float MachineStep(int index, bool zeroGraphStep = false)
     {
         var arm = liveArms[index];
-        if (arm.Previous is { Wrapper: not null, Live: not null } previous) arm = previous;
-        float step = arm.Modifiers?.MapStep(arm.Step, arm.Live!.PublishedClock, arm.Sought, zeroGraphStep) ?? arm.Step;
-        return arm.Live!.MapReferenceStep(step, zeroGraphStep);
+        if (arm.Previous is { SynchronizedEdge: true, Live: not null } previous) arm = previous;
+        return arm.Live!.MapReferenceStep(arm.Step, zeroGraphStep);
     }
 
     internal void SetSuppression(bool suppressed)
@@ -1066,21 +1073,14 @@ public sealed partial class BlenderPlayer
         {
             var node = active[j];
             if (node.Mirror != null) continue;
-            if (node.Modifiers != null && node is not MachineArm)
-                node.Step = node.Modifiers.MapStep(node.Step, node.Sync, node.Sought, zeroGraphStep);
+            node.Modifiers?.SetUpdateStep(node.Step);
             // AF175D replaces the independent descriptor with the later
             // machine as +78. Map the selector's clock once before its turn
             // in the reverse active list, even though its first path owns it.
             if (node is MachineArm { Live.Player.SharedGroup: Branch { Selector: not null } shared } arm)
                 shared.Step = zeroGraphStep ? 0 : arm.Live.Player.MapBorrowedStep(arm.Step);
-            if (node is Leaf leaf)
-            {
-                // AF1732 overwrites suppression for every parent. AF175D
-                // replaces the first delta parent only for a synchronized
-                // edge, including the edge from a modifier wrapper.
-                var record = leaf.Alias ?? leaf;
-                if (leaf.Modifiers != null) record.Step = leaf.Step;
-            }
+            if (node is Leaf { Alias: { } primary, DeltaParent.Wrapper: not null })
+                primary.Step = node.Step;
             if (node is Branch b)
                 foreach (int i in b.Slots)
                 {
@@ -1090,18 +1090,23 @@ public sealed partial class BlenderPlayer
                     // arm synchronized. AD0FF6 passes the selector step through.
                     // B04CAC freezes the children on the previous sync pass.
                     child.Step = zeroGraphStep || b.Frozen ? 0 : child.SynchronizedEdge
-                        ? b.Sync.ChildStep(child.Published, b.Step) : b.Step;
+                        ? b.Sync.ChildStep(child.Sync, b.Step) : b.Step;
                 }
         }
-        // AF175D keeps the first synchronized parent. The wrapper still
-        // receives its own step, but only drives an independent first arm.
-        if (Parallel && Machines.Length == 2 && Machines[1].Player.Borrowed && Machines[1].Player.DestinationMachine == Machines[0])
+        // A machine edge is published when that machine returns. A later
+        // synchronized blender edge can replace it before AD0EA0 runs.
+        foreach (var arm in liveArms)
         {
-            float wrapped = Machines[1].Player.MapBorrowedStep(arms[1].Step);
-            if (!root.Synchronized) arms[0].Step = wrapped;
+            var player = arm.Live!.Player;
+            if (!player.Borrowed || player.DestinationMachine is not { } target) continue;
+            float wrapped = player.MapBorrowedStep(arm.Step);
+            foreach (var earlier in liveArms)
+            {
+                if (earlier == arm) break;
+                if (earlier.Live == target && !earlier.SynchronizedEdge) earlier.Step = wrapped;
+                earlier.Live!.Player.MapSharedDestination(player, arm.Step, zeroGraphStep);
+            }
         }
-        else if (IndependentMachinePair && Machines.Length == 2)
-            Machines[0].Player.MapSharedDestination(Machines[1].Player, arms[1].Step, zeroGraphStep);
         // Every direct machine edge is synchronized. AF177E selects the
         // final edge for the clip, independently of each machine's own dt.
         foreach (var arm in liveArms)
@@ -1142,12 +1147,6 @@ public sealed partial class BlenderPlayer
         Action<MotionClip, float>? record)
     {
         node.Sync = node.Sync with { Local = syncTime };
-        if (node.Modifiers != null)
-        {
-            node.Sought = StateModifiers.Seek(node.Sync, node.Modifiers.Depth);
-            node.Sync = node.Sought[^1];
-            syncTime = node.Sync.Local;
-        }
         if (node is Leaf c)
         {
             order.Add(new(BlenderAction.Seek, c.Index, syncTime));
@@ -1175,7 +1174,6 @@ public sealed partial class BlenderPlayer
     {
         node.ClockAlias = null;
         node.Sync = source.Sync;
-        node.Sought = source.Sought;
         node.Modifiers = modifiers;
         if (modifiers != null) exclusive.UnionWith(modifiers.ExclusiveNodes);
         if (node is Leaf leaf) leaf.Inherit((Leaf)source, sameGroup: true);
@@ -1266,8 +1264,8 @@ public sealed partial class BlenderPlayer
             node.Step = active.Count == 0 ? 0 : prior.Step;
             node.Active = true;
         }
+        shared?.ResolveControl(node);
         node.Mirror = null;
-        node.Sought = null;
         node.ClockAlias = null;
         node.Fresh = !node.Active;
         if (node.Fresh && node != directDestination)
@@ -1293,22 +1291,29 @@ public sealed partial class BlenderPlayer
             }
             else if (node is MachineArm machine)
             {
+                NestedMachine? Published(hkbStateMachine target)
+                {
+                    foreach (var record in next)
+                        if (record is MachineArm { Live: { } live } &&
+                            (live.Saved == target || live.Player.DestinationMachine?.Saved == target))
+                            return live;
+                    return null;
+                }
                 MotionPlayer? Reuse(hkbStateMachine parent, hkbGenerator saved)
                 {
                     if (parent != machine.Saved) return null;
                     if (next.Find(n => n is Branch { Master: -1, Synchronized: false } b &&
                         (ReferenceEquals(b.SharedKey, saved) ||
-                         machine.Wrapper == null && b.Wrapper == null && ReferenceEquals(b.Selector, saved)))
+                         ReferenceEquals(b.Selector, saved)))
                         is not Branch group) return null;
                     group.SharedPath = true;
                     return new(this, group, machine.Saved.m_maxSimultaneousTransitions);
                 }
                 // A switch's default may already own the override directly
                 // or under a turn wrapper. Keep that path's active position.
-                if (root.Switch && arms.Length == 2 && machine == arms[1] && arms[0].Live is { } owner)
+                if (root.Switch && Published(machine.Saved) is { } owner)
                     machine.BorrowSwitchTarget(owner);
-                machine.Enter(Parallel && machine == arms[1] ? arms[0].Live : null,
-                    root is { Synchronized: false, Master: -1 } && next.Count > 0 ? Reuse : null);
+                machine.Enter(Published, root is { Synchronized: false, Master: -1 } && next.Count > 0 ? Reuse : null);
                 resolvedRig ??= machine.Live!.Player.Rig;
             }
             else
@@ -1339,7 +1344,8 @@ public sealed partial class BlenderPlayer
                 runtime.Nested = (next.Find(n => n is MachineArm a && ReferenceEquals(a.Saved, target))
                     as MachineArm)?.Live?.Runtime;
             }
-            if (live.Borrowed && root.Switch && arms[0].Live!.Player.DestinationMachine != live.Live)
+            if (live.Borrowed && root.Switch &&
+                !next.Exists(n => n is MachineArm owner && owner.Live!.Player.DestinationMachine == live.Live))
                 throw new NotSupportedException($"Changing the default owner of a shared bone switch arm: {live.Name}.");
             if (!live.Borrowed) live.RetireSources = live.Live!.Player.RetainArm();
             if (!live.Borrowed && live.Previous == null) BindActiveClip(live, next);
@@ -1377,7 +1383,8 @@ public sealed partial class BlenderPlayer
                         matcher.ResetConsumed();
                     }
             }
-            if (b.Cyclic != null) b.Cyclic.Synchronize(b, order, next, RecordSeek);
+            if (b.Wrapper != null) b.Sync = b.Children[0].Sync; // B03FA4 copies 0x50 bytes
+            else if (b.Cyclic != null) b.Cyclic.Synchronize(b, order, next, RecordSeek);
             else if (b.Selector != null)
             {
                 var selected = b.Children[b.Slots[0]];
@@ -1560,11 +1567,17 @@ public sealed partial class BlenderPlayer
             return (GeneratorBlend.Transition(from.Pose, to.Pose, cyclic.Effect, cyclic.Age, cyclic.Remaining),
                 MotionClip.Blend(from.Delta, to.Delta, b.Weights[0]));
         }
-        if (b.Selector != null || b.Cyclic != null || b.Offset != null)
+        if (b.Selector != null || b.Cyclic != null || b.Offset != null || b.Wrapper != null)
         {
             var selected = b.Children[b.Slots[0]];
             var output = Generate(selected, weight, weights, clocks, generateModifiers);
             if (generateModifiers) b.Controls = selected.Controls;
+            // B03DA4 -> AECA70 copies into the wrapper's output before
+            // AEEF80 writes it. Never edit a sibling's input or a machine's
+            // published pose, even for an otherwise single-use wrapper.
+            if (generateModifiers && b.Modifiers?.HasGeneration == true)
+                return (output.Pose with { Local = output.Pose.Local.ToArray(), Valid = output.Pose.Valid?.ToArray() },
+                    output.Delta);
             return b.Offset == null ? output : (b.Offset.Generate(output.Pose), output.Delta);
         }
         var inputs = new BlendChild[b.Slots.Length];
@@ -1714,13 +1727,11 @@ public sealed partial class BlenderPlayer
                     while (forwarded < events.Count) graphEvents!.Add(events[forwarded++]);
                     advanceMachine(machineIndex++);
                 }
-                node.Modifiers?.Run(ModifierPass.Update, suppressed);
                 continue;
             }
             if (node is Leaf { Alias: { } primary } alias)
             {
                 alias.Inherit(primary);
-                alias.Modifiers?.Run(ModifierPass.Update, node.Suppressed);
                 continue;
             }
             // ACBF23 skips the entire callback after AD21E0 sets userData bit 0.
@@ -1732,7 +1743,6 @@ public sealed partial class BlenderPlayer
                     order.Add(new(BlenderAction.Blend, bones.Index, bones.Step));
                     bones.SkipSwitchUpdate = true;
                 }
-                bones.Modifiers?.Run(ModifierPass.Update, node.Suppressed);
                 continue;
             }
             node.Copy(order);
@@ -1751,7 +1761,7 @@ public sealed partial class BlenderPlayer
                     sequence.Update(b.Step, b.Inputs.Parameter, events);
                     MotionPlayer.Emit(events, start, node.Suppressed, cue);
                 }
-                else if (!b.Terminal)
+                else if (!b.Terminal && b.Wrapper == null)
                     order.Add(new(b.Selector != null ? BlenderAction.Select : BlenderAction.Blend, b.Index, b.Step));
                 b.UpdateMatch(entering: false);
                 b.ResolveWeights();
@@ -1770,7 +1780,6 @@ public sealed partial class BlenderPlayer
             else c.Clock.Advance(c.Step, c.Rate, events);
             // The next sibling may immediately read a word written here.
             MotionPlayer.Emit(events, first, c.CueSuppressed, cue);
-            c.Modifiers?.Run(ModifierPass.Update, node.Suppressed);
             long wraps = c.Clock.Cycles - cycles;
             c.Delta = c.Clip.Travel(before, c.Clock.Local, wraps);
             c.Speed = frameTime == 0 ? 0 : (wraps * (double)c.Clip.PlayDuration + c.Clock.Local - before) / frameTime;
@@ -1819,11 +1828,15 @@ public sealed partial class BlenderPlayer
         if (arms.Length > 0)
         {
             RefreshMachines();
-            if (Parallel && liveArms is [{ Fresh: true }, { Fresh: true }] &&
-                Machines is [var first, var second])
+            foreach (var arm in liveArms)
             {
-                if (root.Switch) second.Player.ShareSwitchControl(first.Player);
-                else if (!root.Synchronized) second.Player.ShareDirectClip(first.Player);
+                if (!arm.Fresh) continue;
+                foreach (var earlier in liveArms)
+                {
+                    if (earlier == arm) break;
+                    if (root.Switch) arm.Live!.Player.ShareSwitchControl(earlier.Live!.Player);
+                    else if (!arm.SynchronizedEdge) arm.Live!.Player.ShareDirectClip(earlier.Live!.Player);
+                }
             }
             if (Machines.Length > 1)
             {
@@ -1881,9 +1894,9 @@ public sealed partial class BlenderPlayer
                 n is Branch { Participant: not null, PrivatePose: null })))
             return default;
         if (generateModifiers)
-            foreach (var arm in arms)
-                if (!arm.Borrowed) arm.Controls = arm.Live?.Player.GenerateModifiers(characterPose) ?? default;
-                else if (!Parallel || !root.Switch) arm.Controls = arm.Live!.Player.GeneratedTracks;
+            foreach (var arm in active.OfType<MachineArm>())
+                if (!arm.Borrowed) arm.Controls = arm.Live!.Player.GenerateModifiers(characterPose);
+                else if (!root.Switch) arm.Controls = arm.Live!.Player.GeneratedTracks;
         List<ClockSample> clocks = [];
         var (pose, _) = Generate(root, 1, new float[leaves.Length], clocks, generateModifiers);
         var frame = MotionPlayer.Frame(rig, time, pose.Local, trajectory, clocks.ToArray(), Current.Pose.Crossings, pose.Valid);

@@ -996,6 +996,9 @@ internal sealed class StateModifiers
         root.Rebuild(entering);
     }
 
+    // Explicit wrapper records already map their generator edge through +78.
+    internal void SetUpdateStep(float dt) => updateStep = dt;
+
     // AD0EA0 descends the generator edges before ACBF23 runs the
     // active records in the opposite direction. Each modifier keeps
     // the incoming delta of its own wrapper.

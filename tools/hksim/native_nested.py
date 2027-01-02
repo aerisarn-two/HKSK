@@ -562,6 +562,7 @@ class ParallelJob(MachineWords):
         super().__init__(native, graph, spec, True)
         self.clones = clones
         self.latch = "latch" in config or "unwrap" in config
+        self.wrapper_paths = config.get("paths")
         self.graph, self.blend, self.master = graph, blend, config["master"]
         self.shared = GRAND if config.get("defaultTurn") else CHILD
         self.turn_slot = config.get("turnSlot")
@@ -806,6 +807,21 @@ class ParallelJob(MachineWords):
         if self.latch:
             assert all(slot == 4 for slot, _ in self.writes[before:])
             result.append(len(self.writes)-before)
+        if self.wrapper_paths:
+            # Project actual AF10B0 records, excluding modifier jobs and
+            # the machine's private subtree. Preserve publication order.
+            read = self.native.u.mem_read
+            array, = struct.unpack("<Q", read(self.graph+0x98, 8))
+            start, count = struct.unpack("<QI", read(array, 12))
+            nodes = [struct.unpack("<Q", read(start+144*i+0x58, 8))[0] for i in range(count)]
+            local = [i for i, n in enumerate(nodes) if n in (self.blend, CHILD, 0x134d00, 0x134e00)]
+            assert nodes.count(CHILD) == int(self.blend in nodes)
+            assert not local or nodes[local[-1]] == self.blend
+            parents = []
+            for i in local[:-1]:
+                refs, delta, event, sync = struct.unpack("<i8xii6xB", read(start+144*i+0x6c, 27))
+                parents.append([refs, local.index(delta), local.index(event), sync])
+            result.append(parents)
         if self.unwrap:
             read = self.native.u.mem_read
             array, = struct.unpack("<Q", read(self.graph+0x98, 8))
@@ -1168,13 +1184,25 @@ def install(native, graph, states, spec, tracks):
                     from native_modifiers import arm_latches, Probe as Outputs
                     # The absent sibling leaves BOOL word 4 free. Capture
                     # its writes alongside the parent and child machine words.
-                    wrapped = [CHILD]
+                    paths = config.get("paths")
+                    wrapped = [CHILD] * (2 if paths == "both" else 1)
                     arm_latches(native, graph, wrapped, 4)
                     latch = wrapped[0]+128
                     put(latch+81, "B", config["latch"])
                     put(latch+48, "Q", config["userData"])
+                    targets = {latch: "ready"}
                     put(descriptor+48, "Q", wrapped[0])
-                    if config.get("alias") == "nested":
+                    if paths:
+                        if paths == "both":
+                            targets[wrapped[1]+128] = "second"
+                            put(wrapped[1]+128+48, "Q", config["userData"])
+                            put(wrapped[1]+128+81, "B", not config["latch"])
+                        endpoints = (wrapped[0], wrapped[1] if paths == "both" else CHILD)
+                        if paths == "bareFirst":
+                            endpoints = endpoints[::-1]
+                        for k, endpoint in enumerate(endpoints):
+                            put(descriptor+128*k+48, "Q", endpoint)
+                    elif config.get("alias") == "nested":
                         from native_tree import blender_node
                         inner = 0x13b800
                         native.u.mem_write(inner, bytes(704))
@@ -1186,7 +1214,7 @@ def install(native, graph, states, spec, tracks):
                         put(descriptor+128+48, "Q", wrapped[0])
                     if config["clone"]:
                         clones = Outputs(native, None, [], [])
-                        clones.clone_nodes(graph, {SM, CHILD, *states, clip, *wrapped}, {latch: "ready"}, 2)
+                        clones.clone_nodes(graph, {SM, CHILD, *states, clip, *wrapped}, targets, 2)
             if config.get("common"):
                 machine(native, COMMON, [clip, states[2]], 96, 17, 68, config["fade"])
                 for parent in (CHILD, GRAND):
@@ -2738,17 +2766,21 @@ def parallel_arms(native, shared=False, switch=False, default_turn=False, mixed=
                               reentry=reentry, trace_modes=default_turn)
 
 
-def timed_wrappers(native):
+def timed_wrappers(native, paths=None):
     """Two descriptor paths to one wrapper, including nested synchronization."""
     for (flags, inner), dt, markers, duration, mode, clone in itertools.product(
             ((1, None), (4, None), (9, None), (0, 1), (1, 1), (4, 1), (9, 1), (1, 0)),
             (.0625, 1/30), (0, 2), (0, .1875), (1, 2, 3), (False, True)):
         if not duration and mode != 1:
             continue
+        if paths and inner is not None:
+            continue
         tree = dict(groups=[[1, 3]], states=[0, -1, 2, 3, 4, 5], blendFlags=flags, initial=[0])
         config = dict(master=-1, event=16, fade=False, mixed=True, masks=[.25, .75], world=1,
                       alias="direct" if inner is None else "nested", latch=bool(markers),
                       clone=clone, userData=0, innerFlags=inner or 0)
+        if paths:
+            config["paths"] = paths
         spec = dict(target=32 if markers else -1, guard=-1, event=4, seconds=duration, childFade=False,
                     wrapper=None, timers=None, arm=True, parallel=config,
                     machineWords=dict(fields=["isActive", "currentStateId"], mode=0))
@@ -2758,6 +2790,12 @@ def timed_wrappers(native):
         frames = [(events.get(i, []), dt, [(0, .375, 1, 0)[(i//2) % 4]]) for i in range(25)]
         yield graph_steps(native, [(0, 5), (.175, 10)], frames, [0, .125, .2, .25, .3, 0],
                           seconds=duration, mode=mode, flags=[0]*4, sync=shapes, nested=spec, tree=tree)
+
+
+def wrapper_paths(native):
+    """Direct and wrapped paths to one machine, or two different wrappers."""
+    for endpoints in ("bareFirst", "wrappedFirst", "both"):
+        yield from timed_wrappers(native, endpoints)
 
 
 def zero_arms(native):
@@ -3427,7 +3465,8 @@ if __name__ == "__main__":
     suites = {"--changing-arms": changing_arms, "--arm-entries": arm_entries, "--nested-slots": nested_slots,
               "--shared-controls": shared_controls, "--control-cuts": control_cuts, "--control-triples": control_triples,
               "--timed-wrappers": timed_wrappers, "--parent-cuts": parent_cuts, "--parent-returns": parent_returns,
-              "--parent-exchanges": parent_exchanges, "--tree-bypasses": tree_bypasses}
+              "--parent-exchanges": parent_exchanges, "--tree-bypasses": tree_bypasses,
+              "--wrapper-paths": wrapper_paths}
     if not __debug__ or len(sys.argv) != 3 or sys.argv[2] not in suites:
         raise SystemExit("python3 native_nested.py SkyrimSE.exe.unpacked.exe " + "|".join(suites))
     engine = Native(Path(sys.argv[1]))

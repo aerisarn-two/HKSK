@@ -302,18 +302,22 @@ public sealed class MachinePlayer
         (entering ? activated : deactivated).Add(clip.Name);
     }
 
-    private NestedMachine CreateNested(hkbStateMachine machine, int? entry, NestedMachine? sibling = null,
+    private NestedMachine CreateNested(hkbStateMachine machine, int? entry, NestedMachine.Published? published = null,
         NestedMachine.ForcedEntry? below = null, NestedMachine.Lookup? reuse = null)
     {
         // AD022D writes the dormant machine itself. A later cut can remove
         // its layer before AF8D6A consumes it. AF7339 may overwrite it.
         if (deferredEntries.Remove(machine, out int saved)) entry ??= saved;
         return new(machine, entry, variables, Clip, Tree, defaultEvents, queue, lifetimes, nestedUpdates, Activation, Activate,
-            [root], pendingChanges, links, modifierContext, Descriptors, sibling, below, reuse);
+            [root], pendingChanges, links, modifierContext, Descriptors, published, below, reuse);
     }
 
     /// <summary>Published leaf clocks in native active-record order, newest destination first.</summary>
     public IEnumerable<(string Clip, float Local)> ActiveClocks => player.ActiveControls.Select(c => (c.Clip, c.Clock.Local));
+
+    /// <summary>Generator edges inside each active top-level tree, destination
+    /// first. Record indices are local to the tree, including its root.</summary>
+    public IEnumerable<BlenderParents[]> ActiveTreeParents => player.ActiveTreeParents;
 
     /// <summary>BE03D0 scans the live generators, including fading sources and
     /// silent triggers. Read their last copied rates before the next update.</summary>
@@ -393,7 +397,10 @@ public sealed class MachinePlayer
         return BlenderPlayer.FromState(group, links?.Of(group).Words ?? variables, c => Resolve(c, resolveLeaf), ragdoll, create, entry,
             (wrapper, rig) =>
             {
-                var modifiers = CreateModifiers(wrapper, rig);
+                // The tree visits nested wrappers individually, child first.
+                var scope = links?.Of(wrapper);
+                var modifiers = new StateModifiers(wrapper, scope?.Words ?? variables, new(queue, scope),
+                    timers, writes, expressions, enables, modifierContext, rig);
                 if (player?.SharesModifiers(modifiers) == true)
                     throw new NotSupportedException($"Shared active modifiers on {wrapper.m_name}.");
                 return modifiers;

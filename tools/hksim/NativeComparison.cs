@@ -704,6 +704,8 @@ internal static class NativeComparison
             bool blendLatch = mixedBlend && hierarchy.GetProperty("parallel").TryGetProperty("latch", out _);
             bool wrapperAlias = blendLatch && hierarchy.GetProperty("parallel").TryGetProperty("alias", out _);
             bool timedWrapper = wrapperAlias && hierarchy.GetProperty("parallel").TryGetProperty("innerFlags", out _);
+            string? wrapperPaths = wrapperAlias && hierarchy.GetProperty("parallel").TryGetProperty("paths", out var paths)
+                ? paths.GetString() : null;
             bool splitMachine = mixedBlend && hierarchy.GetProperty("parallel").TryGetProperty("split", out _);
             bool weightedMachine = parallel && hierarchy.GetProperty("parallel").TryGetProperty("machineKey", out _);
             bool changingArms = weightedMachine && !mixedBlend;
@@ -1715,14 +1717,14 @@ internal static class NativeComparison
                     }
                     else if (blendLatch || unwrap)
                     {
-                        var latch = new hkbModifierGenerator
+                        hkbModifierGenerator Latch(bool second) => new()
                         {
                             m_generator = unwrap ? owner : child, m_modifier = new BSIsActiveModifier
                             {
-                                m_name = "ready", m_enable = true,
+                                m_name = second ? "second" : "ready", m_enable = true,
                                 m_userData = hierarchy.GetProperty("parallel").TryGetProperty("userData", out var userData)
                                     ? userData.GetUInt64() : 2UL,
-                                m_bInvertActive0 = !unwrap && hierarchy.GetProperty("parallel").GetProperty("latch").GetBoolean(),
+                                m_bInvertActive0 = !unwrap && (second ^ hierarchy.GetProperty("parallel").GetProperty("latch").GetBoolean()),
                                 m_variableBindingSet = new()
                                 {
                                     m_indexOfBindingToEnable = -1,
@@ -1730,6 +1732,7 @@ internal static class NativeComparison
                                 }
                             }
                         };
+                        var latch = Latch(false);
                         if (unwrap)
                         {
                             if (!weightedMachine) owner.m_children[0].m_generator = child;
@@ -1746,6 +1749,9 @@ internal static class NativeComparison
                                     m_children = [new() { m_generator = nodes[3], m_weight = 1, m_worldFromModelWeight = 1 },
                                         new() { m_generator = latch, m_weight = 1 }]
                                 } : latch;
+                            if (wrapperPaths == "bareFirst") owner.m_children[0].m_generator = child;
+                            if (wrapperPaths == "wrappedFirst") owner.m_children[1].m_generator = child;
+                            if (wrapperPaths == "both") owner.m_children[1].m_generator = Latch(true);
                             owner.m_children[1].m_variableBindingSet = new()
                             {
                                 m_indexOfBindingToEnable = -1,
@@ -2305,6 +2311,17 @@ internal static class NativeComparison
                             check(timedWrapper ? "BB8550 timed wrapper" : wrapperAlias ? "BB8550 aliased arm latch" : "BB8550 blender arm latch",
                                 result.Writes.Length, values.Count(), 0);
                             machineCopies = machineCopies.Where(c => c.Item1 != 4);
+                            if (wrapperPaths != null)
+                            {
+                                var records = player.ActiveTreeParents.SingleOrDefault() ?? [];
+                                int Position(int? index) => Array.FindIndex(records, r => r.Index == index);
+                                int[][] actual = records.SkipLast(1).Select(r => new[] { r.References,
+                                    Position(r.Delta), Position(r.Events), r.Synchronized ? 1 : 0 }).ToArray();
+                                if (actual.Length != copies[6].GetArrayLength() ||
+                                    actual.Where((row, j) => !row.SequenceEqual(copies[6][j].Deserialize<int[]>()!)).Any())
+                                    throw new InvalidDataException($"Wrapper parents {wrapperPaths} step {i}: native {copies[6]}, managed {JsonSerializer.Serialize(actual)}.");
+                                check("AF173D wrapper paths", actual.Length, copies[6].GetArrayLength(), 0);
+                            }
                         }
                         if (!result.MachineWrites.Select(w => (variables.IndexOf(w.Variable), w.Value)).SequenceEqual(
                                 machineCopies) ||
@@ -15636,6 +15653,7 @@ internal static class NativeComparison
         Graphs(data.GetProperty("controlCuts"), rig, Check);
         Graphs(data.GetProperty("controlTriples"), rig, Check);
         Graphs(data.GetProperty("timedWrappers"), rig, Check);
+        Graphs(data.GetProperty("wrapperPaths"), rig, Check);
         Graphs(data.GetProperty("parentCuts"), rig, Check);
         Graphs(data.GetProperty("parentReturns"), rig, Check);
         Graphs(data.GetProperty("parentExchanges"), rig, Check);
@@ -16910,7 +16928,7 @@ internal static class NativeComparison
         Console.WriteLine($"PE {data.GetProperty("sha256")}");
         foreach (var (key, stat) in stats)
             Console.WriteLine($"{key}: {stat.Count} comparisons, peak error {stat.Peak:G6}");
-        return stats.Count == (stock ? 1370 : 1346) && stats.All(s => s.Value.Count > 0 &&
+        return stats.Count == (stock ? 1371 : 1347) && stats.All(s => s.Value.Count > 0 &&
             (s.Key.StartsWith("65237 ", StringComparison.Ordinal) ? s.Value.Peak == 0 :
                 s.Value.Peak < (s.Key == "composed clocks" ? 1e-5 : 2e-6))) ? 0 : 1;
     }
