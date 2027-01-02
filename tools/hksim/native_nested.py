@@ -435,6 +435,11 @@ class ReparentJob(MachineWords):
         config = spec["reparent"]
         self.parents = (CHILD, GRAND)
         self.parent_cuts = config.get("parentCuts")
+        if config.get("exchange"):
+            # Returning to the child and leaving it now use the same event
+            # on opposite parents. Both changes precede one AF10B0 pass.
+            put(CHILD+0x4d0, "i", 16)
+            put(GRAND+0x4d0, "i", 2)
         self.direct_arm = config.get("arm", {}).get("direct", False)
         if "grand" in spec:
             self.parents = (GRAND, COMMON+4096)
@@ -538,6 +543,9 @@ class ReparentJob(MachineWords):
             if len(edges) == 2 and edges[0] == COMMON+8192:
                 reverse = True
             assert refs == len(set(edges)) and nodes[parent] == edges[int(reverse)]
+            if self.parent_cuts:
+                event, = struct.unpack("<i", read(record+0x7c, 4))
+                assert event == parent and read(start+144*event+0x84, 1)[0] == muted
             link = [refs, nodes[parent], muted]
         return [*super().snapshot(), struct.unpack("<f", read(self.pose.output+176, 4))[0],
                 link, self.latch.writes.copy(), len(self.latch.writes)-before]
@@ -3092,13 +3100,13 @@ def reparented_machines(native):
         native.u.mem_unmap(COMMON-16, 4096)
 
 
-def parent_cuts(native, returning=False):
+def parent_cuts(native, returning=False, exchange=False):
     """A parent changes state while an independent effect still visits both paths."""
     native.u.mem_map(COMMON-16, 4096)
     try:
         for paths, mode, dt, cut, bound in itertools.product(
                 ([0, 0], [1, 1], [1, 2], [0, 1], [1, 0]), (1, 2, 3), (1/30, .0625),
-                ("old", "new", "both", "oldNew", "newOld"), (False, True)):
+                ("old", "new") if exchange else ("old", "new", "both", "oldNew", "newOld"), (False, True)):
             spec = dict(target=-1, guard=-1, event=4, seconds=.25, childFade=False,
                         sibling=dict(event=2 if cut == "both" else 16, guard=-1, target=-1, fade=False),
                         wrapper=None, timers=None, reparent=dict(paths=paths, middle=False, bound=bound, parentCuts=cut),
@@ -3115,6 +3123,14 @@ def parent_cuts(native, returning=False):
                     events[14] += events[13] + events[14]
                 else:
                     events[14] = events[13]
+            if exchange:
+                spec["reparent"]["exchange"] = True
+                first, second = (2, 16) if cut == "old" else (16, 2)
+                # Identity-mapped fixture nodes are restored between frames.
+                # Double exchange before the effect's retirement frame.
+                events[14] = [second, 18, first]
+                events[15] = [second]
+                events[16] = [first]
             frames = [(events.get(i, []), dt, [.1875 if i >= 15 else .25]) if bound else
                       (events.get(i, []), dt) for i in range(37)]
             yield graph_steps(native, [(.35, 40), (.5, 50)], frames, [0, .125, .2, .25, .3, .05],
@@ -3125,6 +3141,10 @@ def parent_cuts(native, returning=False):
 
 def parent_returns(native):
     yield from parent_cuts(native, returning=True)
+
+
+def parent_exchanges(native):
+    yield from parent_cuts(native, exchange=True)
 
 
 def reparent_arms(native, direct=False):
@@ -3365,7 +3385,8 @@ if __name__ == "__main__":
 
     suites = {"--changing-arms": changing_arms, "--arm-entries": arm_entries, "--nested-slots": nested_slots,
               "--shared-controls": shared_controls, "--control-cuts": control_cuts, "--control-triples": control_triples,
-              "--timed-wrappers": timed_wrappers, "--parent-cuts": parent_cuts, "--parent-returns": parent_returns}
+              "--timed-wrappers": timed_wrappers, "--parent-cuts": parent_cuts, "--parent-returns": parent_returns,
+              "--parent-exchanges": parent_exchanges}
     if not __debug__ or len(sys.argv) != 3 or sys.argv[2] not in suites:
         raise SystemExit("python3 native_nested.py SkyrimSE.exe.unpacked.exe " + "|".join(suites))
     engine = Native(Path(sys.argv[1]))

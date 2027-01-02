@@ -743,6 +743,7 @@ internal static class NativeComparison
             bool reparent = nested && hierarchy.TryGetProperty("reparent", out reparentConfig);
             bool parentCuts = reparent && reparentConfig.TryGetProperty("parentCuts", out _);
             bool parentReturns = parentCuts && reparentConfig.TryGetProperty("rejoin", out _);
+            bool parentExchanges = parentCuts && reparentConfig.TryGetProperty("exchange", out _);
             bool reparentEntry = reparent && hierarchy.TryGetProperty("grand", out _);
             bool reparentTree = reparent && reparentConfig.TryGetProperty("tree", out _);
             bool reparentArm = reparent && reparentConfig.TryGetProperty("arm", out _);
@@ -1620,6 +1621,11 @@ internal static class NativeComparison
                     var slots = reparentConfig.GetProperty("paths");
                     first.m_states[0].m_generator = paths[slots[0].GetInt32()];
                     second.m_states[0].m_generator = paths[slots[1].GetInt32()];
+                    if (parentExchanges)
+                    {
+                        first.m_states[1].m_transitions!.m_transitions[0].m_eventId = 16;
+                        second.m_states[1].m_transitions!.m_transitions[0].m_eventId = 2;
+                    }
                     if (reparentArm)
                     {
                         var blend = new hkbBlenderGenerator
@@ -2464,6 +2470,7 @@ internal static class NativeComparison
                         nestedSlots ? "58510 nested selector slots" : machineSlots ? "58510 shared machine selector" :
                         selectorOwner ? "58510 shared selector" :
                         machineWrapper ? "58510 machine wrapper" :
+                        parentExchanges ? "58510 exchanging transfer parents" :
                         parentReturns ? "58510 returning transfer parents" :
                         parentCuts ? "58510 cutting transfer parents" : reparent ? "58510 reparent" :
                         syncedPair ? "58510 synchronized machine pair" :
@@ -15625,6 +15632,7 @@ internal static class NativeComparison
         Graphs(data.GetProperty("timedWrappers"), rig, Check);
         Graphs(data.GetProperty("parentCuts"), rig, Check);
         Graphs(data.GetProperty("parentReturns"), rig, Check);
+        Graphs(data.GetProperty("parentExchanges"), rig, Check);
         Graphs(data.GetProperty("unwrapMachines"), rig, Check);
         Graphs(data.GetProperty("directionMachines"), rig, Check);
         Graphs(data.GetProperty("blendLatches"), rig, Check);
@@ -16895,7 +16903,7 @@ internal static class NativeComparison
         Console.WriteLine($"PE {data.GetProperty("sha256")}");
         foreach (var (key, stat) in stats)
             Console.WriteLine($"{key}: {stat.Count} comparisons, peak error {stat.Peak:G6}");
-        return stats.Count == (stock ? 1368 : 1344) && stats.All(s => s.Value.Count > 0 &&
+        return stats.Count == (stock ? 1369 : 1345) && stats.All(s => s.Value.Count > 0 &&
             (s.Key.StartsWith("65237 ", StringComparison.Ordinal) ? s.Value.Peak == 0 :
                 s.Value.Peak < (s.Key == "composed clocks" ? 1e-5 : 2e-6))) ? 0 : 1;
     }

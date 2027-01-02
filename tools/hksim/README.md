@@ -2618,6 +2618,19 @@ in 60 it re-enters state 22. The 300 schedules check 11,100 frames,
 14,320 clocks and movement entries, 14,920 clip updates, 41,805 deliveries,
 1,920 machine lifetime calls, 33,300 machine writes and 10,330 latch writes.
 
+`--parent-exchanges` switches the two parents in one event, then sends
+an event to the child between two such switches in a single frame.
+Resolve the incoming edges against the old active list before retiring
+a parent path. A surviving child keeps its clock, but the outgoing path
+no longer supplies its delta or suppression. For each of these three
+parent suites the fixture checks both parent indices, reference count
+and suppression on the native child record. `parentExchanges` compares
+120 schedules, 4,440 frames, 5,920 clocks and movement entries, 6,240
+clip updates, 19,965 deliveries, 13,320 machine writes and 3,440 latch
+writes. The native fixture restores identity mappings for preallocated
+nodes between frames; it excludes twice retiring the same preallocated
+node in a single frame.
+
 `reparentArms` and `directArms` transfer an individual machine or its
 saved wrapper out of a fixed independent blender. A synchronized edge
 from the new machine path supplies the delta (`AF175D`), even when

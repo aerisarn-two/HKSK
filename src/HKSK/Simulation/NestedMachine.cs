@@ -194,11 +194,18 @@ internal sealed class NestedMachine
 
     // Resolve only the saved destination. A sibling may still need the old
     // control even if this machine is the first to leave it on this event.
+    private bool Cutting => pending != null && Runtime.StartedFade == null && !sharedClock.HasValue &&
+        !SharesDirectChild && pendingBelow == null && Runtime.PlaybackState.m_stateId == pending.m_toStateId;
+
+    internal hkbGenerator? MachineCut() => Cutting &&
+        (pending!.m_flags & (short)TransitionFlags.FLAG_TO_NESTED_STATE_ID_IS_VALID) == 0
+        ? MachineRuntime.Playback(Runtime.PlaybackState) : null;
+
+    internal StateModifiers? ActivatePath(hkbGenerator saved) => activate(saved, Player);
+
     internal StateClip? DirectCut()
     {
-        if (pending == null || Runtime.StartedFade != null || sharedClock.HasValue || SharesDirectChild ||
-            pendingBelow != null || Runtime.PlaybackState.m_stateId != pending.m_toStateId ||
-            MachineRuntime.Playback(Runtime.PlaybackState) is not hkbClipGenerator) return null;
+        if (!Cutting || MachineRuntime.Playback(Runtime.PlaybackState) is not hkbClipGenerator) return null;
         var target = clip(Runtime.PlaybackState);
         return target.Inputs == null ? target : null;
     }
@@ -261,8 +268,6 @@ internal sealed class NestedMachine
         }
         if (generator is hkbStateMachine nested)
         {
-            if (fade == null && entry == null && pendingBelow == null &&
-                parent.JoinMachine(this, nested, saved!, pending.m_toStateId, activate)) return;
             if (entry == null && pendingBelow == null &&
                 (Player.RewrapMachine(saved, fade, pending.m_toStateId, root, () => activate(saved, Player)) ||
                  Player.TakeMachine(nested, fade, pending.m_toStateId, () => activate(saved, Player), saved, root))) return;

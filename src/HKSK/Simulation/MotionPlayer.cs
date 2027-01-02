@@ -1174,33 +1174,39 @@ public sealed class MotionPlayer
     // AF14B1 can also find a live record on a later descent, after one
     // of the parents spent time in a different state. The first path in
     // destination-first order owns the update, regardless of which returned.
-    internal bool JoinMachine(NestedMachine returning, hkbStateMachine target, hkbGenerator saved,
-        int state, Func<hkbGenerator?, MotionPlayer, StateModifiers?> activate)
+    private void JoinMachine(int index, NestedMachine returning)
     {
         var player = returning.Player;
         if (player.DirectClip == null || player.Borrowed || player.previousParent != null ||
-            layers.Count != 2 || layers[1].Fade?.Timing != Timing.Independent ||
-            layers[0].Nested is not { } older || layers[1].Nested is not { } newer ||
-            returning != older && returning != newer) return false;
-        var peer = returning == newer ? older : newer;
-        if (peer.ChangingState || peer.Player.previousParent != null ||
-            peer.Player.layers is not [{ Borrowed: false, Nested: { Referenced: false } child } live] ||
-            child.Saved != target || ActiveGenerators.Unwrap(saved) != target) return false;
-
-        bool same = live.Modifiers?.Saved == saved;
-        var next = new Layer(null, 0, nested: child)
+            returning.MachineCut() is not { } saved || ActiveGenerators.Unwrap(saved) is not hkbStateMachine target)
+            return;
+        for (int j = layers.Count - 1; j >= 0; j--)
         {
-            TargetState = state,
-            Modifiers = same ? live.Modifiers : activate(saved, player)
-        };
-        player.Deactivate(1);
-        player.layers[0] = next;
-        var source = older.Player.layers[0];
-        source.ReleaseChild();
-        if (same) source.RepeatedBy = newer.Player.layers[0];
-        newer.Player.previousParent = layers[0];
-        player.RefreshSync([]);
-        return true;
+            if (layers[j] is not { Borrowed: false, Nested: { } peer } || peer.Player.previousParent != null ||
+                peer.Player.layers is not [{ Borrowed: false, Nested: { Referenced: false } child } live] ||
+                child.Saved != target) continue;
+            int first = Math.Max(index, j), last = Math.Min(index, j);
+            for (int k = first; k > last; k--)
+                if (layers[k].Fade?.Timing != Timing.Independent) return;
+            if (peer.ChangingState && peer.DirectCut() == null) return;
+            bool same = live.Modifiers?.Saved == saved;
+            var next = new Layer(null, 0, nested: child)
+            {
+                TargetState = returning.Runtime.PlaybackState.m_stateId,
+                Modifiers = same ? live.Modifiers : returning.ActivatePath(saved)
+            };
+            player.Deactivate(1);
+            player.layers[0] = next;
+            // If both parents cut, only the incoming edge survives. Do
+            // not keep the departing parent's suppression or delta.
+            var source = peer.ChangingState || index > j ? live : next;
+            source.ReleaseChild();
+            if (same) source.RepeatedBy = source == live ? next : live;
+            if (!peer.ChangingState) layers[first].Nested!.Player.previousParent = layers[last];
+            player.RefreshSync([]);
+            returning.FinishRebuild();
+            return;
+        }
     }
 
     // Both parent dispatches have completed. A cut can drop either incoming
@@ -1792,11 +1798,20 @@ public sealed class MotionPlayer
                     }
             }
         }
+        // A later destination can retain a machine that an earlier one
+        // drops. Resolve these edges before retiring any of their sources.
+        for (int i = layers.Count - 1; i >= 0 && layers.Count > 1; i--)
+            if (layers[i] is { Borrowed: false, Nested: { ChangingState: true } returning })
+                JoinMachine(i, returning);
         for (int i = layers.Count - 1; i >= 0; i--)
         {
             if (RebuildCuts(layers[i].Machines)) continue;
             foreach (var child in layers[i].Machines)
+            {
+                // A previous destination may just have created this node.
+                if (child.ChangingState && layers[i].Nested == child && i+1 < layers.Count) JoinMachine(i, child);
                 if (child.PendingRebuild) child.Rebuild(this, root);
+            }
         }
         foreach (var layer in layers)
         {
